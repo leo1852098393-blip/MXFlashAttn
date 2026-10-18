@@ -47,6 +47,23 @@ def test_prefill_fallback_wrapper_uses_reference_for_one_chunk():
     torch.testing.assert_close(actual, expected)
 
 
+@pytest.mark.parametrize("head_dim", [64, 128])
+@pytest.mark.parametrize("gqa_ratio", [2, 4, 8])
+@pytest.mark.parametrize("causal", [False, True])
+def test_chunked_prefill_shape_matrix(head_dim, gqa_ratio, causal):
+    q, k, v = tensors(
+        batch=1,
+        q_len=9,
+        kv_len=13,
+        q_heads=gqa_ratio * 2,
+        kv_heads=2,
+        head_dim=head_dim,
+    )
+    actual = prefill_chunked_reference(q, k, v, chunk_size=5, causal=causal)
+    expected = reference.attention_batched(q, k, v, causal=causal)
+    torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-5)
+
+
 @pytest.mark.parametrize("chunk_size", [0, -1, 1.5])
 def test_chunked_prefill_rejects_invalid_chunk_size(chunk_size):
     q, k, v = tensors(q_len=2, kv_len=2, q_heads=2, kv_heads=1)

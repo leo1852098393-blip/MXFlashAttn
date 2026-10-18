@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "local_prefill_matrix",
+  "cases": [
+    {
+      "batch_size": 1,
+      "query_len": 256,
+      "kv_len": 256,
+      "kv_heads": 2,
+      "gqa_ratio": 2,
+      "head_dim": 64,
+      "dtype": "float32",
+      "causal": true
+    },
+    {
+      "batch_size": 1,
+      "query_len": 512,
+      "kv_len": 512,
+      "kv_heads": 2,
+      "gqa_ratio": 4,
+      "head_dim": 64,
+      "dtype": "float32",
+      "causal": true
+    },
+    {
+      "batch_size": 2,
+      "query_len": 256,
+      "kv_len": 512,
+      "kv_heads": 2,
+      "gqa_ratio": 4,
+      "head_dim": 128,
+      "dtype": "float32",
+      "causal": false
+    }
+  ],
+  "notes": [
+    "This is a local correctness and measurement matrix.",
+    "It is not C500 performance evidence.",
+    "C500/MACA cases must be run in the target environment."
+  ]
+}

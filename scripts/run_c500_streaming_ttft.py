@@ -8,9 +8,16 @@ import json
 import os
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from mxflashattn.metrics import percentile, summarize_streaming_records
 
 
 PROMPTS = [
@@ -56,8 +63,6 @@ def _accelerator():
 
 
 async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str, Any]:
-    from vllm.sampling_params import RequestOutputKind
-
     arrival = time.perf_counter()
     first_token = None
     finish = None
@@ -77,6 +82,8 @@ async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str
             finish = now
     if finish is None:
         finish = time.perf_counter()
+    elapsed = finish - arrival
+    elapsed = max(elapsed, 1e-12)
     return {
         "prompt": prompt,
         "generated_tokens": token_count,
@@ -84,9 +91,9 @@ async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str
         "first_token_latency_ms": (
             (first_token - arrival) * 1000 if first_token is not None else None
         ),
-        "request_finish_latency_ms": (finish - arrival) * 1000,
-        "wall_latency_ms": (finish - arrival) * 1000,
-        "tokens_per_second": token_count / (finish - arrival),
+        "request_finish_latency_ms": elapsed * 1000,
+        "wall_latency_ms": elapsed * 1000,
+        "tokens_per_second": token_count / elapsed,
         "finished": bool(last_output and last_output.finished),
     }
 
@@ -178,16 +185,17 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     finish = [r["request_finish_latency_ms"] for r in records]
     throughput = [r["tokens_per_second"] for r in records]
 
-    def percentile(values: list[float], p: float) -> float | None:
-        if not values:
-            return None
-        ordered = sorted(values)
-        rank = (len(ordered) - 1) * p
-        lower = int(rank)
-        upper = min(lower + 1, len(ordered) - 1)
-        fraction = rank - lower
-        return ordered[lower] + (ordered[upper] - ordered[lower]) * fraction
-
+    summary = summarize_streaming_records(
+        [
+            {
+                "first_token_latency_ms": record["first_token_latency_ms"],
+                "request_finish_latency_ms": record["request_finish_latency_ms"],
+                "tokens_per_second": record["tokens_per_second"],
+                "finished": record["finished"],
+            }
+            for record in records
+        ]
+    ).as_dict()
     result = {
         "schema_version": 1,
         "kind": "c500_streaming_ttft",
@@ -209,13 +217,13 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         "dispatch_paths": sorted({event.get("path") for event in dispatch_events}),
         "records": records,
         "summary": {
+            **summary,
+            "ttft_p50_ms": statistics.median(ttft) if ttft else None,
             "ttft_median_ms": statistics.median(ttft) if ttft else None,
             "ttft_p95_ms": percentile(ttft, 0.95),
             "finish_latency_median_ms": statistics.median(finish) if finish else None,
             "finish_latency_p95_ms": percentile(finish, 0.95),
             "tokens_per_second_median": statistics.median(throughput) if throughput else None,
-            "all_requests_finished": all(r["finished"] for r in records),
-            "all_requests_have_first_token": len(ttft) == len(records),
         },
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

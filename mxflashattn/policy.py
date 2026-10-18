@@ -47,6 +47,7 @@ class DispatchPolicyConfig:
     prefill_kv_len_min: int = 512
     decode_batch_min: int = 16
     decode_kv_len_min: int = 256
+    profile_min_improvement_pct: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -61,8 +62,9 @@ class DispatchDecision:
 class AdaptiveDispatchPolicy:
     """Safe, tensor-free candidate policy for later runtime integration."""
 
-    def __init__(self, config: DispatchPolicyConfig | None = None) -> None:
+    def __init__(self, config: DispatchPolicyConfig | None = None, profile=None) -> None:
         self.config = config or DispatchPolicyConfig()
+        self.profile = profile
 
     def select(self, shape: WorkloadShape) -> DispatchDecision:
         config = self.config
@@ -81,6 +83,36 @@ class AdaptiveDispatchPolicy:
                 eligible=False,
                 policy_enabled=True,
                 thresholds_calibrated=False,
+            )
+
+        if self.profile is not None:
+            if not self.profile.calibrated:
+                return DispatchDecision(
+                    backend="vendor",
+                    reason="profile_not_calibrated",
+                    eligible=False,
+                    policy_enabled=True,
+                    thresholds_calibrated=False,
+                )
+            selected = self.profile.best_backend(
+                shape,
+                minimum_improvement_pct=config.profile_min_improvement_pct,
+            )
+            if selected is not None:
+                backend, reason = selected
+                return DispatchDecision(
+                    backend=backend,
+                    reason=reason,
+                    eligible=backend != "vendor",
+                    policy_enabled=True,
+                    thresholds_calibrated=True,
+                )
+            return DispatchDecision(
+                backend="vendor",
+                reason="profile_no_exact_match",
+                eligible=False,
+                policy_enabled=True,
+                thresholds_calibrated=True,
             )
 
         if shape.phase == "prefill":

@@ -1,4 +1,4 @@
-# MXFlashAttn v1.4 API 说明
+# MXFlashAttn API 说明
 
 ## 当前稳定接口
 
@@ -63,6 +63,34 @@ decision = policy.select(
 
 用于生成长上下文误差摘要，包括最大绝对误差、均值、P95、P99、最大相对误差
 以及是否出现 NaN/Inf。
+
+## v1.5 本地实验接口
+
+### `mxflashattn.metrics`
+
+`percentile`、`summarize_latency` 和 `summarize_streaming_records` 用于统一
+Prefill benchmark 与流式 TTFT 报告的统计口径。流式记录缺少首 token 时间时，
+会保留在请求总数中，并通过 `first_token_count` 和
+`all_requests_have_first_token` 暴露，不会静默丢弃。
+
+### `PerformanceProfile`
+
+`PerformanceProfile` 和 `ProfilePoint` 用于保存未来 C500 标定结果。profile
+必须显式标记 `calibrated=true`，并且必须包含同一 workload shape 下的 vendor
+对照点。当前只允许精确 shape 匹配，未知 shape 不会外推。
+
+```python
+from mxflashattn import AdaptiveDispatchPolicy, DispatchPolicyConfig
+from mxflashattn.profile import load_profile
+
+profile = load_profile("artifacts/c500-profile.json")
+policy = AdaptiveDispatchPolicy(
+    DispatchPolicyConfig(enabled=True, calibrated=True),
+    profile=profile,
+)
+```
+
+本地阶段生成的 profile 必须保持 `calibrated=false`，不能直接作为生产配置。
 
 ## 版本兼容
 

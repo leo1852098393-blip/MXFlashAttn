@@ -74,3 +74,15 @@ v1.4.0 当前可作为完成 C500 验证的发布候选版本继续整理申报�
 Split-KV decode 已在真实 Qwen3-4B/8B vLLM 生成链路复现；Prefill prototype
 仅作为 correctness-first 研究原型保留，不接入生产 dispatch。PyPI 发布继续等
 版本范围、文档和发布策略最终确认后再决定。
+
+## v1.5.0 本地阶段 A（2026-10-18）
+
+- ✅ 建立独立 `dev/v1.5.0` 分支和工作树；开发基线为已同步的 `main` 合并提交。
+- ✅ 增加可在 CPU/设备执行的 Prefill benchmark 和固定本地矩阵。
+- ✅ 扩展 Prefill 的 head_dim、GQA、causal 组合测试。
+- ✅ 统一 latency/TTFT 统计，并增加 baseline/candidate 比较和 M1 dispatch 证据门槛。
+- ✅ 增加可版本化的性能 profile；精确 shape 匹配、vendor 对照和标定状态检查。
+- ✅ 默认策略仍关闭，实验原型不接入生产 dispatcher。
+- ✅ 本地验收：95 passed；10 skipped（本机无 C500/vLLM）。
+
+阶段 A 的细项、运行方法和限制见 `docs/V1.5_LOCAL_STAGE_A.md`。
