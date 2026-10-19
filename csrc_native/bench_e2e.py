@@ -31,6 +31,8 @@ parser.add_argument("--output", type=Path, default=Path("artifacts/bench-e2e.jso
 parser.add_argument("--trust-remote-code", action="store_true",
                     help="允许加载含 auto_map 自定义代码的模型仓库"
                          "（如 PaddleOCR-VL；vLLM 无对应环境变量，必须走构造参数）")
+parser.add_argument("--include-vendor", action="store_true",
+                    help="额外测原厂 vendor-direct 路径，作为独立基线")
 args = parser.parse_args()
 
 import torch
@@ -80,25 +82,33 @@ def dispatch_snapshot():
 def timed_run(n, max_tokens):
     prompts = make_prompts(n)
     dispatch_module.clear_dispatch_events(truncate_log=True)
-    before = dispatch_snapshot()
     sp = SamplingParams(temperature=0.0, max_tokens=max_tokens)
     t0 = time.perf_counter()
     outputs = engine.generate(prompts, sp)
     wall = time.perf_counter() - t0
     total = sum(len(o.outputs[0].token_ids) for o in outputs)
-    after = dispatch_snapshot()
-    delta = Counter({k: after.get(k, 0) - before.get(k, 0) for k in set(after) | set(before)})
+    events = dispatch_snapshot()
     return {"batch": n, "max_tokens": max_tokens, "wall_s": round(wall, 3),
             "gen_tokens": total, "tokens_per_s": round(total / wall, 2),
-            "dispatch_delta": dict(delta)}
+            "dispatch_events": dict(events)}
 
 
 results = {}
 # 预热（编译/显存池/调度器稳定）
+os.environ["MXFA_NATIVE_DECODE"] = "1"
 os.environ["MXFA_M1_DECODE"] = "0"
 engine.generate(make_prompts(8), SamplingParams(temperature=0.0, max_tokens=8))
 
-for label, m1, um in (("v7", "0", None), ("m1_um", "1", "1"), ("m1_um2", "1", "2")):
+paths = []
+if args.include_vendor:
+    paths.append(("vendor_direct", "0", "0", None))
+paths.extend((
+    ("v7", "1", "0", None),
+    ("m1_um", "1", "1", "1"),
+    ("m1_um2", "1", "1", "2"),
+))
+for label, native, m1, um in paths:
+    os.environ["MXFA_NATIVE_DECODE"] = native
     os.environ["MXFA_M1_DECODE"] = m1
     if um is not None:
         os.environ["MXFA_M1_UM"] = um
@@ -111,6 +121,7 @@ for label, m1, um in (("v7", "0", None), ("m1_um", "1", "1"), ("m1_um2", "1", "2
     results[label] = runs
 
 os.environ["MXFA_M1_DECODE"] = "0"
+os.environ["MXFA_NATIVE_DECODE"] = "1"
 
 # 一致性抽查：同一 prompt 三路径的贪心输出（批内取 4 条）
 os.environ["MXFA_M1_DECODE"] = "0"
@@ -129,5 +140,8 @@ os.environ["MXFA_M1_DECODE"] = "0"
 args.output.parent.mkdir(parents=True, exist_ok=True)
 args.output.write_text(json.dumps({
     "kind": "e2e_batch_bench", "model": MODEL, "max_tokens": args.max_tokens,
-    "max_model_len": args.max_model_len, "registration": reg, "results": results}, indent=2), encoding="utf-8")
+    "vendor_direct_included": args.include_vendor,
+    "max_model_len": args.max_model_len, "registration": reg,
+    "measurement_note": "In-process environment switching may not alter imported worker/plugin state; interpret each path only when dispatch_events proves its backend.",
+    "results": results}, indent=2), encoding="utf-8")
 print(f"Wrote {args.output}", flush=True)
