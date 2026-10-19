@@ -7,6 +7,7 @@ by import path inside spawned EngineCore workers.
 from __future__ import annotations
 
 import os
+from integrations.vllm.m1_config import choose_m1_launch
 
 from vllm.v1.attention.backend import AttentionType
 _METAX_IMPL = None
@@ -270,10 +271,7 @@ def _try_native_decode(args, kwargs):
             _scale = kwargs.get("softmax_scale") or (D ** -0.5)
             _msl = int(bt.shape[1]) * int(k_cache.shape[1])
             _base = B * int(k_cache.shape[2])
-            _np = 1
-            while _np < 64 and _base * _np < 2048:
-                _np *= 2
-            _c_len = (_msl + _np - 1) // _np
+            _np, _c_len = choose_m1_launch(_base, _msl, 32 if (HQ // int(k_cache.shape[2])) == 8 else 16)
             # vLLM hands us q as a slice of a fused QKV buffer, and some model
             # families (Llama on this stack) keep the batch stride padded, so
             # reshape() alone yields a non-contiguous view.  Both bindings

@@ -5,6 +5,7 @@ import torch
 
 from integrations.vllm import decoder_adapter
 from integrations.vllm.decoder_adapter import DecoderAdapterBlocked, decode_forward, inspect_layout
+from integrations.vllm.m1_config import choose_m1_launch
 
 
 @dataclass
@@ -74,3 +75,20 @@ def test_transparent_path_flattens_capture_seq_lens(monkeypatch):
     assert layout is None
     assert seen["cache_seqlens"].shape == (2,)
     assert seen["block_table"].shape == (2, 2)
+
+
+def test_m1_launch_default_and_explicit_profile_override(monkeypatch):
+    monkeypatch.delenv("MXFA_M1_NP", raising=False)
+    monkeypatch.delenv("MXFA_M1_CHUNK_LEN", raising=False)
+    assert choose_m1_launch(32, 8192, 16) == (64, 128)
+
+    monkeypatch.setenv("MXFA_M1_NP", "16")
+    monkeypatch.setenv("MXFA_M1_CHUNK_LEN", "576")
+    assert choose_m1_launch(32, 8192, 16) == (16, 576)
+
+
+@pytest.mark.parametrize("value", ["3", "128", "0", "-1", "abc"])
+def test_m1_launch_rejects_invalid_np(monkeypatch, value):
+    monkeypatch.setenv("MXFA_M1_NP", value)
+    with pytest.raises(ValueError, match="MXFA_M1_NP"):
+        choose_m1_launch(32, 8192, 16)

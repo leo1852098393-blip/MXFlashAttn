@@ -17,6 +17,7 @@ from typing import Any
 import torch
 
 from mxflashattn import flash_attn_with_kvcache
+from integrations.vllm.m1_config import choose_m1_launch
 
 # inspect_layout() reads query_start_loc / seq_lens back to the host, which is a
 # device synchronisation. Inside vLLM this runs once per layer per decode step
@@ -88,12 +89,8 @@ def _try_m1_split_decode(
         extension = _load_m1_extension()
         max_seq = int(block_table.shape[1]) * int(key_cache.shape[1])
         base = batch * kv_heads
-        nparts = 1
-        while nparts < 64 and base * nparts < 2048:
-            nparts *= 2
         rows_block = 32 if gqa == 8 else 16
-        chunk_len = (max_seq + nparts - 1) // nparts
-        chunk_len = ((chunk_len + rows_block - 1) // rows_block) * rows_block
+        nparts, chunk_len = choose_m1_launch(base, max_seq, rows_block)
         stream = torch.cuda.current_stream().cuda_stream
         result = extension.paged_decode_split(
             query.contiguous(),

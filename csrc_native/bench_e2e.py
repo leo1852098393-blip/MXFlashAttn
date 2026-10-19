@@ -27,13 +27,30 @@ parser.add_argument("--batches", type=int, nargs="+", default=[128, 64],
 parser.add_argument("--max-tokens", type=int, default=256)
 parser.add_argument("--max-model-len", type=int, default=2048,
                     help="引擎上下文窗口；长序列跑 2048 生成时需 4096")
+parser.add_argument("--prompt-repeats", type=int, default=1,
+                    help="重复提示词主体的次数，用于制造不同 KV 长度")
 parser.add_argument("--output", type=Path, default=Path("artifacts/bench-e2e.json"))
 parser.add_argument("--trust-remote-code", action="store_true",
                     help="允许加载含 auto_map 自定义代码的模型仓库"
                          "（如 PaddleOCR-VL；vLLM 无对应环境变量，必须走构造参数）")
 parser.add_argument("--include-vendor", action="store_true",
                     help="额外测原厂 vendor-direct 路径，作为独立基线")
+parser.add_argument("--path", choices=("all", "vendor", "v7", "m1"),
+                    default="all",
+                    help="独立进程模式：只运行一个已固定的 dispatch 路径")
 args = parser.parse_args()
+
+# In single-path mode these flags must be set before importing/registering the
+# vLLM plugin. This makes the process suitable for fair profile sweeps.
+if args.path == "vendor":
+    os.environ["MXFA_NATIVE_DECODE"] = "0"
+    os.environ["MXFA_M1_DECODE"] = "0"
+elif args.path == "v7":
+    os.environ["MXFA_NATIVE_DECODE"] = "1"
+    os.environ["MXFA_M1_DECODE"] = "0"
+elif args.path == "m1":
+    os.environ["MXFA_NATIVE_DECODE"] = "1"
+    os.environ["MXFA_M1_DECODE"] = "1"
 
 import torch
 from integrations.vllm.config import QUICK_MODEL
@@ -69,7 +86,11 @@ TEMPLATES = [
 
 
 def make_prompts(n):
-    return [f"{TEMPLATES[i % len(TEMPLATES)]} Case {i:04d}." for i in range(n)]
+    prompts = []
+    for i in range(n):
+        base = f"{TEMPLATES[i % len(TEMPLATES)]} Case {i:04d}."
+        prompts.append(" ".join([base] * args.prompt_repeats))
+    return prompts
 
 
 def dispatch_snapshot():
@@ -100,13 +121,12 @@ os.environ["MXFA_M1_DECODE"] = "0"
 engine.generate(make_prompts(8), SamplingParams(temperature=0.0, max_tokens=8))
 
 paths = []
-if args.include_vendor:
+if args.path in ("all", "vendor") and args.include_vendor:
     paths.append(("vendor_direct", "0", "0", None))
-paths.extend((
-    ("v7", "1", "0", None),
-    ("m1_um", "1", "1", "1"),
-    ("m1_um2", "1", "1", "2"),
-))
+if args.path in ("all", "v7"):
+    paths.append(("v7", "1", "0", None))
+if args.path in ("all", "m1"):
+    paths.extend((("m1_um", "1", "1", "1"), ("m1_um2", "1", "1", "2")))
 for label, native, m1, um in paths:
     os.environ["MXFA_NATIVE_DECODE"] = native
     os.environ["MXFA_M1_DECODE"] = m1
@@ -117,31 +137,33 @@ for label, native, m1, um in paths:
         r = timed_run(n, args.max_tokens)
         runs.append(r)
         print(f"[{label}] batch={r['batch']} tps={r['tokens_per_s']} "
-              f"({r['gen_tokens']} tok / {r['wall_s']}s) disp={r['dispatch_delta']}", flush=True)
+              f"({r['gen_tokens']} tok / {r['wall_s']}s) disp={r['dispatch_events']}", flush=True)
     results[label] = runs
 
 os.environ["MXFA_M1_DECODE"] = "0"
 os.environ["MXFA_NATIVE_DECODE"] = "1"
 
-# 一致性抽查：同一 prompt 三路径的贪心输出（批内取 4 条）
-os.environ["MXFA_M1_DECODE"] = "0"
-ref = engine.generate(make_prompts(4), SamplingParams(temperature=0.0, max_tokens=48))
-ref_texts = [o.outputs[0].text for o in ref]
-for label, m1, um in (("m1_um", "1", "1"), ("m1_um2", "1", "2")):
-    os.environ["MXFA_M1_DECODE"] = m1
-    if um is not None:
-        os.environ["MXFA_M1_UM"] = um
-    out = engine.generate(make_prompts(4), SamplingParams(temperature=0.0, max_tokens=48))
-    match = sum(a == b for a, b in zip(ref_texts, (o.outputs[0].text for o in out)))
-    results.setdefault("text_match", {})[label] = f"{match}/4"
-    print(f"[match] {label}: {match}/4", flush=True)
-os.environ["MXFA_M1_DECODE"] = "0"
+if args.path == "all":
+    # 一致性抽查：同一 prompt 三路径的贪心输出（批内取 4 条）
+    os.environ["MXFA_M1_DECODE"] = "0"
+    ref = engine.generate(make_prompts(4), SamplingParams(temperature=0.0, max_tokens=48))
+    ref_texts = [o.outputs[0].text for o in ref]
+    for label, m1, um in (("m1_um", "1", "1"), ("m1_um2", "1", "2")):
+        os.environ["MXFA_M1_DECODE"] = m1
+        if um is not None:
+            os.environ["MXFA_M1_UM"] = um
+        out = engine.generate(make_prompts(4), SamplingParams(temperature=0.0, max_tokens=48))
+        match = sum(a == b for a, b in zip(ref_texts, (o.outputs[0].text for o in out)))
+        results.setdefault("text_match", {})[label] = f"{match}/4"
+        print(f"[match] {label}: {match}/4", flush=True)
+    os.environ["MXFA_M1_DECODE"] = "0"
 
 args.output.parent.mkdir(parents=True, exist_ok=True)
 args.output.write_text(json.dumps({
     "kind": "e2e_batch_bench", "model": MODEL, "max_tokens": args.max_tokens,
     "vendor_direct_included": args.include_vendor,
-    "max_model_len": args.max_model_len, "registration": reg,
+    "max_model_len": args.max_model_len, "prompt_repeats": args.prompt_repeats,
+    "path": args.path, "registration": reg,
     "measurement_note": "In-process environment switching may not alter imported worker/plugin state; interpret each path only when dispatch_events proves its backend.",
     "results": results}, indent=2), encoding="utf-8")
 print(f"Wrote {args.output}", flush=True)
