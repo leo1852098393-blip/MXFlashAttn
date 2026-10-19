@@ -101,6 +101,20 @@ Python prototype 已经确认慢 8--32 倍，不再投入 Python 层微优化，
    M1 `[B, 1, H, D]` contract。
 5. 最后才考虑默认 dispatcher 和对外性能表述。
 
+## 实验结果汇总
+
+profile sweep 完成后，先运行汇总器：
+
+```bash
+python scripts/summarize_c500_m1_profile.py artifacts/m1-profile \
+  --head-dim 128 --gqa-ratio 4 \
+  --output artifacts/m1-profile/summary.json
+```
+
+汇总器只把“v7 和 M1 都有真实 dispatch 证据、且吞吐提升达到门槛”的
+点标为候选；输出的 profile 仍然是 `calibrated=false`，因为 token-level
+一致性、重复运行稳定性和跨形状参数仍需单独验收。
+
 ## 参考资料
 
 - FlashAttention-2: https://arxiv.org/abs/2307.08691
