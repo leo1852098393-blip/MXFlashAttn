@@ -37,3 +37,13 @@ def test_summary_rejects_unverified_m1_even_when_faster(tmp_path):
     result = summarize(tmp_path, minimum_gain_pct=5.0, head_dim=128, gqa_ratio=4)
     assert result["cases"][0]["candidate"] is False
     assert result["cases"][0]["reason"] == "m1_dispatch_unverified"
+
+
+def test_summary_keeps_only_best_np_for_each_profile_shape(tmp_path):
+    write_run(tmp_path, "v7_b16_s2048_np8.json", "v7", 100.0, {"native_decode": 10})
+    write_run(tmp_path, "m1_b16_s2048_np8.json", "m1", 106.0, {"m1_split_decode": 10})
+    write_run(tmp_path, "v7_b16_s2048_np16.json", "v7", 100.0, {"native_decode": 10})
+    write_run(tmp_path, "m1_b16_s2048_np16.json", "m1", 120.0, {"m1_split_decode": 10})
+    result = summarize(tmp_path, minimum_gain_pct=5.0, head_dim=128, gqa_ratio=4)
+    assert len(result["profile"]["points"]) == 1
+    assert result["profile"]["metadata"]["np_by_point"] == {"b16_s2048": 16}

@@ -49,7 +49,7 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
         grouped.setdefault(key, {})[data["path"]] = data
 
     cases = []
-    profile_points = []
+    profile_candidates: dict[tuple[int, int], tuple[float, dict]] = {}
     for (batch, seqlen, nparts), runs in sorted(grouped.items()):
         v7 = runs.get("v7")
         m1 = runs.get("m1")
@@ -85,7 +85,7 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
         # No point is marked calibrated here. The runtime profile must also
         # pass token-level correctness and repeated-run stability checks.
         if candidate:
-            profile_points.append({
+            point = {
                 "phase": "decode",
                 "batch_size": batch,
                 "query_len": 1,
@@ -95,7 +95,21 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
                 "backend": "m1_split_kv",
                 "median_latency_ms": round(1000.0 / m1["throughput"], 6),
                 "sample_count": 1,
-            })
+            }
+            shape_key = (batch, seqlen)
+            previous = profile_candidates.get(shape_key)
+            if previous is None or gain_pct > previous[0]:
+                profile_candidates[shape_key] = (gain_pct, point)
+    profile_points = [point for _, point in sorted(profile_candidates.values(), key=lambda item: item[1]["kv_len"])]
+    selected_np = {
+        f"b{batch}_s{seqlen}": next(
+            case["np"] for case in cases
+            if case["batch"] == batch and case["kv_len_request"] == seqlen
+            and case["candidate"]
+            and case["gain_pct"] == round(gain, 3)
+        )
+        for (batch, seqlen), (gain, _) in profile_candidates.items()
+    }
     return {
         "schema_version": 1,
         "calibrated": False,
@@ -110,8 +124,7 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
             "metadata": {
                 "correctness_gate": "pending",
                 "np_by_point": {
-                    f"b{case['batch']}_s{case['kv_len_request']}": case["np"]
-                    for case in cases if case["candidate"]
+                    **selected_np,
                 },
             },
         },
