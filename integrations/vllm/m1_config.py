@@ -19,7 +19,7 @@ def _positive_int(name: str) -> int | None:
 
 
 def choose_m1_launch(base: int, max_seq: int, rows_block: int) -> tuple[int, int]:
-    """Return (split parts, chunk length), preserving the calibrated default.
+    """Return (split parts, chunk length), using an uncalibrated heuristic.
 
     The overrides are intentionally opt-in and are meant for C500 profile
     sweeps. They do not change the default launch policy used by v1.4/v1.5.
@@ -43,4 +43,6 @@ def choose_m1_launch(base: int, max_seq: int, rows_block: int) -> tuple[int, int
         chunk_len = ((chunk_len + rows_block - 1) // rows_block) * rows_block
     else:
         chunk_len = forced_chunk
+        if nparts * chunk_len < max_seq:
+            raise ValueError("MXFA_M1_CHUNK_LEN does not cover the cache capacity")
     return nparts, chunk_len

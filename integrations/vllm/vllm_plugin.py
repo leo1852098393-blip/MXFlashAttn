@@ -271,7 +271,8 @@ def _try_native_decode(args, kwargs):
             _scale = kwargs.get("softmax_scale") or (D ** -0.5)
             _msl = int(bt.shape[1]) * int(k_cache.shape[1])
             _base = B * int(k_cache.shape[2])
-            _np, _c_len = choose_m1_launch(_base, _msl, 32 if (HQ // int(k_cache.shape[2])) == 8 else 16)
+            # Preserve this wrapper's historical unrounded chunk calculation.
+            _np, _c_len = choose_m1_launch(_base, _msl, 1)
             # vLLM hands us q as a slice of a fused QKV buffer, and some model
             # families (Llama on this stack) keep the batch stride padded, so
             # reshape() alone yields a non-contiguous view.  Both bindings

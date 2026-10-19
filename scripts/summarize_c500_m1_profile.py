@@ -1,161 +1,135 @@
-"""Summarize independent-process C500 M1/v7 runs.
-
-The generated profile is deliberately uncalibrated. A separate correctness
-gate must approve candidate points before runtime dispatch can consume it.
-"""
-
+"""Compare fixed-path E2E evidence; never convert throughput into kernel profiles."""
 from __future__ import annotations
-
 import argparse
 import json
-import re
+import math
 from pathlib import Path
+from statistics import median
+
+MATCH_FIELDS = ("model", "prompt_tokens", "max_tokens", "max_model_len", "seed",
+                "enable_prefix_caching", "environment", "measurement")
+EXPECTED = {"vendor": "vendor_direct", "v7": "native_decode", "m1": "m1_split_decode"}
 
 
-NAME = re.compile(r"^(?P<path>v7|m1)_b(?P<batch>\d+)_s(?P<seqlen>\d+)_np(?P<np>\d+)\.json$")
+def validate(payload):
+    try:
+        return _validate(payload)
+    except (AttributeError, TypeError, ValueError, KeyError, OverflowError):
+        return "malformed_evidence"
 
 
-def _read_run(path: Path) -> dict:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    results = payload.get("results", {})
-    if payload.get("path") == "v7":
-        rows = results.get("v7", [])
-        label = "v7"
-    else:
-        rows = results.get("m1_um2") or results.get("m1_um") or []
-        label = "m1"
-    row = rows[0] if rows else {}
-    events = row.get("dispatch_events", {})
-    m1_events = int(events.get("m1_split_decode", 0))
-    v7_events = int(events.get("native_decode", 0))
-    return {
-        "path": label,
-        "throughput": float(row["tokens_per_s"]) if row.get("tokens_per_s") else None,
-        "wall_s": float(row["wall_s"]) if row.get("wall_s") else None,
-        "prompt_tokens_max": row.get("prompt_tokens_max"),
-        "dispatch_events": events,
-        "dispatch_verified": (m1_events > 0 if label == "m1" else v7_events > 0),
-        "payload": payload,
-    }
+def _validate(payload):
+    if payload.get("kind") != "fixed_path_e2e" or payload.get("schema_version") != 2:
+        return "legacy_or_unknown_schema"
+    if any(k not in payload for k in MATCH_FIELDS):
+        return "missing_configuration"
+    rows = payload.get("runs", [])
+    if len(rows) < 3:
+        return "insufficient_repeats"
+    expected = EXPECTED.get(payload.get("path"))
+    for row in rows:
+        if not expected or row.get("successful_dispatch_events", {}).get(expected, 0) <= 0:
+            return "dispatch_unverified"
+        if any(row.get("successful_dispatch_events", {}).get(k, 0) > 0
+               for k in ("native_decode", "m1_split_decode") if k != expected):
+            return "mixed_native_paths"
+        value = row.get("tokens_per_s", 0)
+        if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            return "invalid_timing"
+        wall = row.get("wall_s", 0)
+        total = row.get("gen_tokens", 0)
+        if (not isinstance(wall, (int, float)) or not math.isfinite(wall) or wall <= 0
+                or not isinstance(total, int) or total <= 0
+                or not math.isclose(value, total / wall, rel_tol=1e-6)):
+            return "invalid_timing"
+        batch = row.get("batch", 0)
+        tokens = row.get("output_token_ids", [])
+        if batch <= 0 or len(tokens) != batch or any(len(t) != payload["max_tokens"] for t in tokens):
+            return "incomplete_output"
+        if total != sum(map(len, tokens)):
+            return "incomplete_output"
+        if row.get("prompt_tokens") != [payload["prompt_tokens"]] * batch or not row.get("prompt_hash"):
+            return "invalid_prompt_evidence"
+    if len({r.get("repeat") for r in rows}) != len(rows):
+        return "duplicate_repeats"
+    if any(r["batch"] != rows[0]["batch"] or r["prompt_hash"] != rows[0]["prompt_hash"]
+           or r["output_token_ids"] != rows[0]["output_token_ids"] for r in rows[1:]):
+        return "repeatability_failed"
+    return None
 
 
-def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ratio: int) -> dict:
-    grouped: dict[tuple[int, int, int], dict[str, dict]] = {}
-    for path in sorted(directory.glob("*.json")):
-        match = NAME.match(path.name)
-        if not match:
+def compare(reference, candidate, minimum_gain_pct):
+    for label, payload in (("reference", reference), ("candidate", candidate)):
+        error = validate(payload)
+        if error:
+            return {"candidate": False, "reason": f"{label}:{error}"}
+    if any(reference[k] != candidate[k] for k in MATCH_FIELDS):
+        return {"candidate": False, "reason": "configuration_mismatch"}
+    ref, cand = reference["runs"][0], candidate["runs"][0]
+    if ref["batch"] != cand["batch"] or ref["prompt_hash"] != cand["prompt_hash"]:
+        return {"candidate": False, "reason": "prompt_mismatch"}
+    equal = ref["output_token_ids"] == cand["output_token_ids"]
+    ref_tps = median(r["tokens_per_s"] for r in reference["runs"])
+    cand_tps = median(r["tokens_per_s"] for r in candidate["runs"])
+    gain = (cand_tps / ref_tps - 1) * 100
+    passed = equal and gain >= minimum_gain_pct
+    return {"candidate": passed, "reason": "eligible_for_hardware_review" if passed else
+            "token_mismatch" if not equal else "no_material_throughput_gain",
+            "token_ids_equal": equal, "gain_pct": gain,
+            "reference_median_tokens_per_s": ref_tps, "m1_median_tokens_per_s": cand_tps}
+
+
+def summarize(directory: Path, *, minimum_gain_pct=5.0, head_dim=None, gqa_ratio=None):
+    if not math.isfinite(minimum_gain_pct) or minimum_gain_pct < 0:
+        raise ValueError("minimum_gain_pct must be finite and non-negative")
+    inputs, ignored = [], []
+    for file in sorted(directory.glob("*.json")):
+        if file.name in ("manifest.json", "summary.json"):
             continue
-        data = _read_run(path)
-        key = (int(match["batch"]), int(match["seqlen"]), int(match["np"]))
-        grouped.setdefault(key, {})[data["path"]] = data
-
+        try:
+            payload = json.loads(file.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or payload.get("kind") != "fixed_path_e2e":
+                ignored.append({"file": file.name, "reason": "legacy_or_unknown_schema"})
+                continue
+            error = validate(payload)
+            if error:
+                ignored.append({"file": file.name, "reason": error})
+                continue
+            inputs.append((file.name, payload))
+        except (ValueError, OSError) as exc:
+            ignored.append({"file": file.name, "reason": str(exc)})
     cases = []
-    profile_candidates: dict[tuple[int, int], tuple[float, int, dict]] = {}
-    for (batch, seqlen, nparts), runs in sorted(grouped.items()):
-        v7 = runs.get("v7")
-        m1 = runs.get("m1")
-        candidate = None
-        reason = "missing_pair"
-        if v7 and m1 and v7["throughput"] and m1["throughput"]:
-            gain_pct = (m1["throughput"] / v7["throughput"] - 1.0) * 100.0
-            candidate = gain_pct >= minimum_gain_pct
-            if not v7["dispatch_verified"]:
-                reason = "v7_dispatch_unverified"
-                candidate = False
-            elif not m1["dispatch_verified"]:
-                reason = "m1_dispatch_unverified"
-                candidate = False
-            elif candidate:
-                reason = "throughput_gate_pass_pending_correctness"
-            else:
-                reason = "no_material_throughput_gain"
-        else:
-            gain_pct = None
-        actual_kv_len = (
-            m1.get("prompt_tokens_max")
-            if m1 and m1.get("prompt_tokens_max") is not None
-            else seqlen
-        )
-        case = {
-            "batch": batch,
-            "kv_len_request": seqlen,
-            "prompt_tokens_max": actual_kv_len,
-            "np": nparts,
-            "v7_tokens_per_s": v7["throughput"] if v7 else None,
-            "m1_tokens_per_s": m1["throughput"] if m1 else None,
-            "gain_pct": round(gain_pct, 3) if gain_pct is not None else None,
-            "dispatch_verified": bool(v7 and m1 and v7["dispatch_verified"] and m1["dispatch_verified"]),
-            "candidate": bool(candidate),
-            "reason": reason,
-        }
-        cases.append(case)
-        # No point is marked calibrated here. The runtime profile must also
-        # pass token-level correctness and repeated-run stability checks.
-        if candidate:
-            point = {
-                "phase": "decode",
-                "batch_size": batch,
-                "query_len": 1,
-                "kv_len": actual_kv_len,
-                "head_dim": head_dim,
-                "gqa_ratio": gqa_ratio,
-                "backend": "m1_split_kv",
-                "median_latency_ms": round(1000.0 / m1["throughput"], 6),
-                "sample_count": 1,
-            }
-            shape_key = (batch, actual_kv_len)
-            previous = profile_candidates.get(shape_key)
-            if previous is None or gain_pct > previous[0]:
-                profile_candidates[shape_key] = (gain_pct, nparts, point)
-    profile_points = [
-        point for _, _, point in sorted(
-            profile_candidates.values(), key=lambda item: item[2]["kv_len"]
-        )
-    ]
-    selected_np = {
-        f"b{batch}_s{kv_len}": nparts
-        for (batch, kv_len), (_, nparts, _) in profile_candidates.items()
-    }
-    return {
-        "schema_version": 1,
-        "calibrated": False,
-        "minimum_gain_pct": minimum_gain_pct,
-        "correctness_gate": "pending",
-        "cases": cases,
-        "profile": {
-            "schema_version": 1,
-            "calibrated": False,
-            "environment": {"source": str(directory)},
-            "points": profile_points,
-            "metadata": {
-                "correctness_gate": "pending",
-                "np_by_point": {
-                    **selected_np,
-                },
-            },
-        },
-    }
+    for file, candidate in inputs:
+        if candidate.get("path") != "m1":
+            continue
+        row = {"file": file, "np": candidate.get("launch", {}).get("np"), "comparisons": {}}
+        for backend in ("vendor", "v7"):
+            matches = [p for _, p in inputs if p.get("path") == backend
+                       and all(p.get(k) == candidate.get(k) for k in MATCH_FIELDS)
+                       and p.get("runs") and candidate.get("runs")
+                       and p["runs"][0].get("batch") == candidate["runs"][0].get("batch")]
+            row["comparisons"][backend] = (
+                compare(matches[0], candidate, minimum_gain_pct) if len(matches) == 1
+                else {"candidate": False, "reason": "missing_or_ambiguous_reference"})
+        row["candidate"] = all(c["candidate"] for c in row["comparisons"].values())
+        cases.append(row)
+    return {"kind": "e2e_candidate_review", "calibrated": False, "cases": cases,
+            "ignored": ignored, "minimum_gain_pct": minimum_gain_pct,
+            "profile": {"schema_version": 1, "calibrated": False, "environment": {}, "points": []},
+            "note": "E2E throughput includes prefill and scheduling; no kernel latency or fixed-KV profile inferred."}
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--minimum-gain-pct", type=float, default=5.0)
-    parser.add_argument("--head-dim", type=int, required=True)
-    parser.add_argument("--gqa-ratio", type=int, required=True)
+    parser.add_argument("--minimum-gain-pct", type=float, default=5)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    result = summarize(
-        args.directory,
-        minimum_gain_pct=args.minimum_gain_pct,
-        head_dim=args.head_dim,
-        gqa_ratio=args.gqa_ratio,
-    )
+    result = summarize(args.directory, minimum_gain_pct=args.minimum_gain_pct)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {len(result['cases'])} cases; {sum(c['candidate'] for c in result['cases'])} candidates")
-    return 0
+    print(f"Reviewed {len(result['cases'])} M1 configurations")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

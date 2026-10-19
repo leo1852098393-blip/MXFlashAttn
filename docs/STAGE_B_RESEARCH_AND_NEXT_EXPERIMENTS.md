@@ -55,16 +55,17 @@ Python 调度层。
 
 ## 下一轮上机实验矩阵
 
-每一个候选必须用独立进程运行，且保存 dispatch histogram、输出 token ids、
-wall time、token/s、显存和 kernel 参数。
+每一个候选必须由独立的 vLLM 进程运行，且保存 dispatch histogram、输出
+token ids、wall time、token/s 和启动参数。当前固定路径 harness 的 token/s
+是包含 prefill、decode、调度和 dispatch 记录开销的 E2E 指标，不能解释成
+单独的 kernel latency，也不能直接生成 kernel profile。
 
 ### M1 profile sweep
 
 - `batch`: 1, 4, 8, 16, 32
 - `KV length`: 512, 1024, 2048, 4096, 8192, 16384
-- `GQA`: 2, 4, 8
-- `head_dim`: 64, 128
-- `dtype`: FP16, BF16
+- `GQA`、`head_dim`、`dtype`：必须由实际模型/实例支持的 workload 分别覆盖；
+  当前脚本只负责固定模型的 E2E sweep，不会伪造这些维度。
 - `UM`: 0, 1, 2
 - `NP`: 1, 2, 4, 8, 16, 32, 64
 
@@ -93,7 +94,8 @@ Python prototype 已经确认慢 8--32 倍，不再投入 Python 层微优化，
 
 ## 实施顺序
 
-1. 使用 `MXFA_M1_NP` 和 `MXFA_M1_CHUNK_LEN` 做独立进程 profile sweep。
+1. 使用 `MXFA_M1_NP` 做独立进程 E2E sweep。当前 sweep 不设置
+   `MXFA_M1_CHUNK_LEN`，避免人为指定的 chunk 无法覆盖不断增长的 decode KV cache。
 2. 先定位输出不一致的最小 shape，再检查 split combine、UM 缩放和 page 边界。
 3. 形成精确 profile；只有 profile 标记 `calibrated=true` 且通过一致性 gate
    的点才允许选择 M1。
@@ -107,13 +109,13 @@ profile sweep 完成后，先运行汇总器：
 
 ```bash
 python scripts/summarize_c500_m1_profile.py artifacts/m1-profile \
-  --head-dim 128 --gqa-ratio 4 \
   --output artifacts/m1-profile/summary.json
 ```
 
-汇总器只把“v7 和 M1 都有真实 dispatch 证据、且吞吐提升达到门槛”的
-点标为候选；输出的 profile 仍然是 `calibrated=false`，因为 token-level
-一致性、重复运行稳定性和跨形状参数仍需单独验收。
+汇总器只把“vendor、v7 和 M1 都有真实 dispatch 证据、输出 token 一致、
+重复运行稳定且吞吐达到门槛”的点标为候选。它只生成 E2E candidate review；
+输出的 profile 固定为 `calibrated=false`，因为 E2E 吞吐不能替代固定 KV
+形状的 kernel latency/profile 测量。
 
 ## 参考资料
 

@@ -87,6 +87,13 @@ def test_m1_launch_default_and_explicit_profile_override(monkeypatch):
     assert choose_m1_launch(32, 8192, 16) == (16, 576)
 
 
+def test_m1_launch_rejects_explicit_chunk_without_full_cache_coverage(monkeypatch):
+    monkeypatch.setenv("MXFA_M1_NP", "16")
+    monkeypatch.setenv("MXFA_M1_CHUNK_LEN", "511")
+    with pytest.raises(ValueError, match="cover the cache capacity"):
+        choose_m1_launch(32, 8192, 16)
+
+
 @pytest.mark.parametrize("value", ["3", "128", "0", "-1", "abc"])
 def test_m1_launch_rejects_invalid_np(monkeypatch, value):
     monkeypatch.setenv("MXFA_M1_NP", value)
