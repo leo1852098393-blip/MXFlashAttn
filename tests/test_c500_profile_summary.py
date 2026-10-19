@@ -12,6 +12,7 @@ def write_run(root, name, path, tps, events):
                 "batch": 16,
                 "wall_s": 1.0,
                 "tokens_per_s": tps,
+                "prompt_tokens_max": 2048,
                 "dispatch_events": events,
             }]
         },

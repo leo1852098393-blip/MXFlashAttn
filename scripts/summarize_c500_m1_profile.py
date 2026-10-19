@@ -32,6 +32,7 @@ def _read_run(path: Path) -> dict:
         "path": label,
         "throughput": float(row["tokens_per_s"]) if row.get("tokens_per_s") else None,
         "wall_s": float(row["wall_s"]) if row.get("wall_s") else None,
+        "prompt_tokens_max": row.get("prompt_tokens_max"),
         "dispatch_events": events,
         "dispatch_verified": (m1_events > 0 if label == "m1" else v7_events > 0),
         "payload": payload,
@@ -70,9 +71,15 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
                 reason = "no_material_throughput_gain"
         else:
             gain_pct = None
+        actual_kv_len = (
+            m1.get("prompt_tokens_max")
+            if m1 and m1.get("prompt_tokens_max") is not None
+            else seqlen
+        )
         case = {
             "batch": batch,
             "kv_len_request": seqlen,
+            "prompt_tokens_max": actual_kv_len,
             "np": nparts,
             "v7_tokens_per_s": v7["throughput"] if v7 else None,
             "m1_tokens_per_s": m1["throughput"] if m1 else None,
@@ -89,7 +96,7 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
                 "phase": "decode",
                 "batch_size": batch,
                 "query_len": 1,
-                "kv_len": seqlen,
+                "kv_len": actual_kv_len,
                 "head_dim": head_dim,
                 "gqa_ratio": gqa_ratio,
                 "backend": "m1_split_kv",

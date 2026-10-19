@@ -108,9 +108,16 @@ def timed_run(n, max_tokens):
     outputs = engine.generate(prompts, sp)
     wall = time.perf_counter() - t0
     total = sum(len(o.outputs[0].token_ids) for o in outputs)
+    prompt_lengths = [
+        len(getattr(output, "prompt_token_ids", ()) or ())
+        for output in outputs
+    ]
     events = dispatch_snapshot()
     return {"batch": n, "max_tokens": max_tokens, "wall_s": round(wall, 3),
             "gen_tokens": total, "tokens_per_s": round(total / wall, 2),
+            "prompt_tokens_min": min(prompt_lengths) if prompt_lengths else None,
+            "prompt_tokens_max": max(prompt_lengths) if prompt_lengths else None,
+            "prompt_tokens_total": sum(prompt_lengths),
             "dispatch_events": dict(events)}
 
 
