@@ -15,6 +15,44 @@ import sys
 from pathlib import Path
 
 
+def build_manifest(
+    *,
+    model: str,
+    batches: list[int],
+    seqlens: list[int],
+    nparts: list[int],
+    output_dir: Path,
+    max_tokens: int,
+    python_executable: str = sys.executable,
+) -> list[dict]:
+    root = Path(__file__).resolve().parents[1]
+    bench = root / "csrc_native" / "bench_e2e.py"
+    manifest = []
+    for batch in batches:
+        for seqlen in seqlens:
+            for np_value in nparts:
+                if np_value <= 0 or np_value > 64 or np_value & (np_value - 1):
+                    raise ValueError("NP values must be powers of two in [1, 64]")
+                for path in ("v7", "m1"):
+                    stem = f"{path}_b{batch}_s{seqlen}_np{np_value}"
+                    output = output_dir / f"{stem}.json"
+                    prompt_repeats = max(1, seqlen // 12)
+                    command = [
+                        python_executable, str(bench), "--path", path,
+                        "--model", model, "--batches", str(batch),
+                        "--max-tokens", str(max_tokens),
+                        "--prompt-repeats", str(prompt_repeats),
+                        "--max-model-len", str(max(2048, seqlen + 128)),
+                        "--output", str(output),
+                    ]
+                    manifest.append({
+                        "stem": stem, "path": path, "batch": batch,
+                        "seqlen": seqlen, "np": np_value,
+                        "output": str(output), "command": command,
+                    })
+    return manifest
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
@@ -26,35 +64,24 @@ def main() -> int:
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[1]
-    bench = root / "csrc_native" / "bench_e2e.py"
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    manifest = []
-    for batch in args.batches:
-        for seqlen in args.seqlen:
-            for nparts in args.np:
-                for path in ("v7", "m1"):
-                    stem = f"{path}_b{batch}_s{seqlen}_np{nparts}"
-                    output = args.output_dir / f"{stem}.json"
-                    env = os.environ.copy()
-                    env["MXFA_M1_NP"] = str(nparts)
-                    env["MXFA_M1_CHUNK_LEN"] = str(max(16, (seqlen + nparts - 1) // nparts))
-                    prompt_repeats = max(1, seqlen // 12)
-                    command = [
-                        sys.executable, str(bench), "--path", path,
-                        "--model", args.model, "--batches", str(batch),
-                        "--max-tokens", str(args.max_tokens),
-                        "--prompt-repeats", str(prompt_repeats),
-                        "--max-model-len", str(max(2048, seqlen + 128)),
-                        "--output", str(output),
-                    ]
-                    manifest.append({
-                        "stem": stem, "path": path, "batch": batch,
-                        "seqlen": seqlen, "np": nparts,
-                        "output": str(output), "command": command,
-                    })
-                    if os.getenv("MXFLASHATTN_DRY_RUN") == "1":
-                        continue
-                    subprocess.run(command, cwd=root, env=env, check=True)
+    manifest = build_manifest(
+        model=args.model,
+        batches=args.batches,
+        seqlens=args.seqlen,
+        nparts=args.np,
+        output_dir=args.output_dir,
+        max_tokens=args.max_tokens,
+    )
+    for case in manifest:
+        env = os.environ.copy()
+        env["MXFA_M1_NP"] = str(case["np"])
+        env["MXFA_M1_CHUNK_LEN"] = str(
+            max(16, (case["seqlen"] + case["np"] - 1) // case["np"])
+        )
+        if os.getenv("MXFLASHATTN_DRY_RUN") == "1":
+            continue
+        subprocess.run(case["command"], cwd=root, env=env, check=True)
     (args.output_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
     )

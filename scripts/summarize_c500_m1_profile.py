@@ -50,7 +50,7 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
         grouped.setdefault(key, {})[data["path"]] = data
 
     cases = []
-    profile_candidates: dict[tuple[int, int], tuple[float, dict]] = {}
+    profile_candidates: dict[tuple[int, int], tuple[float, int, dict]] = {}
     for (batch, seqlen, nparts), runs in sorted(grouped.items()):
         v7 = runs.get("v7")
         m1 = runs.get("m1")
@@ -103,19 +103,18 @@ def summarize(directory: Path, *, minimum_gain_pct: float, head_dim: int, gqa_ra
                 "median_latency_ms": round(1000.0 / m1["throughput"], 6),
                 "sample_count": 1,
             }
-            shape_key = (batch, seqlen)
+            shape_key = (batch, actual_kv_len)
             previous = profile_candidates.get(shape_key)
             if previous is None or gain_pct > previous[0]:
-                profile_candidates[shape_key] = (gain_pct, point)
-    profile_points = [point for _, point in sorted(profile_candidates.values(), key=lambda item: item[1]["kv_len"])]
-    selected_np = {
-        f"b{batch}_s{seqlen}": next(
-            case["np"] for case in cases
-            if case["batch"] == batch and case["kv_len_request"] == seqlen
-            and case["candidate"]
-            and case["gain_pct"] == round(gain, 3)
+                profile_candidates[shape_key] = (gain_pct, nparts, point)
+    profile_points = [
+        point for _, _, point in sorted(
+            profile_candidates.values(), key=lambda item: item[2]["kv_len"]
         )
-        for (batch, seqlen), (gain, _) in profile_candidates.items()
+    ]
+    selected_np = {
+        f"b{batch}_s{kv_len}": nparts
+        for (batch, kv_len), (_, nparts, _) in profile_candidates.items()
     }
     return {
         "schema_version": 1,
