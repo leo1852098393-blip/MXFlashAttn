@@ -17,6 +17,9 @@ export PYTHONPATH=/workspace/mxflashattn_stageb
 `c500_preflight.py` 返回非零时不要启动任何 benchmark。尤其要注意：
 `mx-smi` 能看到 C500 不等于当前 Python 进程能使用 C500；必须同时看到
 `torch.cuda.is_available() == True` 且 `torch.cuda.device_count() >= 1`。
+脚本还会直接调用 `libmcruntime.so` 的 `mcGetDeviceCount`；如果出现
+`error_code=100` / `no MACA-capable device is detected`，应重启或更换实例，
+不要修改 MXFlashAttn 代码来规避。
 
 不要在同一 Python 进程里切换 vendor、v7、M1 环境变量。每个 path 都要
 由新的进程启动。

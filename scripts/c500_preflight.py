@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import ctypes
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -60,10 +62,48 @@ def probe_torch() -> dict:
     }
 
 
+def probe_maca_runtime() -> dict:
+    """Call the vendor runtime directly so a torch failure is diagnosable."""
+    candidates = (
+        os.getenv("MACA_RUNTIME_LIB"),
+        "/opt/maca/lib/libmcruntime.so",
+        "/opt/maca-3.5.3/lib/libmcruntime.so",
+    )
+    library = next((path for path in candidates if path and Path(path).exists()), None)
+    if library is None:
+        return {"available": False, "error": "libmcruntime.so not found"}
+    try:
+        runtime = ctypes.CDLL(library)
+        count = ctypes.c_int(-1)
+        get_count = runtime.mcGetDeviceCount
+        get_count.argtypes = [ctypes.POINTER(ctypes.c_int)]
+        get_count.restype = ctypes.c_int
+        code = int(get_count(ctypes.byref(count)))
+        error = None
+        try:
+            get_error = runtime.mcGetErrorString
+            get_error.argtypes = [ctypes.c_int]
+            get_error.restype = ctypes.c_char_p
+            raw = get_error(code)
+            error = raw.decode("utf-8", errors="replace") if raw else None
+        except (AttributeError, OSError):
+            pass
+        return {
+            "available": code == 0 and count.value > 0,
+            "library": library,
+            "error_code": code,
+            "error_string": error,
+            "device_count": count.value,
+        }
+    except (OSError, AttributeError) as exc:
+        return {"available": False, "library": library, "error": str(exc)}
+
+
 def main() -> int:
     result = {
         "python": sys.executable,
         "mx_smi": probe_mx_smi(),
+        "maca_runtime": probe_maca_runtime(),
         "torch": probe_torch(),
     }
     print(json.dumps(result, indent=2, ensure_ascii=True))
