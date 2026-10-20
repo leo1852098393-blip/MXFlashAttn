@@ -9,9 +9,14 @@
 导入烟测，再确认工作区源码优先：
 
 ```bash
+python scripts/c500_preflight.py
 python -c "import mxflashattn; print(mxflashattn.__version__)"
 export PYTHONPATH=/workspace/mxflashattn_stageb
 ```
+
+`c500_preflight.py` 返回非零时不要启动任何 benchmark。尤其要注意：
+`mx-smi` 能看到 C500 不等于当前 Python 进程能使用 C500；必须同时看到
+`torch.cuda.is_available() == True` 且 `torch.cuda.device_count() >= 1`。
 
 不要在同一 Python 进程里切换 vendor、v7、M1 环境变量。每个 path 都要
 由新的进程启动。
