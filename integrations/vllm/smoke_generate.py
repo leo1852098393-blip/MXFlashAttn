@@ -22,6 +22,7 @@ def candidate_dispatch_verified(records: list[dict]) -> bool:
         "vendor_direct",
         "mxmac_aten_correctness",
         "m1_split_decode",
+        "m1_split_decode_unrolled",
     }
     return any(
         event.get("path") in verified_paths

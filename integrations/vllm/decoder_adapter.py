@@ -17,7 +17,7 @@ from typing import Any
 import torch
 
 from mxflashattn import flash_attn_with_kvcache
-from integrations.vllm.m1_config import choose_m1_launch
+from integrations.vllm.m1_config import choose_m1_launch, select_m1_split_function
 
 # inspect_layout() reads query_start_loc / seq_lens back to the host, which is a
 # device synchronisation. Inside vLLM this runs once per layer per decode step
@@ -97,10 +97,10 @@ def _try_m1_split_decode(
         rows_block = 32 if gqa == 8 else 16
         nparts, chunk_len = choose_m1_launch(base, max_seq, rows_block)
         stream = torch.cuda.current_stream().cuda_stream
-        split_fn = (
-            extension.paged_decode_split
-            if cache_contiguous
-            else extension.paged_decode_split_strided
+        split_fn, operation = select_m1_split_function(
+            extension,
+            cache_contiguous=cache_contiguous,
+            unrolled_combine=os.getenv("MXFA_M1_UNROLLED_COMBINE", "0") == "1",
         )
         result = split_fn(
             query.contiguous(),
@@ -115,8 +115,12 @@ def _try_m1_split_decode(
         )
         from integrations.vllm.backend import _record_event
         _record_event({
-            "path": "m1_split_decode",
-            "operation": "paged_decode_split",
+            "path": (
+                "m1_split_decode_unrolled"
+                if operation == "paged_decode_split_unrolled"
+                else "m1_split_decode"
+            ),
+            "operation": operation,
             "fallback": "false",
             "nparts": str(nparts),
         })

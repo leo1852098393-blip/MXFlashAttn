@@ -105,7 +105,9 @@ serving workload.
 
 ## Scope and Follow-Up
 
-- The unrolled variant is not selected by default and is not wired into vLLM.
+- The unrolled variant is not selected by default. The vLLM adapter now exposes
+  it only through the explicit `MXFA_M1_UNROLLED_COMBINE=1` opt-in; strided
+  packed KV caches intentionally stay on the legacy strided binding.
 - Results cover one C500 software stack, one head dimension, one dtype for the
   dense matrix, and GQA 8. The ragged dtype check only establishes parity with
   the existing implementation for the tested inputs.
@@ -114,6 +116,31 @@ serving workload.
 - Before any dispatcher rule is considered, run same-process vLLM A/B with
   verified dispatch, identical prompts and output tokens, repeated TTFT and
   throughput measurements, and supported-shape correctness coverage.
+
+## vLLM Opt-In Wiring
+
+The serving adapter can select the experimental binding only when all of the
+following are true:
+
+```bash
+export MXFA_NATIVE_DECODE=1
+export MXFA_M1_DECODE=1
+export MXFA_M1_UNROLLED_COMBINE=1
+```
+
+The selection is recorded as
+`m1_split_decode_unrolled` /
+`paged_decode_split_unrolled`. With the flag unset, the existing
+`paged_decode_split` binding remains unchanged. Non-contiguous packed KV views
+continue to use `paged_decode_split_strided`, because there is no strided
+unrolled binding.
+
+The streaming validation harness also provides
+`--disable-async-scheduling`. On the 2026-10-23 C500 vLLM 0.17.0 container,
+the default asynchronous scheduler loaded the model but did not advance a
+submitted request; the same one-request probe completed when async scheduling
+was disabled. This is a harness/runtime condition, not evidence for changing
+the project library default.
 
 ## Raw Evidence
 

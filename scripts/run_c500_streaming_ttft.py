@@ -28,6 +28,12 @@ PROMPTS = [
 ]
 
 
+def _chunks(items: list[str], size: int) -> list[list[str]]:
+    if size <= 0:
+        raise ValueError("wave size must be positive")
+    return [items[start : start + size] for start in range(0, len(items), size)]
+
+
 def _mx_smi_used_bytes() -> int | None:
     try:
         output = subprocess.run(
@@ -67,6 +73,7 @@ async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str
     first_token = None
     finish = None
     token_count = 0
+    token_ids: list[int] = []
     text = ""
     last_output = None
     async for output in engine.generate(prompt, params, request_id):
@@ -77,6 +84,7 @@ async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str
         if delta_tokens and first_token is None:
             first_token = now
         token_count += delta_tokens
+        token_ids.extend(int(token_id) for token_id in completion.token_ids)
         text += completion.text
         if output.finished:
             finish = now
@@ -87,6 +95,7 @@ async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str
     return {
         "prompt": prompt,
         "generated_tokens": token_count,
+        "output_token_ids": token_ids,
         "generated_text": text,
         "first_token_latency_ms": (
             (first_token - arrival) * 1000 if first_token is not None else None
@@ -99,16 +108,16 @@ async def _run_request(engine, prompt: str, params, request_id: str) -> dict[str
 
 
 async def _run(args: argparse.Namespace) -> dict[str, Any]:
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     dispatch_module = None
     registration = None
     if args.candidate:
-        from integrations.vllm import backend as dispatch_module
-
-        registration = dispatch_module.register_vllm_v1_backend()
-        if registration.get("registered") != "true":
-            raise RuntimeError(f"MXFlashAttn registration failed: {registration}")
         os.environ["MXFLASHATTN_AUTOREGISTER"] = "1"
         os.environ["MXFA_NATIVE_DECODE"] = "1"
+        os.environ["MXFA_M1_DECODE"] = "1" if args.m1_decode else "0"
+        os.environ["MXFA_M1_UNROLLED_COMBINE"] = (
+            "1" if args.unrolled_combine else "0"
+        )
         os.environ["MXFLASHATTN_GRAPH_OFFICIAL_SPLIT"] = "1"
         os.environ.pop("MXFLASHATTN_DISABLE_DISPATCH_LOG", None)
         os.environ["MXFLASHATTN_DISPATCH_SAMPLE"] = str(args.dispatch_sample)
@@ -118,23 +127,31 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         os.environ["MXFLASHATTN_PLUGIN_IMPORT_LOG"] = str(
             args.output.with_suffix(".plugin.log").resolve()
         )
-        # Keep the V1 engine core in-process. The C500 adapter registration and
-        # the M1 environment switches must be visible to the attention worker.
+        # Read by vLLM before importing its V1 engine modules. Keeping the
+        # engine core in-process exposes the adapter switches to the worker.
         os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+        from integrations.vllm import backend as dispatch_module
+
+        registration = dispatch_module.register_vllm_v1_backend()
+        if registration.get("registered") != "true":
+            raise RuntimeError(f"MXFlashAttn registration failed: {registration}")
 
     import torch
     from vllm import AsyncLLMEngine
     from vllm.engine.arg_utils import AsyncEngineArgs
     from vllm.sampling_params import RequestOutputKind, SamplingParams
 
-    engine_args = AsyncEngineArgs(
-        model=args.model,
-        trust_remote_code=True,
-        max_model_len=args.max_model_len,
-        max_num_seqs=args.batch_size,
-        enforce_eager=True,
-        dtype=args.dtype,
-    )
+    engine_kwargs = {
+        "model": args.model,
+        "trust_remote_code": True,
+        "max_model_len": args.max_model_len,
+        "max_num_seqs": args.batch_size,
+        "enforce_eager": True,
+        "dtype": args.dtype,
+    }
+    if args.disable_async_scheduling:
+        engine_kwargs["async_scheduling"] = False
+    engine_args = AsyncEngineArgs(**engine_kwargs)
     engine = AsyncLLMEngine.from_engine_args(engine_args)
     params = SamplingParams(
         temperature=0.0,
@@ -147,22 +164,45 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     ]
     records = []
     try:
+        warmup_prompts = [
+            f"Warm-up request {index}: {PROMPTS[index % len(PROMPTS)]}"
+            for index in range(args.warmup_requests)
+        ]
+        for wave_index, wave in enumerate(_chunks(warmup_prompts, args.batch_size)):
+            await asyncio.gather(
+                *(
+                    _run_request(
+                        engine,
+                        prompt,
+                        params,
+                        f"warmup-{wave_index:03d}-{index:03d}",
+                    )
+                    for index, prompt in enumerate(wave)
+                )
+            )
         if dispatch_module is not None:
             dispatch_module.clear_dispatch_events(truncate_log=True)
         accelerator = _accelerator()
         if accelerator is not None and hasattr(accelerator, "reset_peak_memory_stats"):
             accelerator.reset_peak_memory_stats()
-        # Submit all requests together so vLLM actually forms a continuous
-        # batch. Sequential requests would exercise the batch=1 guard even
-        # when max_num_seqs is configured to a larger value.
-        records = list(
-            await asyncio.gather(
-                *(
-                    _run_request(engine, prompt, params, f"stream-{index:03d}")
-                    for index, prompt in enumerate(prompts)
+        # Keep each measured wave within max_num_seqs. Submitting every request
+        # at once would fold scheduler queueing into TTFT for later waves.
+        run_started = time.perf_counter()
+        for wave_index, wave in enumerate(_chunks(prompts, args.batch_size)):
+            records.extend(
+                await asyncio.gather(
+                    *(
+                        _run_request(
+                            engine,
+                            prompt,
+                            params,
+                            f"stream-{wave_index:03d}-{index:03d}",
+                        )
+                        for index, prompt in enumerate(wave)
+                    )
                 )
             )
-        )
+        run_elapsed_seconds = time.perf_counter() - run_started
         if accelerator is not None and hasattr(accelerator, "max_memory_reserved"):
             peak_reserved = accelerator.max_memory_reserved()
         else:
@@ -196,13 +236,29 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             for record in records
         ]
     ).as_dict()
+    dispatch_paths = sorted({event.get("path") for event in dispatch_events})
+    dispatch_operations = sorted(
+        {event.get("operation") for event in dispatch_events if event.get("operation")}
+    )
     result = {
         "schema_version": 1,
         "kind": "c500_streaming_ttft",
         "mode": "candidate" if args.candidate else "baseline",
+        "kernel_variant": (
+            "m1_split_unrolled"
+            if args.candidate and args.unrolled_combine
+            else "m1_split"
+            if args.candidate and args.m1_decode
+            else "native_v7"
+            if args.candidate
+            else "vendor_baseline"
+        ),
+        "async_scheduling_disabled": args.disable_async_scheduling,
         "model": args.model,
         "vllm": __import__("importlib.metadata").metadata.version("vllm"),
         "torch": torch.__version__,
+        "dtype": args.dtype,
+        "warmup_requests": args.warmup_requests,
         "device": (
             _accelerator().get_device_name()
             if _accelerator() is not None and hasattr(_accelerator(), "get_device_name")
@@ -212,9 +268,28 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         "max_model_len": args.max_model_len,
         "max_tokens": args.max_tokens,
         "request_count": args.request_count,
+        "measurement_waves": len(_chunks(prompts, args.batch_size)),
+        "measurement_wall_time_seconds": run_elapsed_seconds,
+        "aggregate_tokens_per_second": (
+            sum(record["generated_tokens"] for record in records) / run_elapsed_seconds
+            if run_elapsed_seconds > 0
+            else None
+        ),
         "registration": registration,
         "dispatch_event_count": len(dispatch_events),
-        "dispatch_paths": sorted({event.get("path") for event in dispatch_events}),
+        "dispatch_paths": dispatch_paths,
+        "dispatch_operations": dispatch_operations,
+        "m1_split_dispatch_verified": any(
+            event.get("path") in ("m1_split_decode", "m1_split_decode_unrolled")
+            and event.get("fallback") in (False, "false", None)
+            for event in dispatch_events
+        ),
+        "unrolled_combine_dispatch_verified": any(
+            event.get("path") == "m1_split_decode_unrolled"
+            and event.get("operation") == "paged_decode_split_unrolled"
+            and event.get("fallback") in (False, "false", None)
+            for event in dispatch_events
+        ),
         "records": records,
         "summary": {
             **summary,
@@ -237,13 +312,46 @@ def main() -> None:
     parser.add_argument("--model", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candidate", action="store_true")
+    parser.add_argument(
+        "--m1-decode",
+        action="store_true",
+        help="Opt in to the C500 M1 split-KV decoder in the candidate integration.",
+    )
+    parser.add_argument(
+        "--unrolled-combine",
+        action="store_true",
+        help="Opt in to the experimental compile-time-unrolled M1 combine.",
+    )
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--max-model-len", type=int, default=2048)
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--request-count", type=int, default=4)
+    parser.add_argument(
+        "--warmup-requests",
+        type=int,
+        default=4,
+        help="Unreported requests used to warm up model and kernels before measurement.",
+    )
     parser.add_argument("--dtype", default="auto")
-    parser.add_argument("--dispatch-sample", type=int, default=2000)
+    parser.add_argument("--dispatch-sample", type=int, default=100)
+    parser.add_argument(
+        "--disable-async-scheduling",
+        action="store_true",
+        help="Disable vLLM async scheduling for C500 runtimes where requests stall.",
+    )
     args = parser.parse_args()
+    if args.request_count <= 0:
+        parser.error("--request-count must be positive")
+    if args.batch_size <= 0:
+        parser.error("--batch-size must be positive")
+    if args.warmup_requests < 0:
+        parser.error("--warmup-requests must be non-negative")
+    if args.dispatch_sample < 0:
+        parser.error("--dispatch-sample must be non-negative")
+    if args.m1_decode and not args.candidate:
+        parser.error("--m1-decode requires --candidate")
+    if args.unrolled_combine and not args.m1_decode:
+        parser.error("--unrolled-combine requires --m1-decode")
     # vLLM reads this before importing its V1 engine modules. Keeping the
     # engine core in-process is required for the local C500 adapter registration
     # and matches the project's existing E2E harness.

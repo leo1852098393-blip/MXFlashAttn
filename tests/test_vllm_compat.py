@@ -25,6 +25,13 @@ def test_candidate_dispatch_verdict_accepts_native_m1_event():
     assert candidate_dispatch_verified(records)
 
 
+def test_candidate_dispatch_verdict_accepts_unrolled_m1_event():
+    records = [{
+        "dispatch_events": [{"path": "m1_split_decode_unrolled", "np": 64}],
+    }]
+    assert candidate_dispatch_verified(records)
+
+
 def test_candidate_dispatch_verdict_rejects_empty_or_unrelated_events():
     assert not candidate_dispatch_verified([])
     assert not candidate_dispatch_verified([{"dispatch_events": [{"path": "vendor_prefill"}]}])

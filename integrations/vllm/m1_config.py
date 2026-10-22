@@ -5,6 +5,22 @@ from __future__ import annotations
 import os
 
 
+def select_m1_split_function(
+    extension,
+    *,
+    cache_contiguous: bool,
+    unrolled_combine: bool = False,
+):
+    """Select a supported split binding and report the operation actually used."""
+    if not cache_contiguous:
+        return extension.paged_decode_split_strided, "paged_decode_split_strided"
+    if unrolled_combine:
+        unrolled = getattr(extension, "paged_decode_split_unrolled", None)
+        if unrolled is not None:
+            return unrolled, "paged_decode_split_unrolled"
+    return extension.paged_decode_split, "paged_decode_split"
+
+
 def _positive_int(name: str) -> int | None:
     raw = os.getenv(name)
     if raw is None or raw == "":

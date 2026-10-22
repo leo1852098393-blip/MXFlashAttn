@@ -7,7 +7,7 @@ by import path inside spawned EngineCore workers.
 from __future__ import annotations
 
 import os
-from integrations.vllm.m1_config import choose_m1_launch
+from integrations.vllm.m1_config import choose_m1_launch, select_m1_split_function
 
 from vllm.v1.attention.backend import AttentionType
 _METAX_IMPL = None
@@ -292,10 +292,12 @@ def _try_native_decode(args, kwargs):
             _qr = q.reshape(B, 1, HQ, D)
             if not _qr.is_contiguous():
                 _qr = _qr.contiguous()
-            _split_fn = (
-                _m1.paged_decode_split
-                if _cache_contiguous
-                else _m1.paged_decode_split_strided
+            _split_fn, _operation = select_m1_split_function(
+                _m1,
+                cache_contiguous=_cache_contiguous,
+                unrolled_combine=(
+                    os.getenv("MXFA_M1_UNROLLED_COMBINE", "0") == "1"
+                ),
             )
             out = _split_fn(
                 _qr, k_cache, v_cache,
@@ -308,9 +310,15 @@ def _try_native_decode(args, kwargs):
                 result = provided
             else:
                 result = out.reshape(q.shape)
-            _dbg_write("M1_FIRE q=%s np=%d c_len=%d" % (tuple(q.shape), _np, _c_len))
-            _record_worker_event({"path": "m1_split_decode",
-                                  "operation": "paged_decode_split",
+            _dbg_write("M1_FIRE q=%s np=%d c_len=%d op=%s" % (
+                tuple(q.shape), _np, _c_len, _operation,
+            ))
+            _record_worker_event({"path": (
+                                      "m1_split_decode_unrolled"
+                                      if _operation == "paged_decode_split_unrolled"
+                                      else "m1_split_decode"
+                                  ),
+                                  "operation": _operation,
                                   "fallback": "false", "np": _np})
             return result
         if not _cache_contiguous:

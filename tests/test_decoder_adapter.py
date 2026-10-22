@@ -113,6 +113,68 @@ def test_m1_uses_strided_split_api_for_vllm028_cache(monkeypatch):
     assert seen["strided"][0][-1] == seen["strided"][1][-1] == 1
 
 
+def test_m1_unrolled_combine_is_explicit_and_records_actual_dispatch(monkeypatch):
+    monkeypatch.setenv("MXFA_M1_DECODE", "1")
+    monkeypatch.setenv("MXFA_M1_UNROLLED_COMBINE", "1")
+    q = torch.randn(1, 1, 8, 64, dtype=torch.float16)
+    key = torch.randn(4, 16, 2, 64, dtype=torch.float16)
+    value = torch.randn_like(key)
+    block_table = torch.tensor([[2, 0]], dtype=torch.int32)
+    cache_seqlens = torch.tensor([19], dtype=torch.int32)
+    called = []
+    events = []
+
+    class Extension:
+        def paged_decode_split(self, *args):
+            pytest.fail("unrolled opt-in must select the experimental binding")
+
+        def paged_decode_split_unrolled(self, *args):
+            called.append(True)
+            return torch.zeros_like(q)
+
+    class Stream:
+        cuda_stream = 0
+
+    monkeypatch.setattr(decoder_adapter, "_load_m1_extension", lambda: Extension())
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: Stream())
+    from integrations.vllm import backend
+
+    monkeypatch.setattr(backend, "_record_event", events.append)
+    result = decoder_adapter._try_m1_split_decode(
+        q, key, value, block_table, cache_seqlens, softmax_scale=64**-0.5,
+    )
+
+    assert result.shape == q.shape
+    assert called == [True]
+    assert events == [{
+        "path": "m1_split_decode_unrolled",
+        "operation": "paged_decode_split_unrolled",
+        "fallback": "false",
+        "nparts": "64",
+    }]
+
+
+def test_unrolled_opt_in_uses_safe_strided_or_legacy_fallback():
+    from integrations.vllm.m1_config import select_m1_split_function
+
+    class Extension:
+        paged_decode_split = object()
+        paged_decode_split_strided = object()
+
+    extension = Extension()
+    fn, operation = select_m1_split_function(
+        extension, cache_contiguous=False, unrolled_combine=True,
+    )
+    assert fn is extension.paged_decode_split_strided
+    assert operation == "paged_decode_split_strided"
+
+    fn, operation = select_m1_split_function(
+        extension, cache_contiguous=True, unrolled_combine=True,
+    )
+    assert fn is extension.paged_decode_split
+    assert operation == "paged_decode_split"
+
+
 def test_transparent_path_flattens_capture_seq_lens(monkeypatch):
     monkeypatch.setenv("MXFLASHATTN_TRANSPARENT", "1")
     monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
