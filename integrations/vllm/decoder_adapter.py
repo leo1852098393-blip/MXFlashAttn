@@ -1,9 +1,9 @@
-"""Small, explicit bridge for vLLM 0.17 paged decoder metadata.
+"""Small, explicit bridge for validated vLLM paged decoder metadata.
 
 This adapter intentionally supports one-token decode only. It converts the
-packed vLLM tensors and the ``[2, blocks, block_size, kv_heads, dim]`` cache
-layout into ``flash_attn_with_kvcache``. Prefill, cascade attention, FP8,
-and scheduler-specific metadata are rejected until they have dedicated tests.
+packed vLLM tensors and legacy 5D or MetaX 0.28 packed 4D KV cache layouts into
+``flash_attn_with_kvcache``. Prefill, cascade attention, FP8, and
+scheduler-specific metadata are rejected until they have dedicated tests.
 """
 
 from __future__ import annotations
@@ -76,6 +76,8 @@ def _try_m1_split_decode(
         return skip(f"cache_contract:{tuple(key_cache.shape)}/{tuple(value_cache.shape)}")
     if query.dtype not in (torch.float16, torch.bfloat16) or key_cache.dtype != query.dtype:
         return skip(f"dtype_contract:{query.dtype}/{key_cache.dtype}")
+    if not key_cache.is_contiguous() or not value_cache.is_contiguous():
+        return skip("noncontiguous_kv_cache")
     batch, _, q_heads, head_dim = query.shape
     kv_heads = key_cache.shape[2]
     gqa = q_heads // kv_heads if kv_heads else 0
@@ -133,7 +135,7 @@ class DecoderLayout:
     seq_lens: tuple[int, ...]
     query_start_loc: tuple[int, ...]
     block_table_shape: tuple[int, int]
-    kv_cache_shape: tuple[int, int, int, int, int]
+    kv_cache_shape: tuple[int, ...]
     scheduler_metadata_present: bool
 
 
@@ -152,9 +154,10 @@ def inspect_layout(query: torch.Tensor, kv_cache: torch.Tensor, attn_metadata: A
         raise DecoderAdapterBlocked(f"metadata_missing_fields:{','.join(missing)}")
     if query.ndim != 3:
         raise DecoderAdapterBlocked(f"query_rank:{query.ndim},expected:3")
-    if kv_cache.ndim != 5 or kv_cache.shape[0] != 2:
+    if not _is_supported_kv_cache_shape(query, kv_cache):
         raise DecoderAdapterBlocked(
-            f"kv_cache_shape:{tuple(kv_cache.shape)},expected:[2,blocks,block_size,kv_heads,head_dim]"
+            f"kv_cache_shape:{tuple(kv_cache.shape)},expected:[2,blocks,block_size,kv_heads,head_dim] "
+            "or [blocks,kv_heads,block_size,2*head_dim]"
         )
     starts = tuple(int(x) for x in attn_metadata.query_start_loc.detach().cpu().tolist())
     seq_lens = tuple(int(x) for x in attn_metadata.seq_lens.detach().cpu().tolist())
@@ -188,9 +191,10 @@ def fast_layout(query: torch.Tensor, kv_cache: torch.Tensor, attn_metadata: Any)
         raise DecoderAdapterBlocked(f"metadata_missing_fields:{','.join(missing)}")
     if query.ndim != 3:
         raise DecoderAdapterBlocked(f"query_rank:{query.ndim},expected:3")
-    if kv_cache.ndim != 5 or kv_cache.shape[0] != 2:
+    if not _is_supported_kv_cache_shape(query, kv_cache):
         raise DecoderAdapterBlocked(
-            f"kv_cache_shape:{tuple(kv_cache.shape)},expected:[2,blocks,block_size,kv_heads,head_dim]"
+            f"kv_cache_shape:{tuple(kv_cache.shape)},expected:[2,blocks,block_size,kv_heads,head_dim] "
+            "or [blocks,kv_heads,block_size,2*head_dim]"
         )
     block_table = attn_metadata.block_table
     if block_table.ndim != 2:
@@ -208,6 +212,27 @@ def fast_layout(query: torch.Tensor, kv_cache: torch.Tensor, attn_metadata: Any)
         kv_cache_shape=tuple(int(x) for x in kv_cache.shape),
         scheduler_metadata_present=attn_metadata.scheduler_metadata is not None,
     )
+
+
+def _is_supported_kv_cache_shape(query: torch.Tensor, kv_cache: torch.Tensor) -> bool:
+    """Recognize the legacy 5D cache and MetaX/vLLM 0.28 packed 4D cache."""
+    if kv_cache.ndim == 5:
+        return kv_cache.shape[0] == 2
+    return (
+        kv_cache.ndim == 4
+        and query.ndim == 3
+        and kv_cache.shape[-1] == 2 * query.shape[-1]
+        and kv_cache.shape[1] > 0
+        and kv_cache.shape[2] > 0
+    )
+
+
+def _unpack_kv_cache(query: torch.Tensor, kv_cache: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the kernel's [blocks, block_size, kv_heads, head_dim] views."""
+    if kv_cache.ndim == 5:
+        return kv_cache.unbind(0)
+    key_cache, value_cache = kv_cache.transpose(1, 2).split(query.shape[-1], dim=-1)
+    return key_cache, value_cache
 
 
 def decode_forward(
@@ -260,7 +285,7 @@ def decode_forward(
             raise DecoderAdapterBlocked(
                 f"only_single_token_decode_supported:max_query_len={int(attn_metadata.max_query_len)}"
             )
-        key_cache, value_cache = kv_cache.unbind(0)
+        key_cache, value_cache = _unpack_kv_cache(query, kv_cache)
         n = int(attn_metadata.num_actual_tokens)
         q = query[:n].reshape(n, 1, query.shape[1], query.shape[2])
         # vLLM capture/replay metadata may expose seq_lens as a singleton
@@ -303,9 +328,10 @@ def decode_forward(
         )
     if kv_cache.dtype not in (torch.float16, torch.bfloat16):
         raise DecoderAdapterBlocked(f"kv_cache_dtype_not_supported:{kv_cache.dtype}")
-    if query.shape[1] % kv_cache.shape[3]:
+    key_cache, value_cache = _unpack_kv_cache(query, kv_cache)
+    kv_heads = key_cache.shape[2]
+    if query.shape[1] % kv_heads:
         raise DecoderAdapterBlocked("query_and_kv_head_counts_are_not_gqa_compatible")
-    key_cache, value_cache = kv_cache.unbind(0)
     batch = layout.batch_size
     q = query[: layout.num_actual_tokens].reshape(batch, 1, query.shape[1], query.shape[2])
     # vLLM 0.17 already keeps these on the device in int32. Calling .to()
@@ -349,7 +375,7 @@ def _decode_forward_graph(
     broadcasting it to ``query.shape[0]`` makes a graph-shaped call execute
     with the wrong KV pages.
     """
-    key_cache, value_cache = kv_cache.unbind(0)
+    key_cache, value_cache = _unpack_kv_cache(query, kv_cache)
     decode_n = int(getattr(attn_metadata, "num_decode_tokens", 0) or 0)
     decode_batch = int(getattr(attn_metadata, "num_decodes", 0) or 0)
     decode_seq = getattr(attn_metadata, "decode_seq_lens", None)

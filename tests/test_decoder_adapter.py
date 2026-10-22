@@ -57,6 +57,29 @@ def test_layout_rejects_wrong_cache_rank():
         inspect_layout(q, torch.empty(2, 4, 16, 64), metadata)
 
 
+def test_vllm028_packed_cache_is_split_as_zero_copy_views(monkeypatch):
+    q, cache, metadata = make_case()
+    packed = torch.cat((cache[0], cache[1]), dim=-1).transpose(1, 2).contiguous()
+    seen = {}
+
+    def fake_flash(query, key_cache, value_cache, **kwargs):
+        seen["key"] = key_cache
+        seen["value"] = value_cache
+        return torch.zeros_like(query)
+
+    monkeypatch.setattr(decoder_adapter, "flash_attn_with_kvcache", fake_flash)
+    output, layout = decode_forward(q, packed, metadata, softmax_scale=64**-0.5)
+
+    assert output.shape == (2, 4 * 64)
+    assert layout.kv_cache_shape == (4, 2, 16, 128)
+    assert seen["key"].shape == (4, 16, 2, 64)
+    assert seen["value"].shape == (4, 16, 2, 64)
+    assert torch.equal(seen["key"], cache[0])
+    assert torch.equal(seen["value"], cache[1])
+    assert seen["key"].untyped_storage().data_ptr() == packed.untyped_storage().data_ptr()
+    assert not seen["key"].is_contiguous()
+
+
 def test_transparent_path_flattens_capture_seq_lens(monkeypatch):
     monkeypatch.setenv("MXFLASHATTN_TRANSPARENT", "1")
     monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")

@@ -54,6 +54,17 @@ def run(tag, B, HKV, HQ, D, PS, PPT, sl_val, dt, qmul=1.0):
                                        softmax_scale=scale, causal=True)
 
     out_v = vendor().float()
+    gqa = HQ // HKV
+    if gqa not in (2, 4, 8):
+        try:
+            m1.paged_decode(q, k_cache, v_cache, bt, sl, scale, PPT * PS, stream, 0)
+        except RuntimeError as exc:
+            expected = f"GQ={gqa}"
+            if expected in str(exc):
+                print("[%s] expected unsupported config: %s" % (tag, exc), flush=True)
+                return
+            raise
+        raise AssertionError("%s: unsupported GQA config unexpectedly executed" % tag)
     out_m1 = m1.paged_decode(q, k_cache, v_cache, bt, sl, scale, PPT * PS, stream, 0).float()
     diff = (out_m1 - out_v).abs().max().item()
     # bsm 实验路径的正确性 + 耗时
