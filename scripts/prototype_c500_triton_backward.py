@@ -155,6 +155,121 @@ def _dkdv_kernel(
     tl.store(dv_ptr + k_offsets, dv_acc, (k_rows[:, None] < SK) & (d[None, :] < D))
 
 
+@triton.jit
+def _dkdv_partial_kernel(
+    q_ptr,
+    k_ptr,
+    v_ptr,
+    do_ptr,
+    o_ptr,
+    lse_ptr,
+    partial_dk_ptr,
+    partial_dv_ptr,
+    SQ: tl.constexpr,
+    SK: tl.constexpr,
+    HQ: tl.constexpr,
+    HKV: tl.constexpr,
+    D: tl.constexpr,
+    GROUP: tl.constexpr,
+    SCALE: tl.constexpr,
+    CAUSAL: tl.constexpr,
+    QBLOCKS: tl.constexpr,
+    BM: tl.constexpr,
+    BN: tl.constexpr,
+    BD: tl.constexpr,
+):
+    k_block = tl.program_id(0)
+    q_block = tl.program_id(1)
+    bhkv = tl.program_id(2)
+    batch = bhkv // HKV
+    kv_head = bhkv % HKV
+    q_rows = q_block * BM + tl.arange(0, BM)
+    k_rows = k_block * BN + tl.arange(0, BN)
+    d = tl.arange(0, BD)
+    k_offsets = ((batch * SK + k_rows[:, None]) * HKV + kv_head) * D + d[None, :]
+    k = tl.load(k_ptr + k_offsets, (k_rows[:, None] < SK) & (d[None, :] < D), 0)
+    v = tl.load(v_ptr + k_offsets, (k_rows[:, None] < SK) & (d[None, :] < D), 0)
+    dk_acc = tl.zeros((BN, BD), dtype=tl.float32)
+    dv_acc = tl.zeros((BN, BD), dtype=tl.float32)
+
+    # One program owns a single Q tile and KV tile. GQA heads sharing this KV
+    # head are accumulated locally before writing one partial result.
+    for group_index in range(0, GROUP):
+        q_head = kv_head * GROUP + group_index
+        q_offsets = ((batch * SQ + q_rows[:, None]) * HQ + q_head) * D + d[None, :]
+        q_mask = (q_rows[:, None] < SQ) & (d[None, :] < D)
+        q = tl.load(q_ptr + q_offsets, q_mask, 0)
+        do = tl.load(do_ptr + q_offsets, q_mask, 0)
+        o = tl.load(o_ptr + q_offsets, q_mask, 0)
+        lse = tl.load(
+            lse_ptr + (batch * HQ + q_head) * SQ + q_rows,
+            q_rows < SQ,
+            0,
+        )
+        delta = tl.sum(do.to(tl.float32) * o.to(tl.float32), axis=1)
+        scores = tl.dot(q, tl.trans(k), out_dtype=tl.float32) * SCALE
+        valid = (q_rows[:, None] < SQ) & (k_rows[None, :] < SK)
+        if CAUSAL:
+            q_pos = q_rows + (SK - SQ)
+            valid = valid & (k_rows[None, :] <= q_pos[:, None])
+        scores = tl.where(valid, scores, float("-inf"))
+        p = tl.exp(scores - lse[:, None])
+        p = tl.where(valid, p, 0.0)
+        dp = tl.dot(do, tl.trans(v), out_dtype=tl.float32)
+        ds = p * (dp - delta[:, None])
+        dk_acc += tl.dot(tl.trans(ds.to(q.dtype)), q, out_dtype=tl.float32) * SCALE
+        dv_acc += tl.dot(tl.trans(p.to(do.dtype)), do, out_dtype=tl.float32)
+
+    partial_offsets = (
+        (bhkv * QBLOCKS + q_block) * SK + k_rows[:, None]
+    ) * D + d[None, :]
+    output_mask = (k_rows[:, None] < SK) & (d[None, :] < D)
+    tl.store(partial_dk_ptr + partial_offsets, dk_acc, output_mask)
+    tl.store(partial_dv_ptr + partial_offsets, dv_acc, output_mask)
+
+
+@triton.jit
+def _reduce_dkdv_partials_kernel(
+    partial_dk_ptr,
+    partial_dv_ptr,
+    dk_ptr,
+    dv_ptr,
+    SK: tl.constexpr,
+    HKV: tl.constexpr,
+    D: tl.constexpr,
+    QBLOCKS: tl.constexpr,
+    BQ: tl.constexpr,
+    BN: tl.constexpr,
+    BD: tl.constexpr,
+):
+    k_block = tl.program_id(0)
+    bhkv = tl.program_id(1)
+    q_blocks = tl.arange(0, BQ)
+    k_rows = k_block * BN + tl.arange(0, BN)
+    d = tl.arange(0, BD)
+    offsets = (
+        (bhkv * QBLOCKS + q_blocks[:, None, None]) * SK
+        + k_rows[None, :, None]
+    ) * D + d[None, None, :]
+    mask = (
+        (q_blocks[:, None, None] < QBLOCKS)
+        & (k_rows[None, :, None] < SK)
+        & (d[None, None, :] < D)
+    )
+    dk_parts = tl.load(partial_dk_ptr + offsets, mask, 0)
+    dv_parts = tl.load(partial_dv_ptr + offsets, mask, 0)
+    dk = tl.sum(dk_parts, axis=0)
+    dv = tl.sum(dv_parts, axis=0)
+    batch = bhkv // HKV
+    kv_head = bhkv % HKV
+    output_offsets = (
+        (batch * SK + k_rows[:, None]) * HKV + kv_head
+    ) * D + d[None, :]
+    output_mask = (k_rows[:, None] < SK) & (d[None, :] < D)
+    tl.store(dk_ptr + output_offsets, dk, output_mask)
+    tl.store(dv_ptr + output_offsets, dv, output_mask)
+
+
 class _MetaXForwardTritonBackward(torch.autograd.Function):
     @staticmethod
     def forward(ctx, q, k, v, causal: bool, scale: float):
@@ -195,6 +310,88 @@ class _MetaXForwardTritonBackward(torch.autograd.Function):
             *common,
             block_m,
             block_n,
+            block_d,
+            num_warps=4,
+        )
+        return dq, dk, dv, None, None
+
+
+class _MetaXForwardParallelTritonBackward(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, q, k, v, causal: bool, scale: float):
+        out, lse, _ = metax_flash_attn_func(
+            q, k, v, softmax_scale=scale, causal=causal, return_attn_probs=True
+        )
+        ctx.save_for_backward(q, k, v, out, lse)
+        ctx.causal = causal
+        ctx.scale = scale
+        return out
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        q, k, v, out, lse = ctx.saved_tensors
+        batch, q_len, q_heads, head_dim = q.shape
+        kv_len, kv_heads = k.shape[1:3]
+        if q_len > kv_len:
+            raise NotImplementedError("prototype backward requires q_len <= kv_len")
+        group = q_heads // kv_heads
+        dq_block_m, dq_block_n = 16, 64
+        dkdv_block_m, dkdv_block_n = 32, 32
+        block_d = triton.next_power_of_2(head_dim)
+        q_blocks = triton.cdiv(q_len, dkdv_block_m)
+        partial_shape = (batch * kv_heads, q_blocks, kv_len, head_dim)
+        partial_dk = torch.empty(partial_shape, device=q.device, dtype=torch.float32)
+        partial_dv = torch.empty_like(partial_dk)
+        dq = torch.empty_like(q)
+        dk = torch.empty_like(k)
+        dv = torch.empty_like(v)
+        common = (q_len, kv_len, q_heads, kv_heads, head_dim, group, ctx.scale, ctx.causal)
+
+        _dq_kernel[(triton.cdiv(q_len, dq_block_m), batch * q_heads)](
+            q,
+            k,
+            v,
+            grad_out,
+            out,
+            lse,
+            dq,
+            *common,
+            dq_block_m,
+            dq_block_n,
+            block_d,
+            num_warps=4,
+        )
+        _dkdv_partial_kernel[
+            (triton.cdiv(kv_len, dkdv_block_n), q_blocks, batch * kv_heads)
+        ](
+            q,
+            k,
+            v,
+            grad_out,
+            out,
+            lse,
+            partial_dk,
+            partial_dv,
+            *common,
+            q_blocks,
+            dkdv_block_m,
+            dkdv_block_n,
+            block_d,
+            num_warps=4,
+        )
+        _reduce_dkdv_partials_kernel[
+            (triton.cdiv(kv_len, dkdv_block_n), batch * kv_heads)
+        ](
+            partial_dk,
+            partial_dv,
+            dk,
+            dv,
+            kv_len,
+            kv_heads,
+            head_dim,
+            q_blocks,
+            triton.next_power_of_2(q_blocks),
+            dkdv_block_n,
             block_d,
             num_warps=4,
         )
@@ -308,6 +505,9 @@ def run_case(args, *, seqlen, head_dim, q_heads, kv_heads, dtype, causal, seed):
         q, k, v, softmax_scale=s, causal=c
     )
     triton_forward = lambda q, k, v, c, s: _MetaXForwardTritonBackward.apply(q, k, v, c, s)
+    parallel_forward = lambda q, k, v, c, s: _MetaXForwardParallelTritonBackward.apply(
+        q, k, v, c, s
+    )
 
     vendor_out, vendor_grads = _run_and_grads(
         vendor_forward, inputs, causal=causal, scale=scale
@@ -315,6 +515,12 @@ def run_case(args, *, seqlen, head_dim, q_heads, kv_heads, dtype, causal, seed):
     triton_out, triton_grads = _run_and_grads(
         triton_forward, inputs, causal=causal, scale=scale
     )
+    parallel_out = None
+    parallel_grads = None
+    if args.parallel_dkdv:
+        parallel_out, parallel_grads = _run_and_grads(
+            parallel_forward, inputs, causal=causal, scale=scale
+        )
     vendor_errors = [
         (actual - expected).abs()
         for actual, expected in zip(triton_grads, vendor_grads, strict=True)
@@ -335,6 +541,26 @@ def run_case(args, *, seqlen, head_dim, q_heads, kv_heads, dtype, causal, seed):
         for actual, expected in zip(triton_grads, reference_grads, strict=True)
     )
     passed = reference_close and finite and nonzero
+    if parallel_grads is not None:
+        parallel_vendor_errors = [
+            (actual - expected).abs()
+            for actual, expected in zip(parallel_grads, vendor_grads, strict=True)
+        ]
+        parallel_reference_errors = [
+            (actual - expected).abs()
+            for actual, expected in zip(parallel_grads, reference_grads, strict=True)
+        ]
+        parallel_reference_close = all(
+            torch.allclose(actual, expected, atol=tolerance, rtol=relative_tolerance)
+            for actual, expected in zip(parallel_grads, reference_grads, strict=True)
+        )
+        parallel_finite = all(
+            torch.isfinite(gradient).all().item() for gradient in parallel_grads
+        )
+        parallel_nonzero = all(
+            torch.count_nonzero(gradient).item() > 0 for gradient in parallel_grads
+        )
+        passed = passed and parallel_reference_close and parallel_finite and parallel_nonzero
 
     vendor_measure = _measure(
         vendor_forward,
@@ -345,6 +571,17 @@ def run_case(args, *, seqlen, head_dim, q_heads, kv_heads, dtype, causal, seed):
         iterations=args.iterations,
         rounds=args.rounds,
     )
+    parallel_measure = None
+    if args.parallel_dkdv:
+        parallel_measure = _measure(
+            parallel_forward,
+            inputs,
+            causal=causal,
+            scale=scale,
+            warmup=args.warmup,
+            iterations=args.iterations,
+            rounds=args.rounds,
+        )
     triton_measure = _measure(
         triton_forward,
         inputs,
@@ -384,7 +621,54 @@ def run_case(args, *, seqlen, head_dim, q_heads, kv_heads, dtype, causal, seed):
         "triton_bwd": triton_measure,
         "speedup_vs_vendor": vendor_measure["median_ms"] / triton_measure["median_ms"],
     }
+    if parallel_grads is not None and parallel_measure is not None:
+        q_blocks = triton.cdiv(seqlen, 32)
+        parallel_workspace_bytes = (
+            2
+            * inputs[0].shape[0]
+            * inputs[1].shape[2]
+            * q_blocks
+            * seqlen
+            * head_dim
+            * torch.tensor([], dtype=torch.float32).element_size()
+        )
+        result.update(
+            {
+                "parallel_max_abs_grad_error_vs_vendor_qkv": [
+                    float(error.max().item()) for error in parallel_vendor_errors
+                ],
+                "parallel_grad_rmse_vs_vendor_qkv": [
+                    float(error.square().mean().sqrt().item())
+                    for error in parallel_vendor_errors
+                ],
+                "parallel_max_abs_grad_error_vs_reference_qkv": [
+                    float(error.max().item()) for error in parallel_reference_errors
+                ],
+                "parallel_grad_rmse_vs_reference_qkv": [
+                    float(error.square().mean().sqrt().item())
+                    for error in parallel_reference_errors
+                ],
+                "parallel_reference_allclose": parallel_reference_close,
+                "parallel_grad_norm_qkv": [
+                    float(gradient.norm().item()) for gradient in parallel_grads
+                ],
+                "parallel_all_gradients_finite": parallel_finite,
+                "parallel_all_gradients_nonzero": parallel_nonzero,
+                "parallel_workspace_bytes": parallel_workspace_bytes,
+                "parallel_triton_bwd": parallel_measure,
+                "parallel_speedup_vs_vendor": (
+                    vendor_measure["median_ms"] / parallel_measure["median_ms"]
+                ),
+                "parallel_speedup_vs_serial": (
+                    triton_measure["median_ms"] / parallel_measure["median_ms"]
+                ),
+                "parallel_passed": (
+                    parallel_reference_close and parallel_finite and parallel_nonzero
+                ),
+            }
+        )
     del inputs, vendor_out, triton_out, vendor_grads, triton_grads
+    del parallel_out, parallel_grads
     torch.cuda.empty_cache()
     return result
 
@@ -406,6 +690,11 @@ def main():
         "--smoke-only",
         action="store_true",
         help="run only three small cases covering causal, non-causal, FP16, BF16, and GQA",
+    )
+    parser.add_argument(
+        "--parallel-dkdv",
+        action="store_true",
+        help="also measure the Q-tile-parallel dK/dV variant with an explicit partial-reduction workspace",
     )
     args = parser.parse_args()
     if min(*args.seqlens, args.iterations, args.rounds, args.max_seconds) <= 0:
@@ -472,15 +761,22 @@ def main():
         tmp = args.output.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         tmp.replace(args.output)
-        print(
+        summary = (
             f"  pass={result['passed']} "
             f"ref_grad_max={max(result['max_abs_grad_error_vs_reference_qkv']):.6g} "
             f"vendor_grad_max={max(result['max_abs_grad_error_vs_vendor_qkv']):.6g} "
             f"vendor={result['vendor_fwd_bwd']['median_ms']:.4f}ms "
             f"triton={result['triton_bwd']['median_ms']:.4f}ms "
-            f"speedup={result['speedup_vs_vendor']:.3f}x",
-            flush=True,
+            f"speedup={result['speedup_vs_vendor']:.3f}x"
         )
+        if "parallel_triton_bwd" in result:
+            summary += (
+                f" parallel={result['parallel_triton_bwd']['median_ms']:.4f}ms"
+                f" parallel_vs_serial={result['parallel_speedup_vs_serial']:.3f}x"
+                f" workspace={result['parallel_workspace_bytes'] / (1024 ** 2):.2f}MiB"
+                f" parallel_pass={result['parallel_passed']}"
+            )
+        print(summary, flush=True)
         if not result["passed"]:
             payload["status"] = "correctness_failure"
             break
