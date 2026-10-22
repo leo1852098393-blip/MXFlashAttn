@@ -11,7 +11,8 @@ measured shapes while leaving split-kernel time effectively unchanged.
 
 Across 34 tested dense FP16 shape/NP combinations, the unrolled path returned
 bit-identical outputs to the existing split path. CUDA-event medians improved
-in all measured combinations, from approximately 0.6% to 15.1%. The largest
+in all measured combinations, from approximately 0.04% to 15.1%; the smallest
+change is effectively parity and may be within measurement noise. The largest
 gains occurred at batch 16 and short context, where combine is a larger share
 of total kernel time. At long context, the overall gain was generally below
 2.3%.

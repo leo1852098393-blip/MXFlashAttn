@@ -35,10 +35,10 @@ GQA=8 又做了 100 轮复测，中位数约 1.13x，且优于现有 grouped spl
 2026-10-23 进一步拆分测量了 split 和 combine 的 kernel 时间，并验证了独立的
 编译期 NP combine。C500 上 34 个 dense FP16 形状/NP 记录均与原版输出逐元素
 一致；profile 中 split 时间基本不变，combine 在已测短/中上下文形状降低约
-24%-60%。完整两-kernel 调用的中位数改善约 0.6%-15.1%，收益主要集中于
-batch 16 的短上下文，8192 token 下普遍低于 2.3%。因此新增入口只作为 opt-in
-实验，默认 dispatcher 和 vLLM 路径不变。没有跑 serving A/B，不能把该结果写成
-TTFT 或吞吐收益。完整配置、profile 和证据文件见
+24%-60%。完整两-kernel 调用的中位数改善约 0.04%-15.1%，下限视为测量噪声内
+的持平；收益主要集中于 batch 16 的短上下文，8192 token 下普遍低于 2.3%。
+因此新增入口只作为 opt-in 实验，默认 dispatcher 和 vLLM 路径不变。没有跑
+serving A/B，不能把该结果写成 TTFT 或吞吐收益。完整配置、profile 和证据文件见
 `docs/C500_20261023_SPLIT_COMBINE_EXPERIMENT.md`。
 
 ## 2. FlashDecoding++：优先验证 online softmax 合并
