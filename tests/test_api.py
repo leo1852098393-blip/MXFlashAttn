@@ -49,6 +49,116 @@ def test_explicit_reference_fallback_runs_and_records_reason(monkeypatch):
     assert info.fallback_reason
 
 
+def test_gradients_require_explicit_reference_fallback(monkeypatch):
+    q, k, v = tensors()
+    q.requires_grad_()
+    monkeypatch.delenv("MXFLASHATTN_ALLOW_FALLBACK", raising=False)
+    monkeypatch.setattr(dispatch, "_flash_attn_function", lambda operation: None)
+    monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
+
+    with pytest.raises(BackendUnavailableError, match="gradients require the PyTorch reference path"):
+        flash_attn_func(q, k, v)
+
+
+def test_no_grad_uses_normal_dispatch_for_grad_enabled_inputs(monkeypatch):
+    q, k, v = tensors()
+    q.requires_grad_()
+    monkeypatch.setattr(
+        dispatch,
+        "_flash_attn_function",
+        lambda operation: lambda query, *args, **kwargs: query,
+    )
+    monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
+
+    with torch.no_grad():
+        output = flash_attn_func(q, k, v)
+
+    assert output is q
+    assert get_last_dispatch_info().backend == "vendor_direct"
+
+
+def test_batched_gqa_causal_reference_path_propagates_gradients(monkeypatch):
+    q, k, v = tensors(batch=1, q_len=3, kv_len=4, q_heads=4, kv_heads=2)
+    q.requires_grad_()
+    k.requires_grad_()
+    v.requires_grad_()
+    grad_output = torch.randn_like(q)
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    monkeypatch.setattr(dispatch, "_flash_attn_function", lambda operation: None)
+    monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
+
+    with pytest.warns(RuntimeWarning, match="autograd_uses_unoptimized_reference"):
+        output = flash_attn_func(q, k, v, causal=True)
+    actual_grads = torch.autograd.grad((output * grad_output).sum(), (q, k, v))
+
+    q_ref, k_ref, v_ref = (tensor.detach().clone().requires_grad_() for tensor in (q, k, v))
+    groups = q.shape[2] // k.shape[2]
+    q_heads = q_ref.permute(0, 2, 1, 3)
+    k_heads = k_ref.repeat_interleave(groups, dim=2).permute(0, 2, 1, 3)
+    v_heads = v_ref.repeat_interleave(groups, dim=2).permute(0, 2, 1, 3)
+    scores = torch.matmul(q_heads, k_heads.transpose(-2, -1)) / q.shape[-1] ** 0.5
+    q_positions = torch.arange(q.shape[1]) + (k.shape[1] - q.shape[1])
+    k_positions = torch.arange(k.shape[1])
+    blocked = k_positions.unsqueeze(0) > q_positions.unsqueeze(1)
+    probabilities = torch.softmax(scores.masked_fill(blocked, float("-inf")), dim=-1)
+    expected = torch.matmul(probabilities, v_heads).permute(0, 2, 1, 3)
+    expected_grads = torch.autograd.grad((expected * grad_output).sum(), (q_ref, k_ref, v_ref))
+
+    for actual, expected in zip(actual_grads, expected_grads):
+        torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
+        assert torch.isfinite(actual).all()
+    assert get_last_dispatch_info().backend == "reference"
+
+
+def test_varlen_reference_path_propagates_gradients(monkeypatch):
+    q = torch.randn(3, 2, 64, requires_grad=True)
+    k = torch.randn(5, 1, 64, requires_grad=True)
+    v = torch.randn_like(k, requires_grad=True)
+    cu_q = torch.tensor([0, 2, 3], dtype=torch.int32)
+    cu_k = torch.tensor([0, 3, 5], dtype=torch.int32)
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    monkeypatch.setattr(dispatch, "_flash_attn_function", lambda operation: None)
+    monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
+
+    with pytest.warns(RuntimeWarning, match="autograd_uses_unoptimized_reference"):
+        output = flash_attn_varlen_func(
+            q, k, v, cu_q, cu_k, max_seqlen_q=2, max_seqlen_k=3
+        )
+    grads = torch.autograd.grad(output.square().sum(), (q, k, v))
+
+    assert output.shape == q.shape
+    assert all(torch.isfinite(grad).all() for grad in grads)
+    assert all(torch.count_nonzero(grad) for grad in grads)
+
+
+def test_kvcache_rejects_gradients_due_to_mutable_cache_contract(monkeypatch):
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    q = torch.randn(1, 1, 1, 64, requires_grad=True)
+    k_cache = torch.randn(1, 4, 1, 64)
+    v_cache = torch.randn_like(k_cache)
+    cache_seqlens = torch.tensor([2], dtype=torch.int32)
+
+    with pytest.raises(NotImplementedError, match="mutates KV cache state"):
+        flash_attn_with_kvcache(
+            q, k_cache, v_cache, cache_seqlens=cache_seqlens
+        )
+
+
+def test_kvcache_allows_requires_grad_tensors_when_grad_is_disabled(monkeypatch):
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    q = torch.randn(1, 1, 1, 64, requires_grad=True)
+    k_cache = torch.randn(1, 4, 1, 64)
+    v_cache = torch.randn_like(k_cache)
+    cache_seqlens = torch.tensor([2], dtype=torch.int32)
+
+    with torch.no_grad(), pytest.warns(RuntimeWarning, match="PyTorch reference path"):
+        output = flash_attn_with_kvcache(
+            q, k_cache, v_cache, cache_seqlens=cache_seqlens
+        )
+
+    assert output.shape == q.shape
+
+
 def test_causal_attention_handles_query_longer_than_key_without_nan(monkeypatch):
     monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
     q = torch.randn(1, 3, 2, 64)

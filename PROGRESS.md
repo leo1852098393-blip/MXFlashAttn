@@ -86,3 +86,34 @@ Split-KV decode 已在真实 Qwen3-4B/8B vLLM 生成链路复现；Prefill proto
 - ✅ 本地验收：95 passed；10 skipped（本机无 C500/vLLM）。
 
 阶段 A 的细项、运行方法和限制见 `docs/V1.5_LOCAL_STAGE_A.md`。
+
+## v1.5.0 反向传播本地阶段 A（2026-10-23）
+
+- ✅ `flash_attn_func` 与 `flash_attn_varlen_func` 在显式开启 reference fallback
+  时支持 PyTorch autograd 正确性路径。
+- ✅ 梯度启用且输入需要梯度时，强制走未优化 reference；未显式允许 fallback
+  则报错，不把未经验证的 vendor/native 前向误当成 backward。
+- ✅ KV-cache 接口在梯度启用时明确拒绝梯度请求；`torch.no_grad()` 推理不受影响。
+- ✅ 新增 GQA、causal、varlen 梯度测试；本地全量测试 `140 passed, 10 skipped`。
+- ⏳ 这不是 C500 原生反向 kernel，也不提供训练性能承诺；C500 数值/性能验证未做。
+
+详见 `docs/V1.5_BACKWARD_STAGE_A.md`。
+
+## C500 vLLM 0.17 复核（2026-10-23）
+
+- ✅ C500 可见，PyTorch `2.8.0+metax3.5.3.9`、MACA `3.5.3.20`、
+  vLLM `0.17.0` 环境可导入，M1 扩展已编译。
+- ✅ packed/strided M1 与 contiguous 输入结果一致；FP16/BF16 对 vendor 最大
+  绝对误差分别为 `2.44e-4` 和 `1.95e-3`。
+- ⚠️ M1 candidate 的 dispatch 日志出现 1 次 `m1_split_decode`，但该生成请求
+  没有完成，不能算真实 vLLM 生成验证通过。
+- ❌ vendor-only 的真实生成复测没有完成：单 prompt 运行达到 150 秒上限；批量
+  prompt 复测约 80 秒后人工停止；完整显式设置 Conda/MACA/OMPI/UCX/MXDriver
+  环境的复测达到 60 秒上限。后两次均停在 `Processed prompts: 0/8`，没有首 token。
+- 观察到 vLLM 日志报告 `libcudart.so.12` 缺失，导致其 FA2 探测不可用；这只是
+  同时出现的环境信号，根因尚未确认。
+- 停止所有测试进程后，C500 显存回到约 `846 MiB / 64 GiB`。本轮不生成任何
+  vLLM 吞吐、质量或 M1 真实生成结论。
+
+原始日志和 dispatch 文件位于本地忽略目录
+`artifacts/c500_vllm017_20261023/`；M1 correctness JSON 与日志也保存在该目录。

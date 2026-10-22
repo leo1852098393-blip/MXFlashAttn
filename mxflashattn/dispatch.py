@@ -94,6 +94,7 @@ def dispatch(
     *,
     native_args: tuple[Any, ...],
     native_kwargs: dict[str, Any],
+    force_reference: bool = False,
 ) -> torch.Tensor:
     """Dispatch vendor-direct first, then ATen correctness, then opt-in reference.
 
@@ -102,6 +103,23 @@ def dispatch(
     available; it is never silently relabeled as a native FlashAttention path.
     """
     _state.dispatch_info = None
+    if force_reference:
+        reason = "autograd_uses_unoptimized_reference"
+        if os.getenv("MXFLASHATTN_ALLOW_FALLBACK", "").strip() != "1":
+            raise BackendUnavailableError(
+                f"MXFlashAttn gradients require the PyTorch reference path ({reason}); "
+                "set MXFLASHATTN_ALLOW_FALLBACK=1 to explicitly allow it"
+            )
+        _state.dispatch_info = DispatchInfo(
+            backend="reference", operation=operation, fallback_reason=reason
+        )
+        warnings.warn(
+            f"MXFlashAttn is using the PyTorch reference path: {reason}",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+        return reference()
+
     require_aten = native_kwargs.get("softmax_scale") == 0.0
     vendor = None if require_aten else _flash_attn_function(operation)
     # Preserve the actionable contract reason before attempting fallbacks. In

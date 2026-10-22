@@ -63,6 +63,9 @@ def flash_attn_func(
             "deterministic": deterministic,
             "return_attn_probs": return_attn_probs,
         },
+        force_reference=torch.is_grad_enabled() and any(
+            tensor.requires_grad for tensor in (q, k, v)
+        ),
     )
 
 
@@ -145,6 +148,9 @@ def flash_attn_varlen_func(
             "deterministic": deterministic,
             "return_attn_probs": return_attn_probs,
         },
+        force_reference=torch.is_grad_enabled() and any(
+            tensor.requires_grad for tensor in (q, k, v)
+        ),
     )
 
 
@@ -166,6 +172,13 @@ def flash_attn_with_kvcache(
     return_softmax_lse: bool = False,
 ) -> torch.Tensor:
     validate_softmax_scale(softmax_scale)
+    if torch.is_grad_enabled() and any(
+        tensor is not None and tensor.requires_grad
+        for tensor in (q, k_cache, v_cache, k, v)
+    ):
+        raise NotImplementedError(
+            "flash_attn_with_kvcache does not support gradients because it mutates KV cache state"
+        )
     if rotary_cos is not None or rotary_sin is not None:
         raise NotImplementedError("rotary embeddings are not supported")
     if return_softmax_lse:
