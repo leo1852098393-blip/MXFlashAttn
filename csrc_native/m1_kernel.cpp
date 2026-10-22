@@ -550,7 +550,7 @@ __global__ void paged_decode_dir(const unsigned short *__restrict__ Q,
  *  4. K 块在 QK 后立刻发射（与 Vupdate 重叠），V 块在 Vupdate 后发射。
  * mode 3: NS=1（vendor 默认，7 blocks/SM）；mode 4: NS=2（双缓冲真流水）。
  * MF=1：数学剥离（定位用）——保留全部加载/barrier/GQ 循环/merge，softmax 换假累加。 */
-template <int HD, int GQ, int NS, int MF = 0, int UM = 0>
+template <int HD, int GQ, int NS, int MF = 0, int UM = 0, bool QH = false>
 __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
                                 const unsigned short *__restrict__ Kp,
                                 const unsigned short *__restrict__ Vp,
@@ -577,9 +577,12 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
   const int c_start = ows ? pz * c_len : 0;
   const int rem = gsl - c_start;
   const int sl = ows ? (rem > c_len ? c_len : (rem > 0 ? rem : 0)) : gsl;
-  const int b = blockIdx.x, kvh = blockIdx.y;
+  const int b = blockIdx.x;
+  const int block_head = blockIdx.y;
   const int tx = threadIdx.x, ty = threadIdx.y, tz = threadIdx.z;
-  const int qo_head = kvh * GQ + ty;
+  const int ratio = HQ / HKV;
+  const int kvh = QH ? block_head / ratio : block_head;
+  const int qo_head = QH ? block_head : kvh * GQ + ty;
   const int row = tz * GQ + ty;
   const size_t btw_b = (size_t)b * BTW;
 
@@ -932,12 +935,40 @@ static void launch_cp(const void *q, const void *k, const void *v, const void *b
   }
 }
 
+/* Diagnostic mode 12 assigns one CTA to each query head, duplicating GQA K/V
+ * reads in exchange for more grid parallelism. It is never used by default. */
+template <int HD>
+static void launch_cp_qhead(const void *q, const void *k, const void *v, const void *bt,
+                            const void *sl, void *out, float scale, int B, int HQ, int HKV,
+                            int PS, int BTW, int bf16, mcStream_t st) {
+  constexpr int GQ = 1;
+  constexpr int BDX = HD / 8;
+  constexpr int NTH = 256;
+  constexpr int BDZ = NTH / BDX;
+  constexpr int ROWS = BDZ;
+  constexpr int NS = 1;
+  size_t sm = (size_t)2 * NS * ROWS * HD * sizeof(unsigned short) +
+              (size_t)2 * GQ * BDZ * sizeof(float) + (size_t)BTW * sizeof(int) +
+              (size_t)ROWS * GQ * BDX * sizeof(float);
+  dim3 grid(B, HQ), thr(BDX, GQ, BDZ);
+  paged_decode_v3<HD, GQ, NS, 0, 2, true><<<grid, thr, sm, st>>>(
+      (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
+      (const int *)bt, (const int *)sl, (unsigned short *)out, scale, HQ, HKV, PS, BTW,
+      bf16, nullptr, nullptr, 0, 0,
+      (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1,
+      (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1);
+}
+
 /* Keep mode 0 on the validated BSM path until the register kernel passes
  * randomized-page numerical checks for every supported GQA ratio. */
 template <int HD, int GQ>
 static int launch_cp_dispatch(const void *q, const void *k, const void *v, const void *bt,
                               const void *sl, void *out, float scale, int B, int HQ,
                               int HKV, int PS, int BTW, int bf16, int mode, mcStream_t st) {
+  if (mode == 12) {
+    launch_cp_qhead<HD>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
+    return 0;
+  }
   constexpr int BDX = HD / 8;
   constexpr int BLK = BDX * GQ;
   const bool reg_ok = (BLK <= 64) && (64 % BLK == 0);
@@ -1033,6 +1064,35 @@ static int launch_split_dispatch(const void *q, const void *k, const void *v, co
     case 8: return launch_split<HD, 8>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
   }
   return -1;
+}
+
+template <int HD>
+static int launch_split_qhead(const void *q, const void *k, const void *v, const void *bt,
+                              const void *sl, void *out, void *ows, void *mdws,
+                              float scale, int B, int HQ, int HKV, int PS, int BTW,
+                              int bf16, int NP, int c_len,
+                              long long k_s0, long long k_s1, long long k_s2, long long k_s3,
+                              long long v_s0, long long v_s1, long long v_s2, long long v_s3,
+                              mcStream_t st) {
+  constexpr int GQ = 1;
+  constexpr int BDX = HD / 8;
+  constexpr int NTH = 256;
+  constexpr int BDZ = NTH / BDX;
+  constexpr int ROWS = BDZ;
+  constexpr int NS = 1;
+  size_t sm = (size_t)2 * NS * ROWS * HD * sizeof(unsigned short) +
+              (size_t)2 * GQ * BDZ * sizeof(float) + (size_t)BTW * sizeof(int) +
+              (size_t)ROWS * GQ * BDX * sizeof(float);
+  dim3 grid(B, HQ, NP);
+  dim3 thr(BDX, GQ, BDZ);
+  paged_decode_v3<HD, GQ, NS, 0, 2, true><<<grid, thr, sm, st>>>(
+      (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
+      (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
+      (float *)ows, (float *)mdws, NP, c_len,
+      k_s0, k_s1, k_s2, k_s3, v_s0, v_s1, v_s2, v_s3);
+  split_combine<<<B * HQ, HD / 8, 0, st>>>(
+      (const float *)ows, (const float *)mdws, (unsigned short *)out, NP, bf16);
+  return 0;
 }
 
 /* ---- 流式带宽探针：与 decode 相同的 paged 遍历 + 发射模式，去掉注意力数学。
@@ -1223,7 +1283,7 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
                                               void *ows, void *mdws, float scale,
                                               int B, int HQ, int HKV, int D,
                                               int PS, int BTW, int bf16,
-                                              int NP, int c_len, int um,
+                                              int NP, int c_len, int um, int qhead,
                                               long long k_s0, long long k_s1, long long k_s2, long long k_s3,
                                               long long v_s0, long long v_s1, long long v_s2, long long v_s3,
                                               void *stream) {
@@ -1232,6 +1292,15 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
   if (D != 128 && D != 64) return -1;
   if ((GQ != 2 && GQ != 4 && GQ != 8) || NP < 1) return -1;
   mcStream_t st = (mcStream_t)stream;
+  if (qhead) {
+    if (D == 128)
+      return launch_split_qhead<128>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
+                                     HKV, PS, BTW, bf16, NP, c_len,
+                                     k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    return launch_split_qhead<64>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
+                                  HKV, PS, BTW, bf16, NP, c_len,
+                                  k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+  }
   if (D == 128)
     return launch_split_dispatch<128>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
                                       HKV, PS, BTW, bf16, NP, c_len, um,

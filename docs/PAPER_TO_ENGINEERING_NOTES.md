@@ -1,6 +1,6 @@
 # 论文到 MXFlashAttn 的工程路线
 
-更新时间：2026-10-20
+更新时间：2026-10-23
 
 这份笔记不是把论文结果直接套到 C500，而是把可迁移的机制拆成可验证的
 工程假设。所有性能结论都必须重新在 C500 上测量。
@@ -23,6 +23,14 @@ FlashAttention-2 指出，attention 的瓶颈不只在访存，还包括 thread 
   反推它们的时间。
 
 论文：FlashAttention-2, arXiv:2307.08691。
+
+2026-10-23 在 C500 上完成了 query-head CTA 实验：单独增加每个 query head
+的 CTA 后，direct 路径在 18 个短上下文 shape 中均慢于 vendor。与 split-KV
+结合后，`B=1/S=128/GQA=4` 和 `GQA=8` 在 25 轮测量中快于 vendor；其中
+GQA=8 又做了 100 轮复测，中位数约 1.13x，且优于现有 grouped split。
+该结果只保留为低层研究入口，不进入 dispatcher，也没有证明 vLLM
+端到端收益。完整数据见
+`docs/C500_20261023_QHEAD_CTA_EXPERIMENT.md`。
 
 ## 2. FlashDecoding++：优先验证 online softmax 合并
 
@@ -98,6 +106,8 @@ FlashInfer 的工程重点不是单个 dense attention kernel，而是 paged KV�
 - 每个 shape 测 NP 1/2/4/8/16/32/64；
 - UM 先固定为 2，确认 shape 区间后再对获胜点比较 UM 0/1/2；
 - 只把“输出一致、重复稳定、两条基线都胜出”的 shape 标成候选。
+- C500 的 query-head CTA 只在 `B=1/S=128/GQA=8/NP=4` 有可重复的算子级
+  crossover；在完成匹配负载的 vLLM A/B 前，不加生产 dispatch 规则。
 
 ### P2：减少 combine 和访存等待
 
@@ -111,7 +121,7 @@ FlashInfer 的工程重点不是单个 dense attention kernel，而是 paged KV�
 native 编译入口、固定输入的 kernel latency 和 vendor 对照后，才开始 M2
 native 实现；不要把 Python 原型继续包装成生产优化。
 
-## 6. 当前实例的阻塞状态
+## 6. 历史实例状态（2026-10-20，已被后续验证取代）
 
 2026-10-20 的实例检查结果：
 
@@ -120,7 +130,12 @@ native 实现；不要把 Python 原型继续包装成生产优化。
 - `torch.cuda.device_count() == 0`；
 - 因此不能启动 vLLM 或 M1 benchmark。
 
-恢复后第一条命令应是：
+该实例阻塞于 2026-10-20 的检查。2026-10-23 新 C500 实例已验证 PyTorch
+device 可用、M1 native build 成功，并完成 kernel benchmark 和变长 correctness
+probe。不要将 10 月 20 日的状态当成当前情况；具体环境和结果见
+`docs/C500_20261023_QHEAD_CTA_EXPERIMENT.md`。
+
+后续遇到新实例时第一条命令仍应是：
 
 ```bash
 python -c 'import torch; print(torch.cuda.is_available(), torch.cuda.device_count())'

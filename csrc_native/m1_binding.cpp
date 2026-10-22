@@ -41,7 +41,7 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
                                               void *ows, void *mdws, float scale,
                                               int B, int HQ, int HKV, int D,
                                               int PS, int BTW, int bf16,
-                                              int NP, int c_len, int um,
+                                              int NP, int c_len, int um, int qhead,
                                               long long k_s0, long long k_s1, long long k_s2, long long k_s3,
                                               long long v_s0, long long v_s1, long long v_s2, long long v_s3,
                                               void *stream);
@@ -81,7 +81,7 @@ static torch::Tensor paged_decode(at::Tensor q, at::Tensor k, at::Tensor v,
 static torch::Tensor paged_decode_split_impl(at::Tensor q, at::Tensor k, at::Tensor v,
                                              at::Tensor bt, at::Tensor sl, double scale,
                                              int64_t stream, int64_t np, int64_t c_len,
-                                             bool allow_strided) {
+                                             bool allow_strided, bool qhead) {
   TORCH_CHECK(q.is_cuda() && k.is_cuda() && v.is_cuda(), "tensors must be on device");
   const bool cache_shape_ok =
       k.dim() == 4 && v.sizes() == k.sizes() &&
@@ -122,7 +122,7 @@ static torch::Tensor paged_decode_split_impl(at::Tensor q, at::Tensor k, at::Ten
       q.data_ptr(), k.data_ptr(), v.data_ptr(), bt.data_ptr(), sl.data_ptr(),
       out.data_ptr(), ows.data_ptr(), mdws.data_ptr(), (float)scale,
       (int)B, (int)HQ, (int)HKV, (int)D, (int)PS, (int)BTW, bf16,
-      (int)np, (int)c_len, um,
+      (int)np, (int)c_len, um, qhead ? 1 : 0,
       (long long)k.stride(0), (long long)k.stride(1), (long long)k.stride(2), (long long)k.stride(3),
       (long long)v.stride(0), (long long)v.stride(1), (long long)v.stride(2), (long long)v.stride(3),
       (void *)stream);
@@ -133,13 +133,19 @@ static torch::Tensor paged_decode_split_impl(at::Tensor q, at::Tensor k, at::Ten
 static torch::Tensor paged_decode_split(at::Tensor q, at::Tensor k, at::Tensor v,
                                         at::Tensor bt, at::Tensor sl, double scale,
                                         int64_t stream, int64_t np, int64_t c_len) {
-  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, false);
+  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, false, false);
 }
 
 static torch::Tensor paged_decode_split_strided(at::Tensor q, at::Tensor k, at::Tensor v,
                                                 at::Tensor bt, at::Tensor sl, double scale,
                                                 int64_t stream, int64_t np, int64_t c_len) {
-  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, true);
+  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, true, false);
+}
+
+static torch::Tensor paged_decode_split_qhead(at::Tensor q, at::Tensor k, at::Tensor v,
+                                              at::Tensor bt, at::Tensor sl, double scale,
+                                              int64_t stream, int64_t np, int64_t c_len) {
+  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, false, true);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
@@ -148,6 +154,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         "split-KV paged decode: np chunks + combine, c_len = per-chunk position length");
   m.def("paged_decode_split_strided", &paged_decode_split_strided,
         "split-KV paged decode with element-stride-aware K/V cache views");
+  m.def("paged_decode_split_qhead", &paged_decode_split_qhead,
+        "experimental split-KV decode with one CTA per query head");
   m.def("shfl_probe", &shfl_probe, "shuffle behavior probe (64-lane warp)");
   m.def("stream_probe", &stream_probe,
         "paged streaming bandwidth probe: variant 0=cp_async+counted, 1=cp_async+wait-all, 2=plain loads");
