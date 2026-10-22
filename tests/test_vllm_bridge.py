@@ -60,3 +60,28 @@ def test_official_kvcache_compat_falls_back_to_vendor_for_unsupported_shapes(
 
     assert vllm_plugin._mx_kvcache_compat(*args, **kwargs) is expected
     assert calls == [(args, kwargs)]
+
+
+def test_native_decode_rejects_noncontiguous_packed_cache(monkeypatch, tmp_path):
+    packed = torch.randn(3, 2, 16, 128, dtype=torch.float16)
+    key_cache, value_cache = packed.transpose(1, 2).split(64, dim=-1)
+    kwargs = {
+        "k_cache": key_cache,
+        "v_cache": value_cache,
+        "block_table": torch.zeros(1, 2, dtype=torch.int32),
+        "cache_seqlens": torch.full((1,), 16, dtype=torch.int32),
+    }
+    debug_log = tmp_path / "native-decode.log"
+    monkeypatch.setenv("MXFA_NATIVE_DECODE", "1")
+    monkeypatch.setenv("MXFA_NATIVE_DEBUG_LOG", str(debug_log))
+    monkeypatch.setattr(
+        vllm_plugin,
+        "_load_native_decode_ext",
+        lambda: pytest.fail("native extension must not receive a strided cache"),
+    )
+
+    assert not key_cache.is_contiguous()
+    assert vllm_plugin._try_native_decode(
+        (torch.randn(1, 1, 4, 64, dtype=torch.float16),), kwargs
+    ) is None
+    assert "skip noncontiguous_cache" in debug_log.read_text()

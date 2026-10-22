@@ -93,7 +93,7 @@ static __device__ __forceinline__ float exp2_fast(float x) {
   return p * sc.f32;
 }
 
-/* ---- M1 mode 0：寄存器流水内核 ---- */
+/* ---- M1 experimental register-pipeline kernel (not dispatched pending validation) ---- */
 template <int HD, int GQ>
 __global__ void paged_decode_reg(const unsigned short *__restrict__ Q,
                                  const unsigned short *__restrict__ Kp,
@@ -927,7 +927,8 @@ static void launch_cp(const void *q, const void *k, const void *v, const void *b
   }
 }
 
-/* mode 0 需要 tz 块不跨 warp：64 % (BDX*GQ) == 0 且 BDX*GQ <= 64 */
+/* Keep mode 0 on the validated BSM path until the register kernel passes
+ * randomized-page numerical checks for every supported GQA ratio. */
 template <int HD, int GQ>
 static int launch_cp_dispatch(const void *q, const void *k, const void *v, const void *bt,
                               const void *sl, void *out, float scale, int B, int HQ,
@@ -937,8 +938,8 @@ static int launch_cp_dispatch(const void *q, const void *k, const void *v, const
   const bool reg_ok = (BLK <= 64) && (64 % BLK == 0);
   const bool v3_ok = (256 % BLK == 0) || (BLK == 128);   /* NTH%(BDX*GQ)==0 */
   int lm;
-  if (mode == 2) lm = 2;
-  else if (mode == 0 && reg_ok) lm = 0;
+  if (mode == 0) lm = 1;
+  else if (mode == 2) lm = 2;
   else if (mode >= 3 && mode <= 11 && v3_ok) lm = mode;
   else lm = 1;
   if (lm == 0)

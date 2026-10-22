@@ -148,44 +148,146 @@ check has a device smoke result as well as local tests.
 Raw v2/v3/v4 JSON, plugin, dispatch and runtime logs are retained under
 `artifacts/c500_20261022/`.
 
+## Kernel-only crossover and paged-cache study
+
+Added `csrc_native/bench_c500_decode_crossover.py` to compare vendor,
+non-split M1 and split M1 in one process using CUDA events. Each case records
+per-round timings, NP/chunk length, maximum and mean absolute error, and
+finite-output checks. The broad scan used FP16, head_dim=128, Q heads=16,
+KV heads=4 (GQA=4), page_size=16, B={1,2,4,8,16}, S={512,2048,8192,16384},
+NP={1,4,16,64}. A second pass used a randomized physical page permutation
+and B={1,2,4}, S={128,256,512,2048,8192,16384}.
+
+The broad scan's best M1 split was slower than vendor in all B>=2 cases at
+S>=2048. The largest contexts were especially unfavorable: at B=16/S=16384,
+vendor was 0.416 ms and the best M1 split was 2.869 ms. M1 direct was much
+slower across this grid, so increasing NP is essential for long contexts but
+does not close the gap.
+
+The first scan showed an apparent B=1/S=512 win that did not consistently
+repeat. We therefore added `bench_c500_decode_paired.py`, which randomizes
+vendor and M1 arms within each timing round. The 15-round paired results
+support a narrow short-context crossover:
+
+| Batch / context | Vendor median | Best M1 split | M1 / vendor speedup |
+| --- | ---: | ---: | ---: |
+| B=1 / S=128 | 35.3 us | NP=8, 25.7 us | 1.375x |
+| B=1 / S=256 | 35.0 us | NP=16, 29.5 us | 1.189x |
+| B=1 / S=512 | 35.7 us | NP=16, 35.4 us | 1.010x |
+| B=2 / S=128 | 35.4 us | NP=8, 27.0 us | 1.310x |
+| B=2 / S=256 | 35.6 us | NP=8, 33.3 us | 1.067x |
+| B=2 / S=512 | 35.5 us | NP=8, 44.7 us | 0.794x |
+| B=4 / S=128 | 35.5 us | NP=4, 35.1 us | 1.013x |
+| B=4 / S=256 | 35.3 us | NP=4, 46.4 us | 0.761x |
+| B=4 / S=512 | 35.9 us | NP=16, 62.3 us | 0.577x |
+
+All measured M1 arms in the paired set produced finite outputs; worst max
+absolute error was 2.44e-4 against the vendor result. Some rounds contain
+timing outliers, so the medians, not minimums, are used. This is a kernel-only
+crossover, not an end-to-end serving win. MetaX 0.28's packed cache exposes
+non-contiguous K/V views, which current native kernels do not support. The
+narrow crossover cannot be enabled in vLLM until a stride-safe kernel/layout
+path is implemented and then remeasured end to end.
+
+Raw sweep logs and machine-readable results are retained under
+`artifacts/c500_20261022/crossover/` and
+`artifacts/c500_20261022/crossover_refine/`.
+
+## Correctness audit after disabling the unsafe register path
+
+The earlier direct-mode audit exposed a real correctness defect in the
+experimental register-pipeline kernel: mode 0 produced errors up to about
+0.7 for GQA=2/4 on randomized paged inputs, while GQA=8 happened to pass
+because that shape selected a different fallback path. Mode 0 is now routed
+to the validated BSM implementation; the register kernel remains compiled
+but is not selected by the public mode-0 dispatch.
+
+After rebuilding `mxmmain.so` on the 64 GiB C500 Conda environment, the fixed
+audit covered B={1,16}, GQA={2,4,8}, and contexts {128,512,2048}. All 54
+direct-mode results and all split results were finite, with maximum absolute
+error `2.44e-4`. The randomized paged and ragged audit covered equal-length,
+mixed-length, and long-context batches. Direct and split paths all passed the
+`2e-2` threshold; the largest observed error was `4.88e-4`.
+
+The evidence is retained in:
+
+- `artifacts/c500_20261022/direct_gqa_modes_fixed.json`
+- `artifacts/c500_20261022/ragged_decode_fixed.json`
+- `artifacts/c500_20261022/ragged_decode_fixed_v2.json` (strict rerun)
+
+The ragged probe now fails on either direct or split numerical error, rather
+than checking only split output. This closes a gap in the test harness; it
+does not make the register kernel serving-ready or establish a vLLM M1
+performance gain.
+
+## Streaming TTFT and native-layout safety
+
+Ran the same eight prompts, batch limit 4, max model length 512 and 24-token
+generation against fresh vLLM 0.28 engines. All 8 requests in both runs
+generated 24 tokens, and generated texts matched request by request.
+
+| Path | TTFT P50 | TTFT P95 | Finish P50 | Median per-request tok/s |
+| --- | ---: | ---: | ---: | ---: |
+| Vendor baseline | 324.8 ms | 529.9 ms | 683.6 ms | 38.0 |
+| MXFlashAttn integration candidate | 397.2 ms | 680.3 ms | 892.8 ms | 29.4 |
+
+The candidate dispatch sample was `vendor_direct`, not M1. With only eight
+requests per run and candidate wrappers active, this is diagnostic, not a
+stable performance claim; it shows no measured TTFT benefit from the current
+candidate plumbing.
+
+Tracing this path found that the official MetaX split converts packed cache
+storage to non-contiguous K/V views, while the native wrapper had no stride
+check. Added an early fallback before native extension dispatch and a
+regression test. The updated bridge tests passed on C500 Conda (5 passed).
+This keeps native decode disabled for this cache layout rather than risk
+incorrect pointer arithmetic.
+
+Streaming outputs and logs are in `artifacts/c500_20261022/streaming/`.
+
 ## Academic work mapped to this kernel
 
-- FlashAttention-2 (Dao, 2023, arXiv:2307.08691) motivates improving block/warp
-  work partitioning and parallelizing long attention over more thread blocks.
-- FlashDecoding++ (Hong et al., 2023/2024, arXiv:2311.01282) motivates
-  asynchronous partial-softmax combination, double buffering, and
-  shape-/hardware-aware dataflow.
-- Lean Attention (Sanovar et al., 2024/2025, arXiv:2405.10480) treats online
-  softmax as an associative reduction and uses Stream-K-style partitioning for
-  long-context decode.
-- FlashInfer (Ye et al., MLSys 2025, arXiv:2501.01005) emphasizes paged-KV
-  layout flexibility, load-balanced scheduling, and graph-compatible serving
-  integration.
+- FlashAttention-2 (Dao, 2023, arXiv:2307.08691) identifies work partitioning,
+  per-head parallelism and reduced inter-warp communication as core levers.
+  Measure active CTAs and work per CTA before tuning arithmetic.
+- FlashDecoding++ (Hong et al., 2023, arXiv:2311.01282) studies unified-max
+  asynchronous partial softmax and double-buffered flat GEMM. M1 already has
+  unified-max variants, so investigate C500 synchronization/merge cost rather
+  than merely adding another variant with the same name.
+- Lean Attention (Sanovar et al., 2024, arXiv:2405.10480) uses the associative
+  online-softmax reduction with Stream-K-style partitioning for decode. This
+  motivates testing a single-kernel or lower-launch-count reduction path,
+  particularly since M1 split is competitive only at tiny contexts.
+- FlashInfer (Ye et al., 2025, arXiv:2501.01005) emphasizes heterogeneous
+  paged-KV layouts, load-balanced scheduling and graph-compatible serving.
+  Cache-stride support is prerequisite to exposing M1 through vLLM 0.28.
+- FlashAttention-3 (Shah et al., 2024, arXiv:2407.08608) focuses on Hopper
+  TMA/Tensor Core asynchrony and FP8. Those hardware-specific mechanisms are
+  not a direct C500 porting recipe; only the general overlap principle merits
+  investigation if MACA exposes equivalent primitives.
 
 These papers establish candidate design directions, not expected C500 gains.
-The local M1 already has Split-KV and unified-max variants, so merely reusing
-those labels is not a new optimization. The next experiments should isolate:
+Evidence suggests these prioritized next engineering steps:
 
-1. Kernel-only time versus launch/combine overhead across `B={1,2,4,8,16,32,64,96}`
-   and context `{128,512,1024,2048,4096,8192}`.
-2. Work partitioning (`rows_block`, CTA count, NP) against achieved occupancy
-   and memory throughput, using the available MetaX profiler if supported.
-3. A fused or tree-based partial-result reduction versus the current combine
-   path, with exact output and overflow checks.
-4. Cache-line and paged-KV access efficiency, especially when GQA reduces the
-   number of independent KV heads.
-5. A calibrated dispatcher only after per-shape kernel and end-to-end evidence
-   agree. The current data argues for vendor selection in nearly all measured
-   regions.
+1. Implement a stride-aware packed-KV load path, or validate an explicit
+   zero-copy view/kernel contract, before native dispatch in vLLM 0.28.
+2. Preserve vendor default except for an opt-in research path; only B<=2/S<=256
+   currently warrants further crossover study.
+3. Profile C500 occupancy, memory throughput, launch cost and partial-state
+   merge. No profiler counter result is claimed in this report.
+4. Test a one-kernel persistent/Stream-K reduction and fused partial-result
+   merge. Measure launch count and actual bytes moved as well as latency.
+5. Extend correctness to uneven sequence lengths and adversarial randomized
+   page tables before treating M1 as serving-ready.
+6. Repeat streaming A/B with more requests and alternating run order only
+   after native dispatch is stride-safe and its event evidence is nonzero.
 
 ## Follow-up gates
 
-1. Expand the successful short vLLM 0.28 candidate smoke into matched
-   baseline/candidate correctness runs before claiming broad support.
-2. Run a targeted low-batch/long-context M1 grid to see whether any
-   non-synthetic crossover region exists.
-3. Profile the best and worst M1 points, then change one kernel factor at a
-   time.
-4. Once a genuine M1-vendor crossover exists, run fresh-process vLLM A/B
-   requests with matched prompts, outputs, and dispatch evidence.
+1. Add vLLM 0.28 packed-cache stride support under explicit numerical
+   validation, or justify a copy path with end-to-end timing.
+2. Profile the best short-context crossover and worst long-context cases.
+3. Prototype fused combine/one-kernel scheduling and compare with M1 and vendor.
+4. Re-run high-sample streaming A/B only when dispatch proves the intended
+   native kernel executed.
 5. Preserve all current results; do not replace previous environment records.

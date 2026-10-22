@@ -253,6 +253,12 @@ def _try_native_decode(args, kwargs):
         if k_cache is None or v_cache is None:
             _dbg_write("skip caches kv=%r" % ((k_cache is None, v_cache is None),))
             return None
+        if not k_cache.is_contiguous() or not v_cache.is_contiguous():
+            _dbg_write(
+                "skip noncontiguous_cache k=%s v=%s"
+                % (tuple(k_cache.stride()), tuple(v_cache.stride()))
+            )
+            return None
         if q.dtype not in (torch.float16, torch.bfloat16) or k_cache.dtype != q.dtype:
             _dbg_write("skip dtype q=%r k=%r" % (q.dtype, k_cache.dtype))
             return None
