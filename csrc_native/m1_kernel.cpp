@@ -893,6 +893,60 @@ __global__ void split_combine(const float *__restrict__ ows, const float *__rest
   for (int i = 0; i < 8; ++i) op[i] = bf16 ? dev_f2bf(o[i] * inv) : dev_f2h(o[i] * inv);
 }
 
+template <int HD, int NP>
+__global__ void split_combine_unrolled(const float *__restrict__ ows,
+                                       const float *__restrict__ mdws,
+                                       unsigned short *__restrict__ out, int bf16) {
+  const int id = blockIdx.x;
+  const int tx = threadIdx.x;
+  const float *mw = mdws + (size_t)id * NP * 2;
+  const float *ow = ows + (size_t)id * NP * HD;
+
+  float m2 = -INFINITY, d2 = 0.f, o[8];
+#pragma unroll
+  for (int i = 0; i < 8; ++i) o[i] = 0.f;
+#pragma unroll
+  for (int p = 0; p < NP; ++p) {
+    float mz = mw[p * 2], dz = mw[p * 2 + 1];
+    if (mz <= -INFINITY) continue;
+    float mn = fmaxf(m2, mz);
+    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
+    float f2 = exp2f(mz - mn);
+#pragma unroll
+    for (int i = 0; i < 8; ++i)
+      o[i] = o[i] * f1 + ow[(size_t)p * HD + tx * 8 + i] * f2;
+    d2 = d2 * f1 + dz * f2;
+    m2 = mn;
+  }
+  float inv = d2 > 0.f ? 1.f / d2 : 0.f;
+  unsigned short *op = out + (size_t)id * HD + tx * 8;
+#pragma unroll
+  for (int i = 0; i < 8; ++i) op[i] = bf16 ? dev_f2bf(o[i] * inv) : dev_f2h(o[i] * inv);
+}
+
+template <int HD, int NP>
+static void launch_split_combine_unrolled(const void *ows, const void *mdws, void *out,
+                                          int B, int HQ, int bf16, mcStream_t st) {
+  split_combine_unrolled<HD, NP><<<B * HQ, HD / 8, 0, st>>>(
+      (const float *)ows, (const float *)mdws, (unsigned short *)out, bf16);
+}
+
+template <int HD>
+static int dispatch_split_combine_unrolled(const void *ows, const void *mdws, void *out,
+                                           int B, int HQ, int NP, int bf16, mcStream_t st) {
+  switch (NP) {
+    case 1: launch_split_combine_unrolled<HD, 1>(ows, mdws, out, B, HQ, bf16, st); break;
+    case 2: launch_split_combine_unrolled<HD, 2>(ows, mdws, out, B, HQ, bf16, st); break;
+    case 4: launch_split_combine_unrolled<HD, 4>(ows, mdws, out, B, HQ, bf16, st); break;
+    case 8: launch_split_combine_unrolled<HD, 8>(ows, mdws, out, B, HQ, bf16, st); break;
+    case 16: launch_split_combine_unrolled<HD, 16>(ows, mdws, out, B, HQ, bf16, st); break;
+    case 32: launch_split_combine_unrolled<HD, 32>(ows, mdws, out, B, HQ, bf16, st); break;
+    case 64: launch_split_combine_unrolled<HD, 64>(ows, mdws, out, B, HQ, bf16, st); break;
+    default: return -1;
+  }
+  return 0;
+}
+
 /* ---- launcher ---- */
 template <int HD, int GQ, int LM>
 static void launch_cp(const void *q, const void *k, const void *v, const void *bt,
@@ -1008,7 +1062,7 @@ template <int HD, int GQ>
 static int launch_split(const void *q, const void *k, const void *v, const void *bt,
                         const void *sl, void *out, void *ows, void *mdws, float scale,
                         int B, int HQ, int HKV, int PS, int BTW, int bf16,
-                        int NP, int c_len, int um,
+                        int NP, int c_len, int um, bool unroll_combine,
                         long long k_s0, long long k_s1, long long k_s2, long long k_s3,
                         long long v_s0, long long v_s1, long long v_s2, long long v_s3,
                         mcStream_t st) {
@@ -1040,8 +1094,13 @@ static int launch_split(const void *q, const void *k, const void *v, const void 
         (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
         (float *)ows, (float *)mdws, NP, c_len,
         k_s0, k_s1, k_s2, k_s3, v_s0, v_s1, v_s2, v_s3);
-  split_combine<<<B * HQ, HD / 8, 0, st>>>(
-      (const float *)ows, (const float *)mdws, (unsigned short *)out, NP, bf16);
+  if (unroll_combine) {
+    if (dispatch_split_combine_unrolled<HD>(ows, mdws, out, B, HQ, NP, bf16, st) != 0)
+      return -1;
+  } else {
+    split_combine<<<B * HQ, HD / 8, 0, st>>>(
+        (const float *)ows, (const float *)mdws, (unsigned short *)out, NP, bf16);
+  }
   return 0;
 }
 
@@ -1049,19 +1108,19 @@ template <int HD>
 static int launch_split_dispatch(const void *q, const void *k, const void *v, const void *bt,
                                  const void *sl, void *out, void *ows, void *mdws,
                                  float scale, int B, int HQ, int HKV, int PS, int BTW,
-                                 int bf16, int NP, int c_len, int um,
+                                 int bf16, int NP, int c_len, int um, bool unroll_combine,
                                  long long k_s0, long long k_s1, long long k_s2, long long k_s3,
                                  long long v_s0, long long v_s1, long long v_s2, long long v_s3,
                                  mcStream_t st) {
   const int GQ = HQ / HKV;
   switch (GQ) {
-    case 2: return launch_split<HD, 2>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
-    case 3: return launch_split<HD, 3>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
-    case 4: return launch_split<HD, 4>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
-    case 5: return launch_split<HD, 5>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
-    case 6: return launch_split<HD, 6>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
-    case 7: return launch_split<HD, 7>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
-    case 8: return launch_split<HD, 8>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 2: return launch_split<HD, 2>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 3: return launch_split<HD, 3>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 4: return launch_split<HD, 4>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 5: return launch_split<HD, 5>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 6: return launch_split<HD, 6>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 7: return launch_split<HD, 7>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 8: return launch_split<HD, 8>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
   }
   return -1;
 }
@@ -1284,6 +1343,7 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
                                               int B, int HQ, int HKV, int D,
                                               int PS, int BTW, int bf16,
                                               int NP, int c_len, int um, int qhead,
+                                              int unroll_combine,
                                               long long k_s0, long long k_s1, long long k_s2, long long k_s3,
                                               long long v_s0, long long v_s1, long long v_s2, long long v_s3,
                                               void *stream) {
@@ -1291,6 +1351,8 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
   if (HQ % HKV != 0) return -1;
   if (D != 128 && D != 64) return -1;
   if ((GQ != 2 && GQ != 4 && GQ != 8) || NP < 1) return -1;
+  if (unroll_combine && (NP & (NP - 1))) return -1;
+  if (qhead && unroll_combine) return -1;
   mcStream_t st = (mcStream_t)stream;
   if (qhead) {
     if (D == 128)
@@ -1303,9 +1365,9 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
   }
   if (D == 128)
     return launch_split_dispatch<128>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
-                                      HKV, PS, BTW, bf16, NP, c_len, um,
+                                      HKV, PS, BTW, bf16, NP, c_len, um, unroll_combine != 0,
                                       k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
   return launch_split_dispatch<64>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
-                                   HKV, PS, BTW, bf16, NP, c_len, um,
+                                    HKV, PS, BTW, bf16, NP, c_len, um, unroll_combine != 0,
                                    k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
 }
