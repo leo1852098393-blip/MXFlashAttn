@@ -84,3 +84,16 @@ kernel TTFT claim and percentage change unset for those legacy files.
 
 Until that gate completes, the unrolled binding remains an opt-in research
 path and must not be described as a serving speedup.
+
+## 2026-10-23 Run Status
+
+The current local commit was archived and the source bundle transfer to the
+C500 instance completed. Before extraction/build confirmation, the instance
+began closing SSH sessions immediately after authentication, including a
+minimal `echo` probe. The GPU was idle in the last successful health check and
+no vLLM process was left running. This is an infrastructure/session blocker,
+not a code or compiler result.
+
+No v1.5.0 remote push was performed. Resume from local commit `2f06751` after
+the instance SSH service is available again, then rebuild the native extension
+and run the three fresh-process measurements described above.
