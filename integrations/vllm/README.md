@@ -1,7 +1,19 @@
-# vLLM Integration Status
+# vLLM Integration
 
-The release candidate targets the checked C500 environment: `vllm 0.17.0` and `vllm_metax 0.17.0+gd10261.d20260409.maca3.5.3.20.torch2.8`. SGLang is not installed in the image, so the alternate integration path remains unevaluated. [`backend.py`](backend.py) contains a callable bridge and an isolated vLLM v1 registration probe for dense `[tokens, heads, head_dim]` Q/K/V tensors.
+The integration supports the vLLM v1 registration path. vLLM 0.17.0 remains
+the historical validated target. A separate C500 run on vLLM/vllm-metax 0.28.0,
+MACA 3.8.2.6 and PyTorch 2.10.0 validated packed, non-contiguous KV-cache
+strides through the native M1 split-KV decode path.
 
-A full integration must target one explicitly pinned and C500-compatible vLLM version. The local v0.5.0 probe reached the vLLM 0.17.0 v1 registration hook, and the candidate encoder-shaped path can call the public MXFlashAttn API. Decoder paged-cache execution remains delegated to vLLM because metadata construction, slot-based KV writes, block-table reads, cascade handling, and the version's `AttentionImpl` contract still require validation. No end-to-end MXFlashAttn acceleration claim is made.
+On the tested Qwen3-0.6B model, a deterministic 16-token generation matched
+the vendor-only output exactly. Its worker dispatch log recorded 420
+`m1_split_decode` calls (`np=64`) and 448 official vendor split calls. This is
+a compatibility and short-generation correctness smoke test, not a performance
+benchmark or general production-support claim. Prefill remains on the MetaX
+vendor path; M1 remains opt-in.
 
-The generation script only collects a baseline by default when `--baseline-only` is passed. It refuses to run without that flag because decoder paged-cache execution has not been switched to MXFlashAttn; baseline output explicitly says that it did not exercise this project. The configured quick model is Qwen3-0.6B for the tested vLLM 0.17.0 environment; weights remain outside this repository.
+Use `smoke_generate.py --baseline-only` for a vendor baseline and
+`--candidate` to register the integration and record candidate dispatch.
+Weights and hardware-specific native binaries are not included in this source
+tree. See `../../docs/C500_20261022_STAGE_B_REPORT.md` for environment,
+limitations and evidence locations.

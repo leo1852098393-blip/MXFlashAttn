@@ -1,4 +1,4 @@
-"""vLLM 0.17.0 registration and dense bridge for the local E2E candidate."""
+"""vLLM v1 registration and dense bridge for the local E2E candidate."""
 
 from __future__ import annotations
 
@@ -93,7 +93,7 @@ def attention_forward(
 
 
 def register_vllm_v1_backend() -> dict[str, str]:
-    """Register an importable backend path for vLLM 0.17.0 workers."""
+    """Register an importable backend path for vLLM v1 workers."""
     try:
         from vllm.v1.attention.backends.registry import AttentionBackendEnum, register_backend
     except Exception as exc:  # pragma: no cover - depends on installed vLLM
@@ -151,7 +151,7 @@ def register_vllm_v1_backend() -> dict[str, str]:
         pass
     return {
         "registered": "true",
-        "backend_name": "MXFLASHATTN_V017",
+        "backend_name": "MXFLASHATTN",
         "backend_path": class_path,
         "decoder_path": "vendor_direct_with_aten_correctness_fallback",
         "encoder_path": "mxflashattn_public_api",

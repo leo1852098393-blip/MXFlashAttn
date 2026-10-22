@@ -559,7 +559,9 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
                                 unsigned short *__restrict__ out,
                                 float scale, int HQ, int HKV, int PS, int BTW, int bf16,
                                 float *__restrict__ ows, float *__restrict__ mdws,
-                                int NP, int c_len) {
+                                int NP, int c_len,
+                                long long k_s0, long long k_s1, long long k_s2, long long k_s3,
+                                long long v_s0, long long v_s1, long long v_s2, long long v_s3) {
   /* split-KV：ows!=nullptr 时 grid.z=pz，本 block 处理全局位置 [pz*c_len, +c_len)，
    * 部分状态写 ows[B,HQ,NP,HD] / mdws[B,HQ,NP,2]；ows==nullptr 时整段直写 out。 */
   constexpr int VEC = 8;
@@ -623,11 +625,12 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
       return bt_smem[pg - p0];
     };
     auto issue_kv = [&](unsigned short *base, int it, int phys, const unsigned short *src,
-                        bool ok) {
+                        long long s0, long long s1, long long s2, long long s3, bool ok) {
       int posc = it * ROWS + row;
       posc = posc < sl ? posc : sl - 1;
       int posg = c_start + posc;
-      size_t g = (((size_t)phys * PS + (posg % PS)) * HKV + kvh) * (size_t)HD + tx * 8;
+      size_t g = (size_t)phys * s0 + (size_t)(posg % PS) * s1 +
+                 (size_t)kvh * s2 + (size_t)(tx * 8) * s3;
       unsigned short *dst = base + ((size_t)(it % NS) * ROWS + row) * HD + tx * 8;
       bsm128(dst, src + g, ok);
     };
@@ -637,8 +640,8 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
     for (int stg = 0; stg < NS; ++stg) {
       int phys = phys_for(stg);
       bool ok = stg * ROWS + row < sl;
-      issue_kv(k_smem, stg, phys, Kp, ok);
-      issue_kv(v_smem, stg, phys, Vp, ok);
+      issue_kv(k_smem, stg, phys, Kp, k_s0, k_s1, k_s2, k_s3, ok);
+      issue_kv(v_smem, stg, phys, Vp, v_s0, v_s1, v_s2, v_s3, ok);
     }
 
     const int iters = (sl + ROWS - 1) / ROWS;
@@ -776,7 +779,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
       }
 
       __builtin_mxc_barrier_inst();                     /* k_smem[stage] 读取完毕 */
-      issue_kv(k_smem, iter + NS, physn, Kp, okn);      /* 下一批 K（在途：V(i), K(i+1)…） */
+      issue_kv(k_smem, iter + NS, physn, Kp, k_s0, k_s1, k_s2, k_s3, okn); /* next K */
       __builtin_mxc_arrive_gvmcnt(WAITN);               /* 等 V(i) 就绪（更新的组仍可在途） */
       __builtin_mxc_barrier_inst();
 
@@ -800,7 +803,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
       }
 
       __builtin_mxc_barrier_inst();                     /* v_smem[stage] 读取完毕 */
-      issue_kv(v_smem, iter + NS, physn, Vp, okn);      /* 下一批 V */
+      issue_kv(v_smem, iter + NS, physn, Vp, v_s0, v_s1, v_s2, v_s3, okn);
     }
     __builtin_mxc_arrive_gvmcnt(0);                     /* 尾部收水 */
     __builtin_mxc_barrier_inst();
@@ -917,7 +920,9 @@ static void launch_cp(const void *q, const void *k, const void *v, const void *b
     paged_decode_v3<HD, GQ, NS, MF, UM><<<grid, thr, sm, st>>>(
         (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
         (const int *)bt, (const int *)sl, (unsigned short *)out, scale, HQ, HKV, PS, BTW,
-        bf16, nullptr, nullptr, 0, 0);
+        bf16, nullptr, nullptr, 0, 0,
+        (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1,
+        (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1);
   } else {
     size_t sm = (size_t)2 * ROWS * HD * sizeof(unsigned short) +
                 (size_t)2 * GQ * BDZ * sizeof(float);
@@ -972,7 +977,10 @@ template <int HD, int GQ>
 static int launch_split(const void *q, const void *k, const void *v, const void *bt,
                         const void *sl, void *out, void *ows, void *mdws, float scale,
                         int B, int HQ, int HKV, int PS, int BTW, int bf16,
-                        int NP, int c_len, int um, mcStream_t st) {
+                        int NP, int c_len, int um,
+                        long long k_s0, long long k_s1, long long k_s2, long long k_s3,
+                        long long v_s0, long long v_s1, long long v_s2, long long v_s3,
+                        mcStream_t st) {
   constexpr int BDX = HD / 8;
   constexpr int NTH = (GQ == 8) ? 512 : 256;
   constexpr int BDZ = NTH / (BDX * GQ);
@@ -987,17 +995,20 @@ static int launch_split(const void *q, const void *k, const void *v, const void 
     paged_decode_v3<HD, GQ, NS, 0, 1><<<grid, thr, sm, st>>>(
         (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
         (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
-        (float *)ows, (float *)mdws, NP, c_len);
+        (float *)ows, (float *)mdws, NP, c_len,
+        k_s0, k_s1, k_s2, k_s3, v_s0, v_s1, v_s2, v_s3);
   else if (um == 2)
     paged_decode_v3<HD, GQ, NS, 0, 2><<<grid, thr, sm, st>>>(
         (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
         (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
-        (float *)ows, (float *)mdws, NP, c_len);
+        (float *)ows, (float *)mdws, NP, c_len,
+        k_s0, k_s1, k_s2, k_s3, v_s0, v_s1, v_s2, v_s3);
   else
     paged_decode_v3<HD, GQ, NS><<<grid, thr, sm, st>>>(
         (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
         (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
-        (float *)ows, (float *)mdws, NP, c_len);
+        (float *)ows, (float *)mdws, NP, c_len,
+        k_s0, k_s1, k_s2, k_s3, v_s0, v_s1, v_s2, v_s3);
   split_combine<<<B * HQ, HD / 8, 0, st>>>(
       (const float *)ows, (const float *)mdws, (unsigned short *)out, NP, bf16);
   return 0;
@@ -1007,16 +1018,19 @@ template <int HD>
 static int launch_split_dispatch(const void *q, const void *k, const void *v, const void *bt,
                                  const void *sl, void *out, void *ows, void *mdws,
                                  float scale, int B, int HQ, int HKV, int PS, int BTW,
-                                 int bf16, int NP, int c_len, int um, mcStream_t st) {
+                                 int bf16, int NP, int c_len, int um,
+                                 long long k_s0, long long k_s1, long long k_s2, long long k_s3,
+                                 long long v_s0, long long v_s1, long long v_s2, long long v_s3,
+                                 mcStream_t st) {
   const int GQ = HQ / HKV;
   switch (GQ) {
-    case 2: return launch_split<HD, 2>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
-    case 3: return launch_split<HD, 3>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
-    case 4: return launch_split<HD, 4>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
-    case 5: return launch_split<HD, 5>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
-    case 6: return launch_split<HD, 6>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
-    case 7: return launch_split<HD, 7>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
-    case 8: return launch_split<HD, 8>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ, HKV, PS, BTW, bf16, NP, c_len, um, st);
+    case 2: return launch_split<HD, 2>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 3: return launch_split<HD, 3>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 4: return launch_split<HD, 4>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 5: return launch_split<HD, 5>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 6: return launch_split<HD, 6>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 7: return launch_split<HD, 7>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+    case 8: return launch_split<HD, 8>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
   }
   return -1;
 }
@@ -1209,7 +1223,10 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
                                               void *ows, void *mdws, float scale,
                                               int B, int HQ, int HKV, int D,
                                               int PS, int BTW, int bf16,
-                                              int NP, int c_len, int um, void *stream) {
+                                              int NP, int c_len, int um,
+                                              long long k_s0, long long k_s1, long long k_s2, long long k_s3,
+                                              long long v_s0, long long v_s1, long long v_s2, long long v_s3,
+                                              void *stream) {
   const int GQ = HQ / HKV;
   if (HQ % HKV != 0) return -1;
   if (D != 128 && D != 64) return -1;
@@ -1217,7 +1234,9 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
   mcStream_t st = (mcStream_t)stream;
   if (D == 128)
     return launch_split_dispatch<128>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
-                                      HKV, PS, BTW, bf16, NP, c_len, um, st);
+                                      HKV, PS, BTW, bf16, NP, c_len, um,
+                                      k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
   return launch_split_dispatch<64>(q, k, v, bt, sl, out, ows, mdws, scale, B, HQ,
-                                   HKV, PS, BTW, bf16, NP, c_len, um, st);
+                                   HKV, PS, BTW, bf16, NP, c_len, um,
+                                   k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
 }

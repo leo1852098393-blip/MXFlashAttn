@@ -16,6 +16,20 @@ import torch
 from integrations.vllm.config import QUICK_MODEL, validate_vllm_version
 
 
+def candidate_dispatch_verified(records: list[dict]) -> bool:
+    """Return whether candidate records prove a project-owned decode path ran."""
+    verified_paths = {
+        "vendor_direct",
+        "mxmac_aten_correctness",
+        "m1_split_decode",
+    }
+    return any(
+        event.get("path") in verified_paths
+        for record in records
+        for event in record.get("dispatch_events", [])
+    )
+
+
 def _accelerator_module():
     for name in ("maca", "cuda", "musa"):
         module = getattr(torch, name, None)
@@ -155,16 +169,9 @@ def main() -> None:
         records.append(record)
     accelerator = _accelerator_module()
     device = accelerator.get_device_name() if accelerator is not None and hasattr(accelerator, "get_device_name") else "default vLLM platform"
-    # v1.1 no longer emits the v0.8 label "mxflashattn_decoder". It records the
-    # backend that actually served each decode call: "vendor_direct" for the fast
-    # path and "mxmac_aten_correctness" for the validated fallback. Both come
-    # only from the MXFlashAttn decode branch, so either proves the adapter ran;
-    # a non-fallback vendor_direct additionally proves it used the vendor kernel.
-    candidate_dispatch_verified = any(
-        event.get("path") in {"vendor_direct", "mxmac_aten_correctness"}
-        for record in records
-        for event in record.get("dispatch_events", [])
-    )
+    # The M1 event is the strongest integration signal; vendor and ATen events
+    # still prove the candidate wrapper ran when M1 is disabled or unsupported.
+    dispatch_verified = candidate_dispatch_verified(records)
     result = {
         "schema_version": 2,
         "kind": "vllm_mxflashattn_candidate" if args.candidate else "vllm_baseline_only",
@@ -176,8 +183,8 @@ def main() -> None:
         "suite": args.suite,
         "registration": registration,
         "candidate_requires_mxflashattn_decode": args.candidate,
-        "candidate_dispatch_verified": candidate_dispatch_verified,
-        "status": ("candidate_dispatch_verified" if candidate_dispatch_verified else "candidate_not_verified") if args.candidate else "baseline_only",
+        "candidate_dispatch_verified": dispatch_verified,
+        "status": ("candidate_dispatch_verified" if dispatch_verified else "candidate_not_verified") if args.candidate else "baseline_only",
         "runs": records,
         "warning": "Prefill may delegate to vendor; candidate records decoder dispatch events." if args.candidate else "This baseline-only run does not exercise MXFlashAttn.",
     }

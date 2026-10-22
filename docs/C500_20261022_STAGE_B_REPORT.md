@@ -32,6 +32,44 @@ The software stack differs from the previously validated vLLM 0.17 / MACA 3.5
 container. Results must not be merged into those old measurements as if they
 were a same-environment rerun.
 
+## vLLM 0.28 packed-KV M1 validation
+
+The initial candidate runs below predate the stride-aware native path and
+correctly showed no M1 dispatch. Subsequent work added a strided split-KV API
+for MetaX's packed cache views and validated it on this C500.
+
+Native correctness compared packed, non-contiguous K/V views against
+contiguous copies for FP16 and BF16. Strided and contiguous M1 outputs matched
+exactly; maximum error against the vendor reference was `2.44e-4` (FP16) and
+`1.95e-3` (BF16). Both outputs were finite. Evidence:
+`artifacts/c500_20261022/m1_strided_correctness.json`.
+
+A fresh-process vLLM 0.28 run with Qwen3-0.6B used the same prompt, greedy
+sampling and 16-token limit for the vendor-only baseline and M1 candidate.
+Both generated 16 tokens with identical text:
+
+> Grouped-query attention is a technique used in neural networks to process large amounts of
+
+The candidate worker recorded 420 `m1_split_decode` calls (`np=64`) and 448
+`vendor_direct` official split calls, with no native exception/fallback in the
+run logs. The vendor baseline emitted no project dispatch events. The event
+count is per attention invocation, not per generated token: vLLM performs
+attention across multiple layers and decode steps.
+
+Evidence files on the C500:
+
+- `artifacts/c500_20261022/vllm028_m1_stride_v1.json` and matching
+  `.dispatch.jsonl` and `.plugin.log`: initial one-token stride-aware smoke.
+- `artifacts/c500_20261022/vllm028_m1_ab_baseline.json`: 16-token vendor run.
+- `artifacts/c500_20261022/vllm028_m1_ab_candidate.json` and matching
+  `.dispatch.jsonl` and `.plugin.log`: 16-token candidate run.
+
+This establishes a successful vLLM 0.28 C500 packed-KV M1 dispatch and a
+short-generation output match for this model/configuration. It does not
+establish broad model coverage, long-context stability, graph-mode support,
+TTFT/throughput improvement, or production readiness. M1 stays opt-in; the
+vendor path remains the default.
+
 ## PyPI package smoke
 
 Installed `mxflashattn==1.4.1` into the existing Conda base environment with
@@ -260,7 +298,8 @@ Streaming outputs and logs are in `artifacts/c500_20261022/streaming/`.
   particularly since M1 split is competitive only at tiny contexts.
 - FlashInfer (Ye et al., 2025, arXiv:2501.01005) emphasizes heterogeneous
   paged-KV layouts, load-balanced scheduling and graph-compatible serving.
-  Cache-stride support is prerequisite to exposing M1 through vLLM 0.28.
+  Cache-stride support was a prerequisite to exposing M1 through vLLM 0.28
+  and is now implemented for the tested packed layout.
 - FlashAttention-3 (Shah et al., 2024, arXiv:2407.08608) focuses on Hopper
   TMA/Tensor Core asynchrony and FP8. Those hardware-specific mechanisms are
   not a direct C500 porting recipe; only the general overlap principle merits
@@ -269,8 +308,8 @@ Streaming outputs and logs are in `artifacts/c500_20261022/streaming/`.
 These papers establish candidate design directions, not expected C500 gains.
 Evidence suggests these prioritized next engineering steps:
 
-1. Implement a stride-aware packed-KV load path, or validate an explicit
-   zero-copy view/kernel contract, before native dispatch in vLLM 0.28.
+1. Extend packed-KV correctness to more randomized page tables, ragged lengths,
+   supported GQA ratios and longer multi-token generation.
 2. Preserve vendor default except for an opt-in research path; only B<=2/S<=256
    currently warrants further crossover study.
 3. Profile C500 occupancy, memory throughput, launch cost and partial-state
@@ -279,15 +318,14 @@ Evidence suggests these prioritized next engineering steps:
    merge. Measure launch count and actual bytes moved as well as latency.
 5. Extend correctness to uneven sequence lengths and adversarial randomized
    page tables before treating M1 as serving-ready.
-6. Repeat streaming A/B with more requests and alternating run order only
-   after native dispatch is stride-safe and its event evidence is nonzero.
+6. Repeat streaming A/B with more requests and alternating run order now that
+   native dispatch is stride-safe and has nonzero event evidence.
 
 ## Follow-up gates
 
-1. Add vLLM 0.28 packed-cache stride support under explicit numerical
-   validation, or justify a copy path with end-to-end timing.
+1. Expand numerical coverage for packed, ragged and longer decode cases.
 2. Profile the best short-context crossover and worst long-context cases.
 3. Prototype fused combine/one-kernel scheduling and compare with M1 and vendor.
-4. Re-run high-sample streaming A/B only when dispatch proves the intended
-   native kernel executed.
+4. Run a controlled, higher-sample streaming A/B with verified M1 dispatch;
+   treat it as a new 0.28/MACA 3.8 result, separate from 0.17/MACA 3.5.
 5. Preserve all current results; do not replace previous environment records.

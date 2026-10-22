@@ -41,7 +41,10 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
                                               void *ows, void *mdws, float scale,
                                               int B, int HQ, int HKV, int D,
                                               int PS, int BTW, int bf16,
-                                              int NP, int c_len, int um, void *stream);
+                                              int NP, int c_len, int um,
+                                              long long k_s0, long long k_s1, long long k_s2, long long k_s3,
+                                              long long v_s0, long long v_s1, long long v_s2, long long v_s3,
+                                              void *stream);
 
 static torch::Tensor shfl_probe(at::Tensor in, int64_t stream) {
   auto out = at::empty({64, 4}, in.options());
@@ -75,21 +78,31 @@ static torch::Tensor paged_decode(at::Tensor q, at::Tensor k, at::Tensor v,
   return out;
 }
 
-static torch::Tensor paged_decode_split(at::Tensor q, at::Tensor k, at::Tensor v,
-                                        at::Tensor bt, at::Tensor sl, double scale,
-                                        int64_t stream, int64_t np, int64_t c_len) {
+static torch::Tensor paged_decode_split_impl(at::Tensor q, at::Tensor k, at::Tensor v,
+                                             at::Tensor bt, at::Tensor sl, double scale,
+                                             int64_t stream, int64_t np, int64_t c_len,
+                                             bool allow_strided) {
   TORCH_CHECK(q.is_cuda() && k.is_cuda() && v.is_cuda(), "tensors must be on device");
+  const bool cache_shape_ok =
+      k.dim() == 4 && v.sizes() == k.sizes() &&
+      k.scalar_type() == q.scalar_type() && v.scalar_type() == q.scalar_type();
+  TORCH_CHECK(cache_shape_ok, "K/V must share [blocks, page_size, kv_heads, head_dim] shape and dtype");
   TORCH_CHECK((q.scalar_type() == at::kHalf || q.scalar_type() == at::kBFloat16) &&
                   q.scalar_type() == k.scalar_type() && q.scalar_type() == v.scalar_type() &&
-                  q.is_contiguous() && k.is_contiguous() && v.is_contiguous() &&
+                  q.is_contiguous() &&
+                  (allow_strided || (k.is_contiguous() && v.is_contiguous())) &&
+                  k.stride(3) == 1 && v.stride(3) == 1 &&
                   bt.is_contiguous() && sl.is_contiguous() &&
                   sl.scalar_type() == at::kInt && bt.scalar_type() == at::kInt,
               "dtype/layout check failed");
   TORCH_CHECK(q.dim() == 4 && q.size(1) == 1, "q must be [B, 1, HQ, D]");
+  TORCH_CHECK(k.size(3) == q.size(3), "K/V head_dim must match q");
 
   int64_t B = q.size(0), HQ = q.size(2), D = q.size(3);
   int64_t HKV = k.size(2), PS = k.size(1);
   int64_t BTW = bt.size(1);
+  TORCH_CHECK(bt.dim() == 2 && sl.dim() == 1 && bt.size(0) == B && sl.size(0) == B,
+              "block_table/cache_seqlens must match q batch");
 
   auto opts_f = q.options().dtype(at::kFloat);
   auto ows = at::empty({B, HQ, np, D}, opts_f);
@@ -109,15 +122,32 @@ static torch::Tensor paged_decode_split(at::Tensor q, at::Tensor k, at::Tensor v
       q.data_ptr(), k.data_ptr(), v.data_ptr(), bt.data_ptr(), sl.data_ptr(),
       out.data_ptr(), ows.data_ptr(), mdws.data_ptr(), (float)scale,
       (int)B, (int)HQ, (int)HKV, (int)D, (int)PS, (int)BTW, bf16,
-      (int)np, (int)c_len, um, (void *)stream);
+      (int)np, (int)c_len, um,
+      (long long)k.stride(0), (long long)k.stride(1), (long long)k.stride(2), (long long)k.stride(3),
+      (long long)v.stride(0), (long long)v.stride(1), (long long)v.stride(2), (long long)v.stride(3),
+      (void *)stream);
   TORCH_CHECK(rc == 0, "split kernel unsupported config: D=", D, " GQ=", HQ / HKV);
   return out;
+}
+
+static torch::Tensor paged_decode_split(at::Tensor q, at::Tensor k, at::Tensor v,
+                                        at::Tensor bt, at::Tensor sl, double scale,
+                                        int64_t stream, int64_t np, int64_t c_len) {
+  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, false);
+}
+
+static torch::Tensor paged_decode_split_strided(at::Tensor q, at::Tensor k, at::Tensor v,
+                                                at::Tensor bt, at::Tensor sl, double scale,
+                                                int64_t stream, int64_t np, int64_t c_len) {
+  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len, true);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("paged_decode", &paged_decode, "paged-KV decode (M1 cp_async pipeline)");
   m.def("paged_decode_split", &paged_decode_split,
         "split-KV paged decode: np chunks + combine, c_len = per-chunk position length");
+  m.def("paged_decode_split_strided", &paged_decode_split_strided,
+        "split-KV paged decode with element-stride-aware K/V cache views");
   m.def("shfl_probe", &shfl_probe, "shuffle behavior probe (64-lane warp)");
   m.def("stream_probe", &stream_probe,
         "paged streaming bandwidth probe: variant 0=cp_async+counted, 1=cp_async+wait-all, 2=plain loads");

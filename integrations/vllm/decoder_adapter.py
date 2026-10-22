@@ -76,8 +76,11 @@ def _try_m1_split_decode(
         return skip(f"cache_contract:{tuple(key_cache.shape)}/{tuple(value_cache.shape)}")
     if query.dtype not in (torch.float16, torch.bfloat16) or key_cache.dtype != query.dtype:
         return skip(f"dtype_contract:{query.dtype}/{key_cache.dtype}")
-    if not key_cache.is_contiguous() or not value_cache.is_contiguous():
-        return skip("noncontiguous_kv_cache")
+    cache_contiguous = key_cache.is_contiguous() and value_cache.is_contiguous()
+    if not cache_contiguous and (
+        key_cache.stride(3) != 1 or value_cache.stride(3) != 1
+    ):
+        return skip(f"unsupported_kv_strides:{key_cache.stride()}/{value_cache.stride()}")
     batch, _, q_heads, head_dim = query.shape
     kv_heads = key_cache.shape[2]
     gqa = q_heads // kv_heads if kv_heads else 0
@@ -94,7 +97,12 @@ def _try_m1_split_decode(
         rows_block = 32 if gqa == 8 else 16
         nparts, chunk_len = choose_m1_launch(base, max_seq, rows_block)
         stream = torch.cuda.current_stream().cuda_stream
-        result = extension.paged_decode_split(
+        split_fn = (
+            extension.paged_decode_split
+            if cache_contiguous
+            else extension.paged_decode_split_strided
+        )
+        result = split_fn(
             query.contiguous(),
             key_cache,
             value_cache,

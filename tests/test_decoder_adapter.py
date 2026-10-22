@@ -80,6 +80,39 @@ def test_vllm028_packed_cache_is_split_as_zero_copy_views(monkeypatch):
     assert not seen["key"].is_contiguous()
 
 
+def test_m1_uses_strided_split_api_for_vllm028_cache(monkeypatch):
+    monkeypatch.setenv("MXFA_M1_DECODE", "1")
+    q = torch.randn(1, 1, 8, 64, dtype=torch.float16)
+    packed = torch.randn(4, 2, 16, 128, dtype=torch.float16)
+    key, value = packed.transpose(1, 2).split(64, dim=-1)
+    block_table = torch.tensor([[2, 0]], dtype=torch.int32)
+    cache_seqlens = torch.tensor([19], dtype=torch.int32)
+    seen = {}
+
+    class Extension:
+        def paged_decode_split(self, *args):
+            seen["contiguous"] = True
+            return torch.zeros_like(q)
+
+        def paged_decode_split_strided(self, *args):
+            seen["strided"] = (args[1].stride(), args[2].stride())
+            return torch.zeros_like(q)
+
+    class Stream:
+        cuda_stream = 0
+
+    monkeypatch.setattr(decoder_adapter, "_load_m1_extension", lambda: Extension())
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: Stream())
+    result = decoder_adapter._try_m1_split_decode(
+        q, key, value, block_table, cache_seqlens, softmax_scale=64**-0.5,
+    )
+
+    assert result.shape == q.shape
+    assert "strided" in seen
+    assert "contiguous" not in seen
+    assert seen["strided"][0][-1] == seen["strided"][1][-1] == 1
+
+
 def test_transparent_path_flattens_capture_seq_lens(monkeypatch):
     monkeypatch.setenv("MXFLASHATTN_TRANSPARENT", "1")
     monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")

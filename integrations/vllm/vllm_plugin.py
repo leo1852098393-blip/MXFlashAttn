@@ -1,4 +1,4 @@
-"""Importable vLLM 0.17.0 backend classes.
+"""Importable vLLM v1 backend classes.
 
 The classes live at module scope because vLLM's registry resolves the backend
 by import path inside spawned EngineCore workers.
@@ -253,9 +253,12 @@ def _try_native_decode(args, kwargs):
         if k_cache is None or v_cache is None:
             _dbg_write("skip caches kv=%r" % ((k_cache is None, v_cache is None),))
             return None
-        if not k_cache.is_contiguous() or not v_cache.is_contiguous():
+        _cache_contiguous = k_cache.is_contiguous() and v_cache.is_contiguous()
+        if not _cache_contiguous and (
+            k_cache.stride(-1) != 1 or v_cache.stride(-1) != 1
+        ):
             _dbg_write(
-                "skip noncontiguous_cache k=%s v=%s"
+                "skip unsupported_cache_strides k=%s v=%s"
                 % (tuple(k_cache.stride()), tuple(v_cache.stride()))
             )
             return None
@@ -266,7 +269,9 @@ def _try_native_decode(args, kwargs):
         if q.shape[-3] != 1 and q.dim() == 4:
             _dbg_write("skip qlen q=%r" % (tuple(q.shape),))
             return None
-        ext = _load_native_decode_ext()
+        if not _cache_contiguous and os.getenv("MXFA_M1_DECODE", "0") != "1":
+            _dbg_write("skip noncontiguous_cache_without_m1")
+            return None
         scale = kwargs.get("softmax_scale") or (D ** -0.5)
         max_sl_bound = int(bt.shape[1]) * int(k_cache.shape[1])
         stream = torch.cuda.current_stream().cuda_stream
@@ -287,7 +292,12 @@ def _try_native_decode(args, kwargs):
             _qr = q.reshape(B, 1, HQ, D)
             if not _qr.is_contiguous():
                 _qr = _qr.contiguous()
-            out = _m1.paged_decode_split(
+            _split_fn = (
+                _m1.paged_decode_split
+                if _cache_contiguous
+                else _m1.paged_decode_split_strided
+            )
+            out = _split_fn(
                 _qr, k_cache, v_cache,
                 bt.to(torch.int32), sl.to(torch.int32), _scale,
                 torch.cuda.current_stream().cuda_stream, _np, _c_len,
@@ -303,6 +313,9 @@ def _try_native_decode(args, kwargs):
                                   "operation": "paged_decode_split",
                                   "fallback": "false", "np": _np})
             return result
+        if not _cache_contiguous:
+            return None
+        ext = _load_native_decode_ext()
         out = ext.paged_decode(
             q.reshape(B, 1, HQ, D).contiguous(), k_cache, v_cache,
             bt.to(torch.int32), sl.to(torch.int32), scale, max_sl_bound, stream,

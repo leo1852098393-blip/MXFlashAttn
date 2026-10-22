@@ -10,7 +10,8 @@ from integrations.vllm.config import VLLM_TARGET_VERSION, validate_vllm_version
 
 def test_vllm_target_version_is_pinned():
     validate_vllm_version(VLLM_TARGET_VERSION)
-    with pytest.raises(RuntimeError, match="targets vLLM"):
+    validate_vllm_version("0.28.0")
+    with pytest.raises(RuntimeError, match="supports vLLM versions"):
         validate_vllm_version("0.29.0")
 
 
@@ -62,7 +63,7 @@ def test_official_kvcache_compat_falls_back_to_vendor_for_unsupported_shapes(
     assert calls == [(args, kwargs)]
 
 
-def test_native_decode_rejects_noncontiguous_packed_cache(monkeypatch, tmp_path):
+def test_native_decode_falls_back_for_noncontiguous_cache_without_m1(monkeypatch, tmp_path):
     packed = torch.randn(3, 2, 16, 128, dtype=torch.float16)
     key_cache, value_cache = packed.transpose(1, 2).split(64, dim=-1)
     kwargs = {
@@ -84,4 +85,4 @@ def test_native_decode_rejects_noncontiguous_packed_cache(monkeypatch, tmp_path)
     assert vllm_plugin._try_native_decode(
         (torch.randn(1, 1, 4, 64, dtype=torch.float16),), kwargs
     ) is None
-    assert "skip noncontiguous_cache" in debug_log.read_text()
+    assert "skip noncontiguous_cache_without_m1" in debug_log.read_text()
