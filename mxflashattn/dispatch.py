@@ -94,7 +94,7 @@ def dispatch(
     *,
     native_args: tuple[Any, ...],
     native_kwargs: dict[str, Any],
-    force_reference: bool = False,
+    differentiable: bool = False,
 ) -> torch.Tensor:
     """Dispatch vendor-direct first, then ATen correctness, then opt-in reference.
 
@@ -103,12 +103,38 @@ def dispatch(
     available; it is never silently relabeled as a native FlashAttention path.
     """
     _state.dispatch_info = None
-    if force_reference:
+    if differentiable:
+        autograd_backend = os.getenv("MXFLASHATTN_AUTOGRAD_BACKEND", "reference").strip().casefold()
+        if autograd_backend not in {"reference", "metax"}:
+            raise ValueError("MXFLASHATTN_AUTOGRAD_BACKEND must be 'reference' or 'metax'")
+
         reason = "autograd_uses_unoptimized_reference"
+        if autograd_backend == "metax":
+            if native_kwargs.get("softmax_scale") == 0.0:
+                reason = "metax_autograd_not_validated_for_zero_softmax_scale"
+                vendor = None
+            else:
+                vendor = _flash_attn_function(operation)
+            if vendor is None and reason == "autograd_uses_unoptimized_reference":
+                reason = f"metax_autograd_provider_unavailable:{operation}"
+            elif vendor is not None:
+                try:
+                    result = vendor(*native_args, **native_kwargs)
+                    if not result.requires_grad:
+                        raise RuntimeError("MetaX provider returned an output without autograd history")
+                    _state.dispatch_info = DispatchInfo(
+                        backend="vendor_direct_autograd", operation=operation
+                    )
+                    return result
+                except Exception as exc:
+                    reason = f"metax_autograd_call_failed:{type(exc).__name__}:{exc}"
+
         if os.getenv("MXFLASHATTN_ALLOW_FALLBACK", "").strip() != "1":
             raise BackendUnavailableError(
-                f"MXFlashAttn gradients require the PyTorch reference path ({reason}); "
-                "set MXFLASHATTN_ALLOW_FALLBACK=1 to explicitly allow it"
+                f"MXFlashAttn could not provide gradients ({reason}); use a verified "
+                "MetaX provider with MXFLASHATTN_AUTOGRAD_BACKEND=metax, or set "
+                "MXFLASHATTN_ALLOW_FALLBACK=1 to explicitly allow the unoptimized "
+                "PyTorch reference path"
             )
         _state.dispatch_info = DispatchInfo(
             backend="reference", operation=operation, fallback_reason=reason

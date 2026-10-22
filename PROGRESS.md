@@ -89,14 +89,19 @@ Split-KV decode 已在真实 Qwen3-4B/8B vLLM 生成链路复现；Prefill proto
 
 ## v1.5.0 反向传播本地阶段 A（2026-10-23）
 
-- ✅ `flash_attn_func` 与 `flash_attn_varlen_func` 在显式开启 reference fallback
-  时支持 PyTorch autograd 正确性路径。
-- ✅ 梯度启用且输入需要梯度时，强制走未优化 reference；未显式允许 fallback
-  则报错，不把未经验证的 vendor/native 前向误当成 backward。
+- ✅ `flash_attn_func` 与 `flash_attn_varlen_func` 支持显式选择 C500 已验证的
+  MetaX vendor autograd 路径：`MXFLASHATTN_AUTOGRAD_BACKEND=metax`。
+- ✅ 默认不静默选 backward provider；reference autograd 必须显式允许 fallback。
+  forward-only ATen 扩展不会被当成 backward provider。
 - ✅ KV-cache 接口在梯度启用时明确拒绝梯度请求；`torch.no_grad()` 推理不受影响。
-- ✅ 新增 GQA、causal、varlen 梯度测试；本地全量测试 `140 passed, 10 skipped`。
-- ⏳ 这不是 C500 原生反向 kernel，也不提供训练性能承诺；C500 数值/性能验证未做。
+- ✅ 新增 GQA、causal、varlen 梯度测试；本地全量测试 `145 passed, 10 skipped`。
+- ✅ C500 上完成 MetaX vendor dense/varlen FP16/BF16 GQA 的 causal/非 causal
+  backward 对照，且通过 MXFlashAttn 公共 API 确认 dispatch；最大梯度误差
+  FP16 `1.95e-3`、BF16 `1.56e-2`。
+- ⏳ 这不是 MXFlashAttn 自研反向 kernel；暂不提供训练性能或广泛 workload 承诺。
 
+可复现脚本：`scripts/test_c500_backward.py`；C500 原始 JSON 位于忽略目录
+`artifacts/c500_vllm017_20261023/mxflashattn_vendor_backward.json`。
 详见 `docs/V1.5_BACKWARD_STAGE_A.md`。
 
 ## C500 vLLM 0.17 复核（2026-10-23）

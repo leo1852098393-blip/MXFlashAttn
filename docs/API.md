@@ -92,6 +92,31 @@ policy = AdaptiveDispatchPolicy(
 
 本地阶段生成的 profile 必须保持 `calibrated=false`，不能直接作为生产配置。
 
+### Autograd（开发预览）
+
+`dev/v1.5.0` 为 `flash_attn_func` 和 `flash_attn_varlen_func` 增加了实验性的
+一阶梯度路径。C500 上验证过的路径调用 MetaX 提供的 FlashAttention backward，
+并非 MXFlashAttn 自研反向 kernel，也没有训练性能承诺。
+
+在已部署 MetaX C500 环境中显式启用：
+
+```powershell
+$env:MXFLASHATTN_AUTOGRAD_BACKEND = "metax"
+```
+
+或者在 Linux shell 中：
+
+```bash
+export MXFLASHATTN_AUTOGRAD_BACKEND=metax
+```
+
+若 provider 不可用或前向调用失败，默认会报错；只有显式设置
+`MXFLASHATTN_ALLOW_FALLBACK=1` 才会改走未优化的 PyTorch reference 路径。该路径会
+构造稠密 attention 中间张量，长序列可能占用大量显存。provider 的 backward 阶段错误
+会直接向调用方抛出，不会在反向过程中自动重试 reference。
+`flash_attn_with_kvcache` 仍不支持梯度，零 `softmax_scale` 尚未进入 MetaX backward
+验证范围，高阶梯度也不在此预览范围内。
+
 ## 版本兼容
 
 - vLLM 0.17.0：当前已验证。

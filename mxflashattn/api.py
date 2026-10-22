@@ -63,7 +63,7 @@ def flash_attn_func(
             "deterministic": deterministic,
             "return_attn_probs": return_attn_probs,
         },
-        force_reference=torch.is_grad_enabled() and any(
+        differentiable=torch.is_grad_enabled() and any(
             tensor.requires_grad for tensor in (q, k, v)
         ),
     )
@@ -148,7 +148,7 @@ def flash_attn_varlen_func(
             "deterministic": deterministic,
             "return_attn_probs": return_attn_probs,
         },
-        force_reference=torch.is_grad_enabled() and any(
+        differentiable=torch.is_grad_enabled() and any(
             tensor.requires_grad for tensor in (q, k, v)
         ),
     )

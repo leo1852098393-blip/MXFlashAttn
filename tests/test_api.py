@@ -53,11 +53,140 @@ def test_gradients_require_explicit_reference_fallback(monkeypatch):
     q, k, v = tensors()
     q.requires_grad_()
     monkeypatch.delenv("MXFLASHATTN_ALLOW_FALLBACK", raising=False)
+    monkeypatch.delenv("MXFLASHATTN_AUTOGRAD_BACKEND", raising=False)
     monkeypatch.setattr(dispatch, "_flash_attn_function", lambda operation: None)
     monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
 
-    with pytest.raises(BackendUnavailableError, match="gradients require the PyTorch reference path"):
+    with pytest.raises(BackendUnavailableError, match="could not provide gradients"):
         flash_attn_func(q, k, v)
+
+
+def test_metax_autograd_backend_routes_to_differentiable_provider(monkeypatch):
+    q, k, v = tensors()
+    q.requires_grad_()
+    k.requires_grad_()
+    v.requires_grad_()
+    monkeypatch.setenv("MXFLASHATTN_AUTOGRAD_BACKEND", "metax")
+    monkeypatch.delenv("MXFLASHATTN_ALLOW_FALLBACK", raising=False)
+    monkeypatch.setattr(
+        dispatch,
+        "_flash_attn_function",
+        lambda operation: lambda query, key, value, **kwargs: reference.attention_batched(
+            query, key, value, softmax_scale=kwargs["softmax_scale"], causal=kwargs["causal"]
+        ),
+    )
+    monkeypatch.setattr(
+        dispatch,
+        "_native_extension",
+        lambda: pytest.fail("autograd must not route through the forward-only ATen extension"),
+    )
+
+    output = flash_attn_func(q, k, v, causal=True)
+    output.square().sum().backward()
+
+    assert all(tensor.grad is not None for tensor in (q, k, v))
+    assert get_last_dispatch_info().backend == "vendor_direct_autograd"
+
+
+def test_metax_varlen_autograd_backend_routes_to_differentiable_provider(monkeypatch):
+    q = torch.randn(3, 4, 64, requires_grad=True)
+    k = torch.randn(5, 2, 64, requires_grad=True)
+    v = torch.randn_like(k, requires_grad=True)
+    cu_q = torch.tensor([0, 2, 3], dtype=torch.int32)
+    cu_k = torch.tensor([0, 3, 5], dtype=torch.int32)
+    monkeypatch.setenv("MXFLASHATTN_AUTOGRAD_BACKEND", "metax")
+    monkeypatch.delenv("MXFLASHATTN_ALLOW_FALLBACK", raising=False)
+
+    def provider(operation):
+        assert operation == "flash_attn_varlen_func"
+
+        def run(query, key, value, *args, **kwargs):
+            return reference.attention_varlen(
+                query,
+                key,
+                value,
+                [0, 2, 3],
+                [0, 3, 5],
+                softmax_scale=kwargs["softmax_scale"],
+                causal=kwargs["causal"],
+            )
+
+        return run
+
+    monkeypatch.setattr(dispatch, "_flash_attn_function", provider)
+    monkeypatch.setattr(
+        dispatch,
+        "_native_extension",
+        lambda: pytest.fail("autograd must not route through the forward-only ATen extension"),
+    )
+
+    output = flash_attn_varlen_func(
+        q, k, v, cu_q, cu_k, max_seqlen_q=2, max_seqlen_k=3, causal=True
+    )
+    gradients = torch.autograd.grad(output.square().sum(), (q, k, v))
+
+    assert all(torch.isfinite(gradient).all() for gradient in gradients)
+    assert all(torch.count_nonzero(gradient) for gradient in gradients)
+    assert get_last_dispatch_info().backend == "vendor_direct_autograd"
+
+
+def test_metax_autograd_failure_requires_explicit_reference_fallback(monkeypatch):
+    q, k, v = tensors()
+    q.requires_grad_()
+    monkeypatch.setenv("MXFLASHATTN_AUTOGRAD_BACKEND", "metax")
+    monkeypatch.delenv("MXFLASHATTN_ALLOW_FALLBACK", raising=False)
+    monkeypatch.setattr(
+        dispatch,
+        "_flash_attn_function",
+        lambda operation: lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("no backward")),
+    )
+    monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
+
+    with pytest.raises(BackendUnavailableError, match="metax_autograd_call_failed"):
+        flash_attn_func(q, k, v)
+
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    with pytest.warns(RuntimeWarning, match="metax_autograd_call_failed"):
+        output = flash_attn_func(q, k, v)
+    output.sum().backward()
+
+    assert q.grad is not None
+    assert get_last_dispatch_info().backend == "reference"
+
+
+def test_unknown_autograd_backend_fails_clearly(monkeypatch):
+    q, k, v = tensors()
+    q.requires_grad_()
+    monkeypatch.setenv("MXFLASHATTN_AUTOGRAD_BACKEND", "typo")
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    monkeypatch.setattr(
+        dispatch,
+        "_flash_attn_function",
+        lambda operation: pytest.fail("invalid autograd backend must fail before provider lookup"),
+    )
+
+    with pytest.raises(ValueError, match="must be 'reference' or 'metax'"):
+        flash_attn_func(q, k, v)
+
+
+def test_metax_autograd_zero_scale_uses_only_explicit_reference(monkeypatch):
+    q, k, v = tensors()
+    q.requires_grad_()
+    monkeypatch.setenv("MXFLASHATTN_AUTOGRAD_BACKEND", "metax")
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    monkeypatch.setattr(
+        dispatch,
+        "_flash_attn_function",
+        lambda operation: pytest.fail("zero-scale backward has not been validated"),
+    )
+    monkeypatch.setattr(dispatch, "_native_extension", lambda: None)
+
+    with pytest.warns(RuntimeWarning, match="not_validated_for_zero_softmax_scale"):
+        output = flash_attn_func(q, k, v, softmax_scale=0.0)
+    output.sum().backward()
+
+    assert q.grad is not None
+    assert get_last_dispatch_info().backend == "reference"
 
 
 def test_no_grad_uses_normal_dispatch_for_grad_enabled_inputs(monkeypatch):
