@@ -101,6 +101,11 @@ def compare_ttft(
     unrolled_observed = unrolled_path_observed and candidate.get(
         "unrolled_combine_dispatch_verified", False
     )
+    selected_kernel_observed = (
+        unrolled_observed
+        if candidate.get("kernel_variant") == "m1_split_unrolled"
+        else m1_observed
+    )
     enough_samples = (
         base_summary["request_count"] >= minimum_requests
         and candidate_summary["request_count"] >= minimum_requests
@@ -145,6 +150,7 @@ def compare_ttft(
                 if (
                     measured
                     and output_tokens_match
+                    and selected_kernel_observed
                     and baseline_ttft
                     and candidate_ttft is not None
                 )

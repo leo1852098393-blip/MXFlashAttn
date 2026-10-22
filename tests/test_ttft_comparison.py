@@ -16,6 +16,15 @@ def run(
     return {
         "kind": "c500_streaming_ttft",
         "mode": mode,
+        "kernel_variant": (
+            "m1_split_unrolled"
+            if dispatch_paths and "m1_split_decode_unrolled" in dispatch_paths
+            else "m1_split"
+            if dispatch_paths and "m1_split_decode" in dispatch_paths
+            else "vendor_baseline"
+            if mode == "baseline"
+            else "candidate_default"
+        ),
         "model": model,
         "vllm": "0.17.0",
         "torch": "2.8.0",
@@ -98,6 +107,7 @@ def test_no_m1_dispatch_blocks_m1_ttft_claim():
         minimum_requests=100,
     )
     assert not result["comparison"]["m1_ttft_claim_eligible"]
+    assert result["comparison"]["ttft_change_pct"] is None
     assert "no M1" in result["interpretation"]
 
 
@@ -189,6 +199,23 @@ def test_dispatch_path_without_explicit_verification_is_not_claim_eligible():
 
     assert not result["comparison"]["m1_split_decode_observed"]
     assert not result["comparison"]["m1_ttft_claim_eligible"]
+    assert result["comparison"]["ttft_change_pct"] is None
+
+
+def test_unrolled_variant_requires_verified_unrolled_dispatch_for_percentage():
+    baseline = run("baseline", request_count=100)
+    candidate = run(
+        "candidate",
+        dispatch_paths=["m1_split_decode"],
+        request_count=100,
+    )
+    candidate["kernel_variant"] = "m1_split_unrolled"
+
+    result = compare_ttft(baseline, candidate)
+
+    assert result["comparison"]["m1_split_decode_observed"]
+    assert not result["comparison"]["unrolled_combine_dispatch_observed"]
+    assert result["comparison"]["ttft_change_pct"] is None
 
 
 def test_mismatched_model_blocks_comparison():
