@@ -8,6 +8,11 @@
 用法（树根目录）：
   MXFLASHATTN_GRAPH_OFFICIAL_SPLIT=1 MXFA_NATIVE_DECODE=1 python bench_e2e.py \
       --output artifacts/bench-e2e.json
+
+Cross-arm fairness: every arm uses the same prompts, so vLLM's prefix caching
+is disabled by default (--enable-prefix-cache turns it on).  With it on only
+the first arm pays the full prefill cost and the later arms reuse the cached
+prefix, which makes their throughput incomparable.
 """
 import argparse
 import json
@@ -33,6 +38,16 @@ parser.add_argument("--output", type=Path, default=Path("artifacts/bench-e2e.jso
 parser.add_argument("--trust-remote-code", action="store_true",
                     help="允许加载含 auto_map 自定义代码的模型仓库"
                          "（如 PaddleOCR-VL；vLLM 无对应环境变量，必须走构造参数）")
+parser.add_argument("--um", type=int, choices=(1, 2), default=None,
+                    help="run only one M1 softmax mode.  UM2 is the production "
+                         "mode, but the default order runs UM first and UM2 "
+                         "second, so UM2 inherits the state of the previous "
+                         "run; isolating it keeps the measurement clean")
+parser.add_argument("--enable-prefix-cache", action="store_true",
+                    help="allow vLLM prefix caching. Every arm uses the same "
+                         "prompts, so with it on the second arm onwards skips "
+                         "prefill and the arms stop being comparable; it is "
+                         "off by default so the comparison stays fair")
 parser.add_argument("--include-vendor", action="store_true",
                     help="额外测原厂 vendor-direct 路径，作为独立基线")
 parser.add_argument("--path", choices=("all", "vendor", "v7", "m1"),
@@ -66,6 +81,10 @@ os.environ["MXFLASHATTN_DISPATCH_LOG"] = str(dispatch_log)
 from vllm import LLM, SamplingParams
 
 _llm_kwargs = dict(model=MODEL, enforce_eager=True, max_model_len=args.max_model_len)
+# Every arm runs the same prompts.  With prefix caching on, only the first arm
+# pays the full prefill cost and the later arms reuse the cached prefix, so
+# their throughput is no longer comparable.  A fair comparison keeps it off.
+_llm_kwargs["enable_prefix_caching"] = bool(args.enable_prefix_cache)
 if args.trust_remote_code:
     _llm_kwargs["trust_remote_code"] = True
 engine = LLM(**_llm_kwargs)
@@ -133,7 +152,12 @@ if args.path in ("all", "vendor") and args.include_vendor:
 if args.path in ("all", "v7"):
     paths.append(("v7", "1", "0", None))
 if args.path in ("all", "m1"):
-    paths.extend((("m1_um", "1", "1", "1"), ("m1_um2", "1", "1", "2")))
+    if args.um == 1:
+        paths.append(("m1_um", "1", "1", "1"))
+    elif args.um == 2:
+        paths.append(("m1_um2", "1", "1", "2"))
+    else:
+        paths.extend((("m1_um", "1", "1", "1"), ("m1_um2", "1", "1", "2")))
 for label, native, m1, um in paths:
     os.environ["MXFA_NATIVE_DECODE"] = native
     os.environ["MXFA_M1_DECODE"] = m1
@@ -155,7 +179,12 @@ if args.path == "all":
     os.environ["MXFA_M1_DECODE"] = "0"
     ref = engine.generate(make_prompts(4), SamplingParams(temperature=0.0, max_tokens=48))
     ref_texts = [o.outputs[0].text for o in ref]
-    for label, m1, um in (("m1_um", "1", "1"), ("m1_um2", "1", "2")):
+    _pairs = (("m1_um", "1", "1"), ("m1_um2", "1", "2"))
+    if args.um == 1:
+        _pairs = (("m1_um", "1", "1"),)
+    elif args.um == 2:
+        _pairs = (("m1_um2", "1", "2"),)
+    for label, m1, um in _pairs:
         os.environ["MXFA_M1_DECODE"] = m1
         if um is not None:
             os.environ["MXFA_M1_UM"] = um
@@ -171,6 +200,8 @@ args.output.write_text(json.dumps({
     "vendor_direct_included": args.include_vendor,
     "max_model_len": args.max_model_len, "prompt_repeats": args.prompt_repeats,
     "path": args.path, "registration": reg,
+    "enable_prefix_caching": bool(args.enable_prefix_cache),
+    "um": args.um,
     "measurement_note": "In-process environment switching may not alter imported worker/plugin state; interpret each path only when dispatch_events proves its backend.",
     "results": results}, indent=2), encoding="utf-8")
 print(f"Wrote {args.output}", flush=True)
