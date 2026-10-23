@@ -67,16 +67,39 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
   return (unsigned short)(sign | ((unsigned int)e << 10) | m);
 }
 
+/* Element offset of one (key, dim) pair inside a K or V cache.
+ * The paged layout is [page, slot, kv_heads, head_dim] addressed through
+ * a per-sequence block table, which is what vLLM hands to the backend;
+ * the dense layout is [batch, seq, kv_heads, head_dim].
+ */
+static __device__ __forceinline__ size_t kv_offset(
+    const int *__restrict__ block_table, int bt_stride, bool paged,
+    int page_size, int bid, int key, int Hkv, int D, int col) {
+  if (paged) {
+    int blk = block_table[(size_t)bid * bt_stride + key / page_size];
+    int slot = key - (key / page_size) * page_size;
+    return ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
+  }
+  return (size_t)key * Hkv * D + (size_t)col;
+}
+
 #define FULL_MASK64 ((unsigned long long)-1)
 
 template <int D, int GQ, int STAGE>
 __global__ __launch_bounds__(64) void mma_decode_kernel(
     const uint16_t *__restrict__ Q, const uint16_t *__restrict__ K,
     const uint16_t *__restrict__ V, uint16_t *__restrict__ O,
-    int S, int Hq, int Hkv, float scale) {
+    const int *__restrict__ block_table, const int *__restrict__ seqlens,
+    int S, int Hq, int Hkv, int page_size, int bt_stride, float scale) {
   constexpr int KT = 16;             /* key tile                                 */
   constexpr int DT = D / 16;         /* dim tiles                                */
   constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no bank clash) */
+#ifndef MXFA_QK_TILES
+#define MXFA_QK_TILES DT
+#endif
+#ifndef MXFA_PV_TILES
+#define MXFA_PV_TILES DT
+#endif
   constexpr int VPR = 8;             /* halves per 16B load                      */
   constexpr int VPT = D / VPR;       /* 16B chunks per key row                   */
   constexpr int NLD = KT * VPT / 64; /* 16B loads per thread per tile            */
@@ -107,6 +130,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
 
   /* ---- Q fragments stay in registers for the whole sequence ---- */
   V2 qfrag[DT];
+#ifndef MXFA_QFRAG_SMEM
 #pragma unroll
   for (int dt = 0; dt < DT; ++dt) {
     uint16_t yv[4];
@@ -114,6 +138,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
     for (int v = 0; v < 4; ++v) yv[v] = sQ[cq * STRIDE + dt * 16 + 4 * q4 + v];
     qfrag[dt] = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
   }
+#endif
 
   float acc_o[DT][4];
 #pragma unroll
@@ -124,9 +149,15 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
   float l_prev = 0.f;
   float p[4] = {0.f, 0.f, 0.f, 0.f};
 
-  const uint16_t *kbase = K + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D;
-  const uint16_t *vbase = V + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D;
-  const int ntiles = (S + KT - 1) / KT;
+  const bool paged = block_table != nullptr;
+  const int seq_len = (seqlens != nullptr) ? seqlens[bid] : S;
+  const uint16_t *kbase = paged
+      ? (K + (size_t)kvh * D)
+      : (K + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
+  const uint16_t *vbase = paged
+      ? (V + (size_t)kvh * D)
+      : (V + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
+  const int ntiles = (seq_len + KT - 1) / KT;
 
   /* ---- prefetch registers ---- */
   V4 kreg[NLD], vreg[NLD];
@@ -139,9 +170,11 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
       int key = row;
       kreg[j] = {0, 0, 0, 0};
       vreg[j] = {0, 0, 0, 0};
-      if (key < S) {
-        kreg[j] = *(const V4 *)(kbase + (size_t)key * Hkv * D + col);
-        vreg[j] = *(const V4 *)(vbase + (size_t)key * Hkv * D + col);
+      if (key < seq_len) {
+        size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
+                              key, Hkv, D, col);
+        kreg[j] = *(const V4 *)(kbase + off);
+        vreg[j] = *(const V4 *)(vbase + off);
       }
     }
   }
@@ -173,9 +206,11 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
           int key = nb + row;
           kreg[j] = {0, 0, 0, 0};
           vreg[j] = {0, 0, 0, 0};
-          if (key < S) {
-            kreg[j] = *(const V4 *)(kbase + (size_t)key * Hkv * D + col);
-            vreg[j] = *(const V4 *)(vbase + (size_t)key * Hkv * D + col);
+          if (key < seq_len) {
+            size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
+                                  key, Hkv, D, col);
+            kreg[j] = *(const V4 *)(kbase + off);
+            vreg[j] = *(const V4 *)(vbase + off);
           }
         }
       }
@@ -184,12 +219,19 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
     /* ---- QK: D[key][query] = sum_d K[key][d] * Q[query][d] ---- */
     float acc_s[4] = {0.f, 0.f, 0.f, 0.f};
 #pragma unroll
-    for (int dt = 0; dt < DT; ++dt) {
+    for (int dt = 0; dt < MXFA_QK_TILES; ++dt) {
       uint16_t xv[4];
 #pragma unroll
       for (int v = 0; v < 4; ++v) xv[v] = cK[cq * STRIDE + dt * 16 + 4 * q4 + v];
       V2 xf = {pk2(xv[0], xv[1]), pk2(xv[2], xv[3])};
-      auto r = __builtin_mxc_mma_16x16x16f16(xf, qfrag[dt],
+      V2 qf = qfrag[dt];
+#ifdef MXFA_QFRAG_SMEM
+      { uint16_t yv[4];
+#pragma unroll
+        for (int v = 0; v < 4; ++v) yv[v] = sQ[cq * STRIDE + dt * 16 + 4 * q4 + v];
+        qf = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])}; }
+#endif
+      auto r = __builtin_mxc_mma_16x16x16f16(xf, qf,
                                               {acc_s[0], acc_s[1], acc_s[2], acc_s[3]});
       acc_s[0] = (float)r[0]; acc_s[1] = (float)r[1];
       acc_s[2] = (float)r[2]; acc_s[3] = (float)r[3];
@@ -204,7 +246,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
         /* The softmax must use base e.  exp2(s - m) equals exp(s - m) only
          * after the score has been scaled by log2(e): changing the base is NOT
          * a harmless rescaling of the reference point m. */
-        s[j] = (key < S) ? acc_s[j] * (scale * 1.4426950408889634f) : -3.0e38f;
+        s[j] = (key < seq_len) ? acc_s[j] * (scale * 1.4426950408889634f) : -3.0e38f;
       }
       float m_tile = s[0];
 #pragma unroll
@@ -220,10 +262,12 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
         float corr = __builtin_exp2f(m_prev - m_tile);
         m_prev = m_tile;
         l_prev *= corr;
+#ifndef MXFA_NO_RESCALE
 #pragma unroll
         for (int dt = 0; dt < DT; ++dt)
 #pragma unroll
           for (int j = 0; j < 4; ++j) acc_o[dt][j] *= corr;
+#endif
       }
       float lsum = 0.f;
 #pragma unroll
@@ -239,10 +283,13 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
       V2 pfrag = {pk2(fast_f2h(p[0]), fast_f2h(p[1])),
                   pk2(fast_f2h(p[2]), fast_f2h(p[3]))};
 #pragma unroll
-      for (int dt = 0; dt < DT; ++dt) {
+      for (int dt = 0; dt < MXFA_PV_TILES; ++dt) {
         uint16_t yv[4];
 #pragma unroll
         for (int v = 0; v < 4; ++v) yv[v] = cV[(4 * q4 + v) * STRIDE + dt * 16 + cq];
+#ifdef MXFA_VFRAG_REG
+        yv[0] = 0x3000; yv[1] = 0x3000; yv[2] = 0x3000; yv[3] = 0x3000;
+#endif
         V2 yf = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
         auto r = __builtin_mxc_mma_16x16x16f16(yf, pfrag,
                                                 {acc_o[dt][0], acc_o[dt][1],
@@ -280,22 +327,27 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
 
 template <int D, int GQ, int STAGE>
 static void launch_mma_decode(const void *Q, const void *K, const void *V, void *O,
-                              int B, int S, int Hq, int Hkv, float scale,
-                              void *stream) {
+                              const void *block_table, const void *seqlens,
+                              int B, int S, int Hq, int Hkv, int page_size,
+                              int bt_stride, float scale, void *stream) {
   constexpr int STRIDE = D + 16;
   constexpr int SMEM = (2 * 16 * STRIDE + 2 * 16 * STRIDE + 16 * STRIDE) * (int)sizeof(uint16_t);
   dim3 grid(B, Hkv);
   mma_decode_kernel<D, GQ, STAGE><<<grid, 64, SMEM, (mcStream_t)stream>>>(
       (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,
-      (uint16_t *)O, S, Hq, Hkv, scale);
+      (uint16_t *)O, (const int *)block_table, (const int *)seqlens,
+      S, Hq, Hkv, page_size, bt_stride, scale);
 }
 
 extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      void *O, int B, int S, int Hq, int Hkv,
                                      int D, int gq, float scale, int stage,
-                                     void *stream) {
+                                     const void *block_table,
+                                     const void *seqlens, int page_size,
+                                     int bt_stride, void *stream) {
 #define LAUNCH(d, g, s) \
-  launch_mma_decode<d, g, s>(Q, K, V, O, B, S, Hq, Hkv, scale, stream); return;
+  launch_mma_decode<d, g, s>(Q, K, V, O, block_table, seqlens, B, S, Hq, Hkv, \
+                          page_size, bt_stride, scale, stream); return;
 #define LAUNCH_STAGE(d, g) \
   switch (stage) { \
     case 0: LAUNCH(d, g, 0) \

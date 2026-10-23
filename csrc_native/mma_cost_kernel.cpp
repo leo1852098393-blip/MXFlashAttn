@@ -52,6 +52,10 @@ __global__ void k_mma_chain(float *out, int iters) {
 
 __global__ void k_mma_indep(float *out, int iters) {
   const int t = threadIdx.x;
+  /* The operands must differ per step: eight MMAs with identical
+   * operands are folded into one by common subexpression
+   * elimination, which silently turns a throughput measurement into a
+   * latency measurement. */
   V2 a = {(uint32_t)(t * 3 + 1), (uint32_t)(t * 5 + 2)};
   V2 b = {(uint32_t)(t * 7 + 3), (uint32_t)(t * 11 + 4)};
   float acc[8][4];
@@ -61,7 +65,9 @@ __global__ void k_mma_indep(float *out, int iters) {
   for (int it = 0; it < iters; ++it) {
 #pragma unroll
     for (int s = 0; s < 8; ++s) {
-      auto r = __builtin_mxc_mma_16x16x16f16(a, b,
+      V2 av = {a.x + (uint32_t)s, a.y + (uint32_t)(s * 3)};
+      V2 bv = {b.x + (uint32_t)(s * 5), b.y + (uint32_t)s};
+      auto r = __builtin_mxc_mma_16x16x16f16(av, bv,
           {acc[s][0], acc[s][1], acc[s][2], acc[s][3]});
       acc[s][0] = (float)r[0]; acc[s][1] = (float)r[1];
       acc[s][2] = (float)r[2]; acc[s][3] = (float)r[3];
