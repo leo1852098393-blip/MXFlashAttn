@@ -27,6 +27,13 @@ reports = ["matplotlib>=3.8,<4"]
 [tool.setuptools.packages.find]
 include = ["mxflashattn*", "benchmarks*", "integrations*"]
 
+# vLLM loads the "vllm.general_plugins" group in every process it creates,
+# including the spawned EngineCore worker that resolves the attention
+# backend.  Without this entry point the registration only reaches the
+# parent process and the worker silently keeps the vendor implementation.
+[project.entry-points."vllm.general_plugins"]
+mxflashattn = "integrations.vllm.plugin:register"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

@@ -5,7 +5,9 @@ The hook is inert unless the smoke runner sets MXFLASHATTN_AUTOREGISTER=1.
 
 import os
 
-if os.getenv("MXFLASHATTN_AUTOREGISTER") == "1":
+if os.getenv("MXFLASHATTN_DISABLE_AUTOREGISTER") != "1" and (
+    os.getenv("MXFLASHATTN_AUTOREGISTER", "1") != "0"
+):
     try:
         from integrations.vllm.backend import register_vllm_v1_backend
 

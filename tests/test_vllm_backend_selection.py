@@ -34,6 +34,7 @@ MetaX and vLLM take to get there.
 from __future__ import annotations
 
 import importlib
+import json
 import sys
 import types
 from enum import Enum
@@ -371,38 +372,45 @@ def test_worker_without_our_registration_falls_back_to_vendor(vllm_fakes):
     assert impl_cls.__name__ != "MXFlashAttnImpl"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "register_vllm_v1_backend() reports registered=true even when the "
-        "MetaX compatibility layer fails, so a broken registration is "
-        "indistinguishable from a working one. Remove this marker once the "
-        "return value reflects the real outcome."
-    ),
-)
-def test_registration_failure_must_be_reported(monkeypatch):
-    """A failed MetaX patch must not be reported as a successful registration."""
+def test_registration_failure_must_be_reported():
+    """A failed MetaX patch must not be reported as a successful registration.
+
+    This is the defect that made the 2026-10-23 C500 run report
+    ``registered=true`` while the EngineCore worker kept the vendor
+    backend: the MetaX compatibility layer was wrapped in
+    ``except Exception: pass``.
+    """
     registry_mod, metax_mods, saved = _install_fakes(metax_available=True)
     try:
         backend_mod, _plugin = _reload_project_modules()
 
-        # Make the MetaX import fail the way a missing/broken vendor
-        # distribution does, without touching the rest of the environment.
-        real_import = importlib.import_module
-
-        def fake_import(name, package=None):
-            if name == "vllm_metax.platform":
-                raise ImportError("vllm_metax is not importable")
-            return real_import(name, package)
-
-        monkeypatch.setattr(importlib, "import_module", fake_import)
-        result = backend_mod.register_vllm_v1_backend()
-        monkeypatch.undo()
+        # Make the MetaX modules unimportable the way a missing or broken
+        # vendor distribution does.  ``None`` in sys.modules makes the import
+        # statement raise, exactly like a missing module.
+        saved_meta = {
+            name: sys.modules.get(name)
+            for name in [
+                "vllm_metax.platform",
+                "vllm_metax.v1.attention.backends.flash_attn",
+            ]
+        }
+        for name in saved_meta:
+            sys.modules[name] = None
+        try:
+            result = backend_mod.register_vllm_v1_backend()
+        finally:
+            for name, module in saved_meta.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
 
         assert result.get("registered") == "false", (
             "registration must report failure when the MetaX compatibility "
             f"layer could not be installed: {result}"
         )
+        assert "steps" in result
+        assert "metax_impl_patch" in result["steps"]
     finally:
         _restore(saved)
         for name in [
@@ -411,6 +419,18 @@ def test_registration_failure_must_be_reported(monkeypatch):
             "integrations.vllm.decoder_adapter",
         ]:
             sys.modules.pop(name, None)
+
+
+def test_registration_reports_a_successful_run(vllm_fakes):
+    """A working registration must report the resolved implementation class."""
+    registry_mod, _ = vllm_fakes
+    backend_mod, plugin = _reload_project_modules()
+
+    result = backend_mod.register_vllm_v1_backend()
+
+    assert result.get("registered") == "true", result
+    assert result.get("resolved_impl") == plugin.MXFlashAttnImpl.__qualname__
+    assert all(value == "ok" for value in json.loads(result["steps"]).values())
 
 
 def test_registry_override_is_visible_after_registration(vllm_fakes):
@@ -519,19 +539,15 @@ def test_repository_root_is_not_on_sys_path_by_default(tmp_path):
 
 
 def _launcher_scripts():
-    return sorted((REPO_ROOT / "scripts").glob("*.py"))
+    """Scripts under scripts/ that actually start a vLLM engine."""
+    starters = []
+    for script in sorted((REPO_ROOT / "scripts").glob("*.py")):
+        text = script.read_text(encoding="utf-8", errors="replace")
+        if "from vllm import" in text or "AsyncLLM" in text or "LLM(" in text:
+            starters.append(script)
+    return starters
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "The C500 launchers only add the repository root to sys.path at "
-        "runtime, which is too late for sitecustomize: the interpreter has "
-        "already run its site initialisation.  The spawned EngineCore "
-        "therefore never imports the plugin, so the backend resolves to the "
-        "vendor implementation.  Exporting PYTHONPATH fixes the delivery."
-    ),
-)
 def test_c500_launchers_export_pythonpath():
     """A launcher must put the repository root on PYTHONPATH, not sys.path."""
     offenders = []
@@ -545,20 +561,47 @@ def test_c500_launchers_export_pythonpath():
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "vLLM loads the vllm.general_plugins group in every process it "
-        "creates.  MetaX's own platform plugin is delivered that way, which "
-        "is why it is present in the EngineCore while this project - hooked "
-        "through sitecustomize - is not.  A general_plugins entry point is "
-        "the supported cross-process delivery mechanism."
-    ),
-)
 def test_project_declares_a_general_plugins_entry_point():
-    """The plugin must be delivered through vLLM's plugin entry point."""
+    """The plugin must be delivered through vLLM's plugin entry point.
+
+    vLLM loads the ``vllm.general_plugins`` group in every process it
+    creates, including the spawned EngineCore worker that resolves the
+    attention backend.  MetaX's own platform plugin is delivered that way,
+    which is why it is present in the worker while a sitecustomize-only
+    hook is not.
+    """
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "vllm.general_plugins" in pyproject, (
         "no vllm.general_plugins entry point is declared; the plugin will "
         "not be loaded in spawned workers"
     )
+    assert "integrations.vllm.plugin:register" in pyproject
+
+
+def test_plugin_entry_point_is_callable_and_reentrant():
+    """``integrations.vllm.plugin.register`` must be safe to call repeatedly."""
+    module = importlib.import_module("integrations.vllm.plugin")
+    assert callable(module.register)
+
+    # Without vLLM installed the hook must not raise into the loader.
+    module.register()
+    module.register()
+
+
+def test_plugin_entry_point_can_be_disabled(monkeypatch):
+    """The opt-out switches must keep a baseline run on the vendor path."""
+    module = importlib.import_module("integrations.vllm.plugin")
+    monkeypatch.setenv("MXFLASHATTN_DISABLE_AUTOREGISTER", "1")
+    monkeypatch.setenv("MXFLASHATTN_AUTOREGISTER", "1")
+    called = []
+    monkeypatch.setattr(
+        "integrations.vllm.backend.register_vllm_v1_backend",
+        lambda: called.append(1) or {"registered": "true"},
+    )
+    module.register()
+    assert not called, "the hook must honour MXFLASHATTN_DISABLE_AUTOREGISTER"
+
+    monkeypatch.delenv("MXFLASHATTN_DISABLE_AUTOREGISTER")
+    monkeypatch.setenv("MXFLASHATTN_AUTOREGISTER", "0")
+    module.register()
+    assert not called, "the hook must honour MXFLASHATTN_AUTOREGISTER=0"

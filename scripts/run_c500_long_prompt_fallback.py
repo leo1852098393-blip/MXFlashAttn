@@ -7,6 +7,19 @@ import json
 import os
 from pathlib import Path
 
+# The spawned EngineCore worker is a fresh interpreter: CPython resolves
+# ``sitecustomize`` during the ``site`` initialisation phase, using the
+# PYTHONPATH it was started with.  Adding the repository root to sys.path at
+# runtime is too late, so the worker would never run the registration and
+# would keep the vendor backend.  Export PYTHONPATH before the engine starts.
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_existing_pythonpath = os.environ.get("PYTHONPATH", "")
+if _PROJECT_ROOT not in _existing_pythonpath.split(os.pathsep):
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        part for part in (_PROJECT_ROOT, _existing_pythonpath) if part
+    )
+
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()

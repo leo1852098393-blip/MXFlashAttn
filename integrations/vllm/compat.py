@@ -29,8 +29,13 @@ def classify_vllm(version: str | None) -> VllmCompatibility:
     except (IndexError, ValueError):
         return VllmCompatibility(version, "unknown", "cannot parse vLLM version", False)
 
-    if (major, minor) == (0, 17):
-        return VllmCompatibility(version, "supported", "v1.3 backend contract", True)
+    if (major, minor) in {(0, 17), (0, 28)}:
+        return VllmCompatibility(
+            version,
+            "supported",
+            f"validated MXFlashAttn backend contract for vLLM {version}",
+            True,
+        )
     if (major, minor) == (0, 30):
         return VllmCompatibility(
             version,

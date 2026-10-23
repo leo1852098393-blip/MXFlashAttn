@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 
@@ -93,21 +94,71 @@ def attention_forward(
 
 
 def register_vllm_v1_backend() -> dict[str, str]:
-    """Register an importable backend path for vLLM v1 workers."""
+    """Register the MXFlashAttn attention backend for vLLM v1.
+
+    The return value reports every step separately, and ``registered`` is
+    only ``"true"`` when all of them succeeded.
+
+    This matters: on 2026-10-23 the C500 run reported ``registered=true``
+    while the EngineCore worker kept using the MetaX vendor backend and the
+    dispatch log stayed empty.  The MetaX compatibility layer used to be
+    wrapped in ``except Exception: pass``, so a partial failure was
+    indistinguishable from a working registration.
+
+    The two load-bearing pieces are:
+
+    * the class-path override of ``AttentionBackendEnum.FLASH_ATTN``, and
+    * the patch of ``MacaFlashAttentionBackend.get_impl_cls``.
+
+    MetaX re-registers ``FLASH_ATTN`` inside its own selector before the
+    backend is resolved, so the class-path override alone is not enough; the
+    implementation-factory patch is what survives that race.
+    """
+    steps: dict[str, str] = {}
+
+    def _record(name: str, exc: BaseException | None) -> None:
+        steps[name] = "ok" if exc is None else f"failed: {type(exc).__name__}: {exc}"
+
+    def _failed(reason: str) -> dict[str, str]:
+        return {
+            "registered": "false",
+            "reason": reason,
+            "steps": json.dumps(steps, ensure_ascii=False),
+        }
+
     try:
         from vllm.v1.attention.backends.registry import AttentionBackendEnum, register_backend
     except Exception as exc:  # pragma: no cover - depends on installed vLLM
-        return {"registered": "false", "reason": f"vllm_v1_api_unavailable: {type(exc).__name__}: {exc}"}
+        _record("registry_import", exc)
+        return _failed(f"vllm_v1_api_unavailable: {type(exc).__name__}: {exc}")
+    _record("registry_import", None)
+
     class_path = "integrations.vllm.vllm_plugin.MXFlashAttnBackend"
 
     def apply_override() -> None:
         register_backend(AttentionBackendEnum.FLASH_ATTN, class_path=class_path)
 
-    apply_override()
-    # The MetaX selector may intentionally return its own backend class even
-    # after registry overrides.  Replace only its implementation factory so
-    # the vendor metadata builder and constructor remain intact while the
-    # decoder implementation is ours.
+    try:
+        apply_override()
+    except Exception as exc:
+        _record("registry_override", exc)
+        return _failed(f"registry_override_failed: {type(exc).__name__}: {exc}")
+    _record("registry_override", None)
+
+    # The class path is resolved lazily, inside the worker.  If it is not
+    # importable there, the failure surfaces at resolution time instead of
+    # here, so check it now.
+    try:
+        importlib.import_module("integrations.vllm.vllm_plugin")
+    except Exception as exc:
+        _record("plugin_import", exc)
+    else:
+        _record("plugin_import", None)
+
+    # Replace only MetaX's implementation factory, so the vendor metadata
+    # builder and constructor stay intact while the decoder implementation
+    # becomes ours.
+    metax_impl_cls = None
     try:
         from integrations.vllm.vllm_plugin import MXFlashAttnImpl
         import vllm_metax.v1.attention.backends.flash_attn as metax_flash_attn
@@ -115,10 +166,15 @@ def register_vllm_v1_backend() -> dict[str, str]:
         metax_flash_attn.MacaFlashAttentionBackend.get_impl_cls = staticmethod(
             lambda: MXFlashAttnImpl
         )
-    except Exception:
-        pass
+        metax_impl_cls = MXFlashAttnImpl
+    except Exception as exc:
+        _record("metax_impl_patch", exc)
+    else:
+        _record("metax_impl_patch", None)
+
     # The MetaX vLLM plugin re-registers FLASH_ATTN during backend selection.
-    # Reapply our importable path after that platform hook runs in each worker.
+    # Reapply our importable path after that platform hook runs in each
+    # worker.
     try:
         import vllm_metax.platform as metax_platform
 
@@ -147,12 +203,40 @@ def register_vllm_v1_backend() -> dict[str, str]:
 
             wrapped_selector._mxflashattn_wrapped = True
             platform_base.get_attn_backend_cls = classmethod(wrapped_selector)
-    except Exception:
-        pass
-    return {
-        "registered": "true",
+    except Exception as exc:
+        _record("metax_selector_patch", exc)
+    else:
+        _record("metax_selector_patch", None)
+
+    # Self-check: what implementation class would this process hand to vLLM?
+    resolved_impl = ""
+    try:
+        import vllm_metax.v1.attention.backends.flash_attn as metax_flash_attn
+
+        candidate = metax_flash_attn.MacaFlashAttentionBackend.get_impl_cls()
+        resolved_impl = getattr(candidate, "__qualname__", repr(candidate))
+        if metax_impl_cls is not None and candidate is not metax_impl_cls:
+            raise AssertionError(
+                f"get_impl_cls resolves to {resolved_impl}, expected {metax_impl_cls.__qualname__}"
+            )
+    except Exception as exc:
+        _record("impl_selfcheck", exc)
+    else:
+        _record("impl_selfcheck", None)
+
+    ok = all(value == "ok" for value in steps.values())
+    result = {
+        "registered": "true" if ok else "false",
         "backend_name": "MXFLASHATTN",
         "backend_path": class_path,
         "decoder_path": "vendor_direct_with_aten_correctness_fallback",
         "encoder_path": "mxflashattn_public_api",
+        "resolved_impl": resolved_impl,
+        "steps": json.dumps(steps, ensure_ascii=False),
     }
+    if not ok:
+        result["reason"] = "one or more registration steps failed"
+    return result
+
+
+

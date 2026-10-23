@@ -19,6 +19,19 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from mxflashattn.metrics import percentile, summarize_streaming_records
 
+# The spawned EngineCore worker is a fresh interpreter: CPython resolves
+# ``sitecustomize`` during the ``site`` initialisation phase, using the
+# PYTHONPATH it was started with.  Adding the repository root to sys.path at
+# runtime is too late, so the worker would never run the registration and
+# would keep the vendor backend.  Export PYTHONPATH before the engine starts.
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_existing_pythonpath = os.environ.get("PYTHONPATH", "")
+if _PROJECT_ROOT not in _existing_pythonpath.split(os.pathsep):
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        part for part in (_PROJECT_ROOT, _existing_pythonpath) if part
+    )
+
+
 
 PROMPTS = [
     "Explain paged KV cache in one sentence.",
@@ -113,6 +126,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     registration = None
     if args.candidate:
         os.environ["MXFLASHATTN_AUTOREGISTER"] = "1"
+        os.environ.pop("MXFLASHATTN_DISABLE_AUTOREGISTER", None)
         os.environ["MXFA_NATIVE_DECODE"] = "1"
         os.environ["MXFA_M1_DECODE"] = "1" if args.m1_decode else "0"
         os.environ["MXFA_M1_UNROLLED_COMBINE"] = (
@@ -135,11 +149,23 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         registration = dispatch_module.register_vllm_v1_backend()
         if registration.get("registered") != "true":
             raise RuntimeError(f"MXFlashAttn registration failed: {registration}")
+    else:
+        # A baseline run must exercise the vendor path.  The installed
+        # vllm.general_plugins hook would otherwise claim FLASH_ATTN in the
+        # EngineCore worker as well.
+        os.environ["MXFLASHATTN_DISABLE_AUTOREGISTER"] = "1"
 
     import torch
-    from vllm import AsyncLLMEngine
     from vllm.engine.arg_utils import AsyncEngineArgs
     from vllm.sampling_params import RequestOutputKind, SamplingParams
+
+    # vLLM 0.28 renamed the class to AsyncLLM and keeps AsyncLLMEngine as an
+    # alias (vllm/engine/async_llm_engine.py).  Import the concrete class so
+    # the harness works on both the 0.17 and the 0.28 contract.
+    try:
+        from vllm.v1.engine.async_llm import AsyncLLM as _AsyncEngineClass
+    except ImportError:  # pragma: no cover - depends on the installed vLLM
+        from vllm import AsyncLLMEngine as _AsyncEngineClass
 
     engine_kwargs = {
         "model": args.model,
@@ -152,7 +178,7 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.disable_async_scheduling:
         engine_kwargs["async_scheduling"] = False
     engine_args = AsyncEngineArgs(**engine_kwargs)
-    engine = AsyncLLMEngine.from_engine_args(engine_args)
+    engine = _AsyncEngineClass.from_engine_args(engine_args)
     params = SamplingParams(
         temperature=0.0,
         max_tokens=args.max_tokens,
