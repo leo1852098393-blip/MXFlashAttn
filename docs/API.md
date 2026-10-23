@@ -90,7 +90,51 @@ policy = AdaptiveDispatchPolicy(
 )
 ```
 
-本地阶段生成的 profile 必须保持 `calibrated=false`，不能直接作为生产配置。
+没有完成目标 C500 标定的本地 profile 必须保持 `calibrated=false`，不能直接
+作为运行时配置。完成标定的 profile 也不会自动启用，必须通过环境变量显式指定。
+
+### C500 MMA decode profile
+
+`dev/v1.5.0` 增加了 C500 张量核 decode 原型。它是 vLLM 适配层的实验接口，
+默认关闭，不改变稳定 API：
+
+```bash
+export MXFA_MMA_DECODE=auto
+export MXFA_MMA_PROFILE=/path/to/c500_mma_profile.json
+```
+
+模式含义：
+
+- `0`、未设置：关闭 MMA，走既有 vendor/M1 回退链；
+- `1`、`true`、`force`：强制尝试 MMA，`MXFA_MMA_SPLITS` 指定分片上限；
+- `auto`：只在 profile 中找到**完全相同**的 decode shape，且 MMA 相对 vendor
+  至少快 5% 时启用，否则回退 vendor。
+
+profile 的 shape 包含 `batch_size`、`query_len`、`kv_len`、`head_dim` 和
+`gqa_ratio`。`auto` 不做邻近 shape 外推；`MXFA_MMA_SPLITS` 在 auto 模式下
+不会覆盖 profile 选择的分片数。当前 C500 标定覆盖 GQ=4/8 的 70 个 shape，
+实际保留 7 个 MMA 点，其他 shape 有意回退 vendor。
+
+MMA 的输入契约是 C500、单 token decode、FP16 query/key/value、`head_dim` 为
+64 或 128，且 GQA 比例属于当前内核守卫范围。BF16、Prefill、GQ=7 和未标定
+shape 不进入该扩展；BF16 会安全回退 vendor。CUDA Graph 捕获期间，auto 会
+保守回退，force 模式也不会在 capture 中首次分配 split scratch。
+
+dispatch 事件会写入：
+
+```json
+{
+  "path": "mma_split_decode",
+  "operation": "mma_decode_paged",
+  "fallback": "false",
+  "kv_splits": 4,
+  "selection": "profile_exact_shape_match"
+}
+```
+
+`integrations/vllm/smoke_generate.py` 同时输出 `candidate_dispatch_verified` 和
+`mma_dispatch_verified`。前者只说明候选桥接产生了 dispatch/fallback 证据，
+后者才表示日志中确实出现了成功的 MMA decode 事件。
 
 ### Autograd（开发预览）
 

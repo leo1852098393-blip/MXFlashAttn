@@ -6,6 +6,7 @@ import torch
 from integrations.vllm import decoder_adapter
 from integrations.vllm.decoder_adapter import DecoderAdapterBlocked, decode_forward, inspect_layout
 from integrations.vllm.m1_config import choose_m1_launch
+from mxflashattn.profile import PerformanceProfile, ProfilePoint, save_profile
 
 
 @dataclass
@@ -217,3 +218,125 @@ def test_m1_launch_rejects_invalid_np(monkeypatch, value):
     monkeypatch.setenv("MXFA_M1_NP", value)
     with pytest.raises(ValueError, match="MXFA_M1_NP"):
         choose_m1_launch(32, 8192, 16)
+
+
+class FakeMmaExtension:
+    def __init__(self):
+        self.decode_splits = []
+        self.combine_splits = []
+
+    def decode(self, *args):
+        self.decode_splits.append(args[17])
+
+    def combine(self, *args):
+        self.combine_splits.append(args[7])
+
+
+def make_mma_case():
+    query = torch.randn(1, 1, 16, 128, dtype=torch.float16)
+    key = torch.randn(8, 16, 4, 128, dtype=torch.float16)
+    value = torch.randn_like(key)
+    block_table = torch.zeros((1, 8), dtype=torch.int32)
+    cache_seqlens = torch.tensor([128], dtype=torch.int32)
+    return query, key, value, block_table, cache_seqlens
+
+
+def test_mma_auto_uses_exact_profile_split_count(tmp_path, monkeypatch):
+    profile_path = tmp_path / "mma-profile.json"
+    save_profile(
+        PerformanceProfile(
+            calibrated=True,
+            points=[
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="vendor",
+                    median_latency_ms=0.10,
+                    sample_count=5,
+                ),
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="mma_split_kv",
+                    median_latency_ms=0.08,
+                    sample_count=5,
+                    mma_splits=4,
+                ),
+            ],
+        ),
+        profile_path,
+    )
+    extension = FakeMmaExtension()
+    events = []
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setenv("MXFA_MMA_PROFILE", str(profile_path))
+    monkeypatch.delenv("MXFA_MMA_SPLITS", raising=False)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+    from integrations.vllm import backend
+
+    monkeypatch.setattr(backend, "_record_event", events.append)
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
+    )
+
+    assert result.shape == (1, 16, 128)
+    assert extension.decode_splits == [4]
+    assert extension.combine_splits == [4]
+    assert events == [{
+        "path": "mma_split_decode",
+        "operation": "mma_decode_paged",
+        "fallback": "false",
+        "kv_splits": 4,
+        "selection": "profile_exact_shape_match",
+    }]
+
+
+def test_mma_never_runs_bfloat16_kernel(monkeypatch):
+    query = torch.randn(1, 1, 16, 128, dtype=torch.bfloat16)
+    key = torch.randn(8, 16, 4, 128, dtype=torch.bfloat16)
+    value = torch.randn_like(key)
+    block_table = torch.zeros((1, 8), dtype=torch.int32)
+    cache_seqlens = torch.tensor([128], dtype=torch.int32)
+    monkeypatch.setenv("MXFA_MMA_DECODE", "1")
+    monkeypatch.setattr(
+        decoder_adapter,
+        "_load_mma_extension",
+        lambda: pytest.fail("bf16 must not load the fp16-only MMA extension"),
+    )
+
+    assert decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
+    ) is None
+
+
+def test_mma_graph_capture_clamps_forced_split_to_one(monkeypatch):
+    extension = FakeMmaExtension()
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    monkeypatch.setenv("MXFA_MMA_DECODE", "1")
+    monkeypatch.setenv("MXFA_MMA_SPLITS", "8")
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
+
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
+    )
+
+    assert result.shape == (1, 16, 128)
+    assert extension.decode_splits == [1]
+    assert extension.combine_splits == []

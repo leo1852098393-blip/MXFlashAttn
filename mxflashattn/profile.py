@@ -9,7 +9,7 @@ from typing import Any
 from .policy import Backend, WorkloadShape
 
 
-PROFILE_SCHEMA_VERSION = 1
+PROFILE_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -23,12 +23,27 @@ class ProfilePoint:
     backend: Backend
     median_latency_ms: float
     sample_count: int
+    mma_splits: int | None = None
 
     def __post_init__(self) -> None:
         if self.phase not in ("prefill", "decode"):
             raise ValueError("profile phase must be 'prefill' or 'decode'")
-        if self.backend not in ("vendor", "m1_prefill_chunked", "m1_split_kv"):
+        if self.backend not in (
+            "vendor",
+            "m1_prefill_chunked",
+            "m1_split_kv",
+            "mma_split_kv",
+        ):
             raise ValueError(f"unsupported profile backend: {self.backend}")
+        if self.backend == "mma_split_kv":
+            if (
+                not isinstance(self.mma_splits, int)
+                or isinstance(self.mma_splits, bool)
+                or self.mma_splits <= 0
+            ):
+                raise ValueError("mma_split_kv profile points require positive mma_splits")
+        elif self.mma_splits is not None:
+            raise ValueError("mma_splits is only valid for mma_split_kv profile points")
         if min(self.batch_size, self.query_len, self.kv_len, self.head_dim, self.gqa_ratio) <= 0:
             raise ValueError("profile shape values must be positive")
         if not math.isfinite(self.median_latency_ms) or self.median_latency_ms <= 0:
@@ -62,7 +77,7 @@ class PerformanceProfile:
     schema_version: int = PROFILE_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
-        if self.schema_version != PROFILE_SCHEMA_VERSION:
+        if self.schema_version not in (1, PROFILE_SCHEMA_VERSION):
             raise ValueError(f"unsupported profile schema version: {self.schema_version}")
         if not isinstance(self.calibrated, bool):
             raise TypeError("calibrated must be a boolean")
@@ -93,12 +108,12 @@ class PerformanceProfile:
     def candidates(self, shape: WorkloadShape) -> list[ProfilePoint]:
         return [point for point in self.points if point.matches(shape)]
 
-    def best_backend(
+    def best_point(
         self,
         shape: WorkloadShape,
         *,
         minimum_improvement_pct: float = 5.0,
-    ) -> tuple[Backend, str] | None:
+    ) -> ProfilePoint | None:
         if not self.calibrated:
             return None
         if minimum_improvement_pct < 0:
@@ -111,8 +126,25 @@ class PerformanceProfile:
         fastest = min(candidates, key=lambda point: point.median_latency_ms)
         required = vendor.median_latency_ms * (1.0 - minimum_improvement_pct / 100.0)
         if fastest.backend == "vendor" or fastest.median_latency_ms > required:
+            return vendor
+        return fastest
+
+    def best_backend(
+        self,
+        shape: WorkloadShape,
+        *,
+        minimum_improvement_pct: float = 5.0,
+    ) -> tuple[Backend, str] | None:
+        """Return the selected backend while preserving the v1.4 API."""
+        point = self.best_point(
+            shape,
+            minimum_improvement_pct=minimum_improvement_pct,
+        )
+        if point is None:
+            return None
+        if point.backend == "vendor":
             return "vendor", "profile_no_material_improvement"
-        return fastest.backend, "profile_exact_shape_match"
+        return point.backend, "profile_exact_shape_match"
 
     def as_dict(self) -> dict[str, Any]:
         return {

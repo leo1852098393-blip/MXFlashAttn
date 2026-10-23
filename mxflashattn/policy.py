@@ -5,7 +5,7 @@ from typing import Literal
 
 
 Phase = Literal["prefill", "decode"]
-Backend = Literal["vendor", "m1_prefill_chunked", "m1_split_kv"]
+Backend = Literal["vendor", "m1_prefill_chunked", "m1_split_kv", "mma_split_kv"]
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,7 @@ class DispatchDecision:
     eligible: bool
     policy_enabled: bool
     thresholds_calibrated: bool
+    mma_splits: int | None = None
 
 
 class AdaptiveDispatchPolicy:
@@ -94,18 +95,24 @@ class AdaptiveDispatchPolicy:
                     policy_enabled=True,
                     thresholds_calibrated=False,
                 )
-            selected = self.profile.best_backend(
+            selected = self.profile.best_point(
                 shape,
                 minimum_improvement_pct=config.profile_min_improvement_pct,
             )
             if selected is not None:
-                backend, reason = selected
+                backend = selected.backend
+                reason = (
+                    "profile_no_material_improvement"
+                    if backend == "vendor"
+                    else "profile_exact_shape_match"
+                )
                 return DispatchDecision(
                     backend=backend,
                     reason=reason,
                     eligible=backend != "vendor",
                     policy_enabled=True,
                     thresholds_calibrated=True,
+                    mma_splits=selected.mma_splits,
                 )
             return DispatchDecision(
                 backend="vendor",

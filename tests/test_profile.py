@@ -114,3 +114,62 @@ def test_profile_rejects_truthy_string_for_calibration_flag(tmp_path):
 def test_profile_rejects_duplicate_shape_backend_points():
     with pytest.raises(ValueError, match="duplicate"):
         PerformanceProfile(points=[point("vendor", 10), point("vendor", 11)])
+
+
+def test_mma_profile_round_trip_and_policy_exposes_split_count(tmp_path):
+    decode_shape = shape(
+        phase="decode",
+        batch_size=1,
+        query_len=1,
+        kv_len=128,
+    )
+    vendor = ProfilePoint(
+        phase="decode",
+        batch_size=1,
+        query_len=1,
+        kv_len=128,
+        head_dim=128,
+        gqa_ratio=4,
+        backend="vendor",
+        median_latency_ms=0.10,
+        sample_count=5,
+    )
+    mma = ProfilePoint(
+        phase="decode",
+        batch_size=1,
+        query_len=1,
+        kv_len=128,
+        head_dim=128,
+        gqa_ratio=4,
+        backend="mma_split_kv",
+        median_latency_ms=0.08,
+        sample_count=5,
+        mma_splits=4,
+    )
+    path = tmp_path / "mma-profile.json"
+    profile = PerformanceProfile(calibrated=True, points=[vendor, mma])
+    save_profile(profile, path)
+    loaded = load_profile(path)
+    decision = AdaptiveDispatchPolicy(
+        DispatchPolicyConfig(enabled=True, calibrated=True),
+        profile=loaded,
+    ).select(decode_shape)
+
+    assert decision.backend == "mma_split_kv"
+    assert decision.mma_splits == 4
+    assert loaded.as_dict() == profile.as_dict()
+
+
+def test_mma_profile_requires_split_count():
+    with pytest.raises(ValueError, match="require positive mma_splits"):
+        ProfilePoint(
+            phase="decode",
+            batch_size=1,
+            query_len=1,
+            kv_len=128,
+            head_dim=128,
+            gqa_ratio=4,
+            backend="mma_split_kv",
+            median_latency_ms=0.08,
+            sample_count=5,
+        )

@@ -393,3 +393,19 @@ batch=1/S=2048 1.28x，batch=16/S=2048 3.84x。原型首次在 C500 上追平官
 接线：`MXFA_MMA_SPLITS` 环境变量（默认关闭），`MXFA_NWARP` 默认 2。
 细节见 `docs/V1_5_MMA_KV_SPLIT.md`，证据见上层工作区
 `02_evidence/c500_mma_split_20261023/`。
+
+## v1.5.0 张量核 KV split 标定与 auto dispatch（2026-10-24）
+
+- ✅ 完成 C500 交错扫参：70 个 shape、5 轮、GQ=4/8、batch=1..64、
+  KV=128..8192、splits=1/2/4/8；所有输出 finite，最大绝对误差
+  `2.4414e-4`。
+- ✅ 生成 schema 2 profile：70 个 vendor 对照点、7 个满足至少 5% 收益门槛的
+  `mma_split_kv` 点；auto dispatch 只做精确 shape 匹配，不外推。
+- ✅ 完成 MMA 分片接线的 BF16 guard、CUDA Graph scratch guard 和 GQ=7 明确拒绝。
+- ✅ C500 vLLM 0.17 / Qwen3-4B / FP16 真实生成命中 auto profile：127 prompt
+  tokens、`max_tokens=2`，decode 记录 36 次
+  `mma_split_decode`、`selection=profile_exact_shape_match`、
+  `kv_splits=4`；prefill 按设计走 vendor。
+- ✅ `smoke_generate.py` 新增 `mma_dispatch_verified`，避免把 vendor fallback
+  的 `candidate_dispatch_verified` 误读为 MMA 命中。
+- ⏳ 该分支仍是本地 v1.5.0 开发线；未推送、未宣称跨硬件或全场景加速。

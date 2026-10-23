@@ -17,6 +17,8 @@ from typing import Any
 import torch
 
 from mxflashattn import flash_attn_with_kvcache
+from mxflashattn.policy import WorkloadShape
+from mxflashattn.profile import load_profile
 from integrations.vllm.m1_config import choose_m1_launch, select_m1_split_function
 
 # inspect_layout() reads query_start_loc / seq_lens back to the host, which is a
@@ -37,18 +39,23 @@ _m1_extension = None
 _mma_extension = None
 
 
+_MMA_PROFILE = None
+_MMA_PROFILE_PATH = None
+_MMA_PROFILE_ERROR = None
+
+
 def _load_mma_extension():
-       """Load the tensor-core (MACA 16x16x16 MMA) decode extension."""
-       global _mma_extension
-       if _mma_extension is None:
-           path = Path(__file__).resolve().parents[2] / "csrc_native" / "mxmmadec.so"
-           spec = importlib.util.spec_from_file_location("mxmmadec", path)
-           if spec is None or spec.loader is None:
-               raise ImportError(f"cannot load MMA extension from {path}")
-           module = importlib.util.module_from_spec(spec)
-           spec.loader.exec_module(module)
-           _mma_extension = module
-       return _mma_extension
+    """Load the tensor-core (MACA 16x16x16 MMA) decode extension."""
+    global _mma_extension
+    if _mma_extension is None:
+        path = Path(__file__).resolve().parents[2] / "csrc_native" / "mxmmadec.so"
+        spec = importlib.util.spec_from_file_location("mxmmadec", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load MMA extension from {path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _mma_extension = module
+    return _mma_extension
 
 
 def _load_m1_extension():
@@ -67,7 +74,67 @@ def _load_m1_extension():
 _MMA_SPLIT_SCRATCH = {}
 
 
-def _mma_split_count(batch, kv_heads, cache_seqlens):
+def _mma_mode() -> str:
+    value = os.getenv("MXFA_MMA_DECODE", "0").strip().casefold()
+    if value in {"1", "true", "on", "force"}:
+        return "force"
+    if value == "auto":
+        return "auto"
+    return "off"
+
+
+def _cuda_graph_capturing() -> bool:
+    try:
+        return bool(torch.cuda.is_current_stream_capturing())
+    except (AttributeError, RuntimeError):
+        return False
+
+
+def _load_mma_profile():
+    global _MMA_PROFILE, _MMA_PROFILE_PATH, _MMA_PROFILE_ERROR
+    path = os.getenv("MXFA_MMA_PROFILE", "").strip()
+    if not path:
+        _MMA_PROFILE = None
+        _MMA_PROFILE_PATH = None
+        _MMA_PROFILE_ERROR = None
+        return None
+    if path == _MMA_PROFILE_PATH:
+        return _MMA_PROFILE
+    _MMA_PROFILE_PATH = path
+    try:
+        _MMA_PROFILE = load_profile(path)
+        _MMA_PROFILE_ERROR = None
+    except Exception as exc:
+        _MMA_PROFILE = None
+        _MMA_PROFILE_ERROR = f"{type(exc).__name__}:{exc}"
+    return _MMA_PROFILE
+
+
+def _profile_mma_selection(query, key_cache, cache_seqlens):
+    profile = _load_mma_profile()
+    if profile is None:
+        return None, "profile_unavailable"
+    max_seq = int(cache_seqlens.max().item())
+    kv_heads = int(key_cache.shape[2])
+    q_heads = int(query.shape[2])
+    gqa = q_heads // kv_heads if kv_heads else 0
+    shape = WorkloadShape(
+        phase="decode",
+        batch_size=int(query.shape[0]),
+        query_len=1,
+        kv_len=max_seq,
+        head_dim=int(query.shape[3]),
+        gqa_ratio=gqa,
+    )
+    point = profile.best_point(shape, minimum_improvement_pct=5.0)
+    if point is None:
+        return None, "profile_no_exact_match"
+    if point.backend != "mma_split_kv" or point.mma_splits is None:
+        return None, "profile_vendor_selected"
+    return int(point.mma_splits), "profile_exact_shape_match"
+
+
+def _mma_split_count(batch, kv_heads, cache_seqlens, *, max_seq=None):
     """How many key slices one sequence is cut into.
 
     The tensor-core prototype gets its parallelism from the CTA count, so a
@@ -78,7 +145,8 @@ def _mma_split_count(batch, kv_heads, cache_seqlens):
     limit = int(os.getenv("MXFA_MMA_SPLITS", "0") or 0)
     if limit <= 1:
         return 1
-    max_seq = int(cache_seqlens.max().item())
+    if max_seq is None:
+        max_seq = int(cache_seqlens.max().item())
     tiles = max(1, (max_seq + 15) // 16)
     return max(1, min(limit, tiles))
 
@@ -88,6 +156,8 @@ def _mma_split_scratch(splits, batch, kv_heads, gqa, head_dim, device):
     key = (splits, batch, kv_heads, gqa, head_dim, str(device))
     cached = _MMA_SPLIT_SCRATCH.get(key)
     if cached is None:
+        if _cuda_graph_capturing():
+            return None
         o_scratch = torch.zeros((splits, batch, kv_heads, gqa, head_dim),
                                 dtype=torch.float32, device=device)
         lse_scratch = torch.zeros((splits, batch, kv_heads, gqa, 4),
@@ -106,71 +176,100 @@ def _try_mma_split_decode(
        *,
        softmax_scale: float,
 ):
-       """Use the C500 tensor-core decode kernel when it is enabled and applicable.
-       """
-       debug_path = os.getenv("MXFLASHATTN_M1_DEBUG_LOG")
+    """Use the C500 tensor-core decode kernel when enabled and applicable."""
+    debug_path = os.getenv("MXFLASHATTN_M1_DEBUG_LOG")
 
-       def skip(reason: str):
-           if debug_path:
-               try:
-                   with open(debug_path, "a", encoding="utf-8") as stream:
-                       stream.write(
-                           f"mma_skip shape={tuple(query.shape)} reason={reason}\n")
-               except OSError:
-                   pass
-           return None
+    def skip(reason: str):
+        if debug_path:
+            try:
+                with open(debug_path, "a", encoding="utf-8") as stream:
+                    stream.write(
+                        f"mma_skip shape={tuple(query.shape)} reason={reason}\n")
+            except OSError:
+                pass
+        return None
 
-       if os.getenv("MXFA_MMA_DECODE", "0") != "1":
-           return skip("flag_off")
-       if query.ndim != 4 or query.shape[1] != 1:
-           return skip(f"query_contract:{tuple(query.shape)}")
-       if key_cache.ndim != 4 or value_cache.shape != key_cache.shape:
-           return skip(
-               f"cache_contract:{tuple(key_cache.shape)}/{tuple(value_cache.shape)}")
-       if query.dtype not in (torch.float16, torch.bfloat16):
-           return skip(f"dtype_contract:{query.dtype}")
-       batch, _, q_heads, head_dim = query.shape
-       kv_heads = key_cache.shape[2]
-       gqa = q_heads // kv_heads if kv_heads else 0
-       if head_dim not in (64, 128) or gqa not in (1, 2, 4, 8):
-           return skip(f"shape_contract:q_heads={q_heads},kv_heads={kv_heads},d={head_dim}")
-       if cache_seqlens.numel() != batch or block_table.shape[0] != batch:
-           return skip(
-               f"metadata_contract:batch={batch},seq={cache_seqlens.numel()}")
-       try:
-           extension = _load_mma_extension()
-           stream = torch.cuda.current_stream().cuda_stream
-           output = torch.empty((batch, q_heads, head_dim),
-                                dtype=query.dtype, device=query.device)
-           splits = _mma_split_count(batch, kv_heads, cache_seqlens)
-           o_scratch = lse_scratch = 0
-           if splits > 1:
-               o_scratch, lse_scratch = _mma_split_scratch(
-                   splits, batch, kv_heads, gqa, head_dim, query.device)
-           extension.decode(
-               query.data_ptr(), key_cache.data_ptr(), value_cache.data_ptr(),
-               output.data_ptr(), batch,
-               int(key_cache.shape[0]) * int(key_cache.shape[1]),
-               q_heads, kv_heads, head_dim, gqa, float(softmax_scale), 5,
-               block_table.data_ptr(), cache_seqlens.data_ptr(),
-               int(key_cache.shape[1]), int(block_table.stride(0)),
-               0, splits, o_scratch, lse_scratch, stream,
-           )
-           if splits > 1:
-               extension.combine(o_scratch, lse_scratch, output.data_ptr(),
-                                 batch, kv_heads, gqa, head_dim, splits, stream)
-           from integrations.vllm.backend import _record_event
-           _record_event({
-               "path": "mma_split_decode",
-               "operation": "mma_decode_paged",
-               "fallback": "false",
-               "kv_splits": splits,
-           })
-           from mxflashattn.dispatch import set_last_dispatch_info
-           set_last_dispatch_info("mma_split_decode", "mma_decode_paged")
-           return output
-       except Exception as exc:
-           return skip(f"mma_failed:{type(exc).__name__}:{exc}")
+    mode = _mma_mode()
+    if mode == "off":
+        return skip("flag_off")
+    if query.ndim != 4 or query.shape[1] != 1:
+        return skip(f"query_contract:{tuple(query.shape)}")
+    if key_cache.ndim != 4 or value_cache.shape != key_cache.shape:
+        return skip(
+            f"cache_contract:{tuple(key_cache.shape)}/{tuple(value_cache.shape)}")
+    if (
+        query.dtype != torch.float16
+        or key_cache.dtype != torch.float16
+        or value_cache.dtype != torch.float16
+    ):
+        return skip(
+            f"dtype_contract:query={query.dtype},key={key_cache.dtype},value={value_cache.dtype}"
+        )
+    batch, _, q_heads, head_dim = query.shape
+    kv_heads = key_cache.shape[2]
+    gqa = q_heads // kv_heads if kv_heads else 0
+    if head_dim not in (64, 128) or gqa not in (1, 2, 4, 8):
+        return skip(f"shape_contract:q_heads={q_heads},kv_heads={kv_heads},d={head_dim}")
+    if cache_seqlens.numel() != batch or block_table.shape[0] != batch:
+        return skip(
+            f"metadata_contract:batch={batch},seq={cache_seqlens.numel()}")
+    try:
+        capturing = _cuda_graph_capturing()
+        selection = "forced"
+        if mode == "auto":
+            if capturing:
+                return skip("graph_auto_profile_requires_host_sync")
+            splits, selection = _profile_mma_selection(
+                query, key_cache, cache_seqlens
+            )
+            if splits is None:
+                if _MMA_PROFILE_ERROR:
+                    return skip(f"{selection}:{_MMA_PROFILE_ERROR}")
+                return skip(selection)
+        elif capturing and int(os.getenv("MXFA_MMA_SPLITS", "0") or 0) > 1:
+            # A graph replay cannot grow the Python-side scratch cache.  The
+            # direct (single-slice) kernel remains graph-compatible.
+            splits = 1
+            selection = "forced_graph_clamp"
+        else:
+            splits = _mma_split_count(batch, kv_heads, cache_seqlens)
+
+        extension = _load_mma_extension()
+        stream = torch.cuda.current_stream().cuda_stream
+        output = torch.empty((batch, q_heads, head_dim),
+                             dtype=query.dtype, device=query.device)
+        o_scratch = lse_scratch = 0
+        if splits > 1:
+            scratch = _mma_split_scratch(
+                splits, batch, kv_heads, gqa, head_dim, query.device)
+            if scratch is None:
+                return skip("graph_scratch_not_preallocated")
+            o_scratch, lse_scratch = scratch
+        extension.decode(
+            query.data_ptr(), key_cache.data_ptr(), value_cache.data_ptr(),
+            output.data_ptr(), batch,
+            int(key_cache.shape[0]) * int(key_cache.shape[1]),
+            q_heads, kv_heads, head_dim, gqa, float(softmax_scale), 5,
+            block_table.data_ptr(), cache_seqlens.data_ptr(),
+            int(key_cache.shape[1]), int(block_table.stride(0)),
+            0, splits, o_scratch, lse_scratch, stream,
+        )
+        if splits > 1:
+            extension.combine(o_scratch, lse_scratch, output.data_ptr(),
+                              batch, kv_heads, gqa, head_dim, splits, stream)
+        from integrations.vllm.backend import _record_event
+        _record_event({
+            "path": "mma_split_decode",
+            "operation": "mma_decode_paged",
+            "fallback": "false",
+            "kv_splits": splits,
+            "selection": selection,
+        })
+        from mxflashattn.dispatch import set_last_dispatch_info
+        set_last_dispatch_info("mma_split_decode", "mma_decode_paged")
+        return output
+    except Exception as exc:
+        return skip(f"mma_failed:{type(exc).__name__}:{exc}")
 
 
 def _try_m1_split_decode(

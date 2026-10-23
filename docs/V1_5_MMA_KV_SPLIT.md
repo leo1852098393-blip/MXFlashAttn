@@ -184,6 +184,61 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
 
 ---
 
+## 5.1 2026-10-24 交错扫参与 auto dispatch
+
+本轮在同一台 C500 上完成了交错基准和精确 shape profile：
+
+- 矩阵覆盖 `GQ={4,8}`、`batch={1,2,4,8,16,32,64}`、
+  `KV={128,512,2048,4096,8192}`、`splits={1,2,4,8}`，共 70 个 shape，
+  每个配置 5 轮，所有 vendor/MMA 输出均 finite；
+- 对 vendor 的最大绝对误差最高为 `2.4414e-4`，仍在 FP16 量级；
+- profile schema 为 2，包含 70 个 vendor 点和 7 个 MMA 点，只有至少快 5%
+  的 MMA 点才会被保留；
+- 保留的 MMA 点为：
+
+  | GQ | batch | KV | splits |
+  |---:|---:|---:|---:|
+  | 4 | 1 | 128 | 4 |
+  | 4 | 1 | 512 | 8 |
+  | 4 | 2 | 128 | 4 |
+  | 4 | 2 | 512 | 8 |
+  | 4 | 4 | 128 | 4 |
+  | 8 | 1 | 128 | 4 |
+  | 8 | 1 | 512 | 8 |
+
+`MXFA_MMA_DECODE=auto` 只接受 profile 的精确 shape 匹配，且必须有 vendor
+对照和至少 5% 的实测收益；未知 shape、收益不足或 profile 无法加载时回退
+vendor，不做邻近点外推。`MXFA_MMA_SPLITS` 只影响 force 模式，auto 模式以
+profile 中的 `mma_splits` 为准。
+
+### 5.1.1 vLLM 0.17 真实 FP16 命中
+
+在 C500 / PyTorch `2.8.0+metax3.5.3.9` / vLLM `0.17.0` 上，Qwen3-4B
+使用 `--dtype float16`、127 个 prompt token、`max_tokens=2` 完成真实生成。
+vLLM 的 decode metadata 在这次请求中对应 profile 的 `KV=128`；dispatch
+JSONL 记录了 36 次：
+
+```text
+path=mma_split_decode
+selection=profile_exact_shape_match
+kv_splits=4
+fallback=false
+```
+
+同一请求的 prefill 仍按设计回到 vendor；这次证据只证明 decode 阶段的
+auto profile 命中和真实 vLLM 接线，不把生成文本当成逐位正确性证明。
+
+## 5.2 安全边界
+
+- MMA 内核当前只支持 FP16 输入/输出；adapter 在加载扩展前拒绝 BF16，
+  因而 BF16 模型自动走 vendor，不会把 BF16 bit pattern 当成 FP16 写出。
+- CUDA Graph 捕获期间，auto 模式保守回退以避免 host sync；force 模式最多
+  使用单 split，首次 scratch 分配在 capture 期间被禁止。
+- `GQ=7` 暂不支持。当前已验证的 profile 只有 GQ=4/8，不能把 Qwen2-VL
+  的 GQ=7 当成可用形状。
+
+---
+
 ## 6. 已知限制
 
 1. **`smoke_generate.py` 的生成文本不是逐位一致性的判据**。
@@ -192,9 +247,10 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
    说明该 prompt 下分布接近均匀，**任何 fp16 量级的数值差异都会翻转 argmax**。
    实测：vendor 不等于 原型(splits=1) 不等于 原型(splits=8)，三者文本互不相同。
    **判据必须用内核级误差（第 3 节），不能用这段文本。**
-2. **原型只写 fp16 比特**。`mma_decode_kernel.cpp` 的输出按 `uint16` 写，
-   bf16 的输出张量会被当成 fp16 解释。adapter 目前允许 bf16 query，
-   这一条是原型已知的限制，与 KV 分片无关，但启用前需要处理。
+2. **MMA 仍是 FP16-only 原型**。BF16 不会进入 MMA 扩展，而是由 adapter
+   回退 vendor；因此 BF16 已有安全行为，但没有 MMA 性能结论。
 3. **分片策略是拍的**。第 4 节的数据说明"最优 splits 依赖 batch 和 seq_len"，
-   现在的实现是"上限 + 按长度夹"，不是最优点。真正的策略需要一轮扫参。
-4. **只覆盖单次 decode**。多 token 的 decode、CUDA Graph、prefill 都未覆盖。
+   auto profile 已覆盖本轮 70 个 shape，但未覆盖的 shape 仍然回退 vendor；
+   不能把 7 个 MMA 点外推到全矩阵。
+4. **prefill 仍由 vendor 处理**。MMA 只接管单 token decode，不能据此宣称
+   Prefill 加速。

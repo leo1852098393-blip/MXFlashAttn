@@ -17,7 +17,12 @@ from integrations.vllm.config import QUICK_MODEL, validate_vllm_version
 
 
 def candidate_dispatch_verified(records: list[dict]) -> bool:
-    """Return whether candidate records prove a project-owned decode path ran."""
+    """Return whether candidate records prove the bridge produced dispatch evidence.
+
+    This is intentionally broader than a kernel-specific verdict: a vendor
+    event still proves that the candidate wrapper handled the request and
+    preserved its fallback contract.
+    """
     verified_paths = {
         "vendor_direct",
         "mxmac_aten_correctness",
@@ -27,6 +32,16 @@ def candidate_dispatch_verified(records: list[dict]) -> bool:
     }
     return any(
         event.get("path") in verified_paths
+        for record in records
+        for event in record.get("dispatch_events", [])
+    )
+
+
+def mma_dispatch_verified(records: list[dict]) -> bool:
+    """Return whether records contain a successful MMA decode event."""
+    return any(
+        event.get("path") == "mma_split_decode"
+        and event.get("fallback") in (False, "false", None)
         for record in records
         for event in record.get("dispatch_events", [])
     )
@@ -66,6 +81,12 @@ def main() -> None:
     parser.add_argument("--prompt-count", type=int, default=4, help="Number of deterministic suite prompts.")
     parser.add_argument("--output", type=Path, default=Path("artifacts/vllm-baseline.json"))
     parser.add_argument("--max-tokens", type=int, default=32)
+    parser.add_argument(
+        "--dtype",
+        default="auto",
+        choices=("auto", "float16", "bfloat16", "float32"),
+        help="vLLM model dtype; use float16 to exercise the C500 MMA decode contract.",
+    )
     parser.add_argument("--baseline-only", action="store_true")
     parser.add_argument("--candidate", action="store_true", help="Register and exercise MXFlashAttn decoder dispatch.")
     args = parser.parse_args()
@@ -108,7 +129,12 @@ def main() -> None:
     from vllm import LLM, SamplingParams
 
     _eager = os.getenv("MXFLASHATTN_EAGER", "1") != "0"
-    engine = LLM(model=args.model, enforce_eager=_eager, max_model_len=2048)
+    engine = LLM(
+        model=args.model,
+        enforce_eager=_eager,
+        max_model_len=2048,
+        dtype=args.dtype,
+    )
     prompt_templates = [
         "Explain paged KV cache in one sentence.",
         "List three practical benefits of grouped-query attention.",
@@ -171,22 +197,32 @@ def main() -> None:
         records.append(record)
     accelerator = _accelerator_module()
     device = accelerator.get_device_name() if accelerator is not None and hasattr(accelerator, "get_device_name") else "default vLLM platform"
-    # The M1 event is the strongest integration signal; vendor and ATen events
-    # still prove the candidate wrapper ran when M1 is disabled or unsupported.
+    # Keep the broad bridge verdict separate from the kernel-specific MMA
+    # verdict. A vendor fallback is valid candidate behavior but is not an MMA
+    # hit.
     dispatch_verified = candidate_dispatch_verified(records)
+    mma_verified = mma_dispatch_verified(records)
     result = {
         "schema_version": 2,
         "kind": "vllm_mxflashattn_candidate" if args.candidate else "vllm_baseline_only",
         "model": args.model,
         "vllm": version,
         "torch": torch.__version__,
+        "dtype": args.dtype,
         "device": device,
         "max_tokens": args.max_tokens,
         "suite": args.suite,
         "registration": registration,
         "candidate_requires_mxflashattn_decode": args.candidate,
         "candidate_dispatch_verified": dispatch_verified,
-        "status": ("candidate_dispatch_verified" if dispatch_verified else "candidate_not_verified") if args.candidate else "baseline_only",
+        "mma_dispatch_verified": mma_verified if args.candidate else False,
+        "status": (
+            "mma_dispatch_verified"
+            if mma_verified
+            else "candidate_dispatch_verified"
+            if dispatch_verified
+            else "candidate_not_verified"
+        ) if args.candidate else "baseline_only",
         "runs": records,
         "warning": "Prefill may delegate to vendor; candidate records decoder dispatch events." if args.candidate else "This baseline-only run does not exercise MXFlashAttn.",
     }
