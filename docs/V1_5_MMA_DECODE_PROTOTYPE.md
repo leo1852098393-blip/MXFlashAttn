@@ -232,3 +232,72 @@ bash build_mma_decode.sh&& /opt/conda/bin/python bench_mma_decode.py \
 ```
 
 证据目录：`mx/02_evidence/c500_mma_decode_20261023/`（矩阵 JSON、成本模型 JSON、M1 对照 JSON）。
+
+---
+
+## 8. 追加：paged KV、三方同口径对照、性能根因定位、端到端接管
+
+### 8.1 paged KV 与三方同口径
+
+原型原来只能读稠密的 `[batch, seq, kv, dim]`，无法和 M1/vendor 公平比较。现在它也支持
+vLLM 真正交给 backend 的 **paged 布局**（`[page, slot, kv, dim]` + 每序列 block table），
+`bench_mma_vs_m1.py` 让三个内核读**同一份 paged cache**：
+
+| GQ | batch | seq | MMA (ms) | M1 (ms) | vendor (ms) | MMA/vendor | M1/vendor | MMA/M1 |
+|---|---|---|---|---|---|---|---|---|
+| 4 | 1 | 512 | 0.206 | 0.080 | 0.061 | 3.37× | 1.30× | 2.58× |
+| 4 | 1 | 2048 | 0.720 | 0.208 | 0.078 | 9.25× | 2.68× | 3.46× |
+| 4 | 16 | 512 | 0.210 | 0.155 | 0.072 | 2.91× | 2.16× | 1.35× |
+| 4 | 16 | 2048 | 0.730 | 0.480 | 0.107 | 6.84× | 4.50× | 1.52× |
+| 8 | 1 | 512 | 0.208 | 0.109 | 0.061 | 3.39× | 1.78× | 1.91× |
+| 8 | 1 | 2048 | 0.724 | 0.325 | 0.078 | 9.25× | 4.15× | 2.23× |
+| 8 | 16 | 512 | 0.213 | 0.276 | 0.073 | 2.90× | 3.75× | **0.77×** |
+| 8 | 16 | 2048 | 0.735 | 0.921 | 0.109 | 6.76× | 8.48× | **0.80×** |
+
+三个内核与 vendor 的最大误差都是 6.1e-5（fp16 输出舍入量级）。
+**在最大形状上，张量核原型已经比标量 M1 快 1.25 倍**；但仍落后 vendor 6.8 倍。
+
+### 8.2 性能根因（分段 + 变体 + 占用率三重测量）
+
+| 测量 | 结果 | 结论 |
+|---|---|---|
+| 分段（b16/S2048/GQ8） | 装载 0.167 ms、QK+softmax 0.080 ms、**PV 0.265 ms** | PV 占一半 |
+| 变体：V 片段不走 smem | PV 段 −0.43 ms | smem 读只占 PV 段的 21% |
+| 变体：去掉 acc_o 重标定 | PV 段 −0.15 ms | 重标定只占 6% |
+| 变体：PV 只做 1 个 tile | PV 段固定开销 **1.51 μs/tile** | 与 tile 数无关的固定开销 |
+| 变体：PV 1 tile + 无 V 读 + 无重标定 | 仍 **1.54 μs/tile** | 不是 MMA、不是 smem、不是重标定 |
+| tile 数扫描 | 每多 1 个 MMA +0.069 μs（≈103 周期） | 真实内核里一次 MMA 要 ~100 周期（微基准只有 22–30） |
+| 占用率扫描 | 64 CTA 0.535 ms、128 CTA 0.544 ms、256 CTA 1.074 ms | 聚合吞吐饱和在 ~250 GB/s |
+| kv_heads 扫描 | 流量 16.8→134 MB（8×），MMA 耗时 0.722→0.804 ms（+11%） | **MMA 内核几乎不耗带宽** |
+| 同形状 vendor | 216→847 GB/s 随流量线性增长 | vendor 贴着 HBM 屋顶 |
+| 双缓冲 A/B | 有/无预取只差 6% | 预取已生效，staging 是 **MLP 受限**（在飞 512 KB → ~346 GB/s） |
+
+**结论：瓶颈不是访存，是并发度。** 每个 CTA 只有一个 warp（64 线程），
+所以 (a) 装载阶段的在飞字节数太少（MLP 受限），(b) MMA 的操作数从 smem 取、
+编译器无法预取，其延迟完全暴露（真实 ~100 周期 vs 隔离测量 22–30 周期）。
+
+**可执行的下一步**（按性价比）：
+1. **每 CTA 2 个 warp，各处理不同的 key tile** → 延迟被另一个 warp 掩盖，
+   同时在飞字节翻倍；smem 需 2×16 KB（双缓冲 32 KB）+ Q 4.6 KB ≈ 41 KB，仍在 64 KB 限内。
+   代价是末尾要跨 warp 合并 (m, l, O)。
+2. **预取深度 2 tile** → 在飞字节再翻倍（staging 段 0.167 → ~0.1 ms）。
+3. **KV-split（flash-decoding 式）** → CTA 数 64 → 256，同时把 CPU 式 split 的
+   合并逻辑复用 M1 已有的实现。
+4. 由此推算：做完 1+2，地板约 70–90 μs（带宽），**但 vendor 在长上下文已经是 71–109 μs**，
+   所以目标应当定为"**在官方仍 compute-bound 的区间打平/反超**"，而不是全面超越。
+
+### 8.3 端到端接管（已验证）
+
+张量核原型已经接进 vLLM worker（`MXFA_MMA_DECODE=1`），读真实的 paged KV cache：
+
+```
+dispatch: {('vendor_prefill_or_blocked', ''): 288, ('mma_split_decode', 'mma_decode_paged'): 2160}
+verdict: candidate_dispatch_verified verified= True
+```
+
+即：**4 prompts × 16 tokens × 36 层，每一个 decode step 都由我们自己的张量核服务**，
+prefill 被形状守卫正确交回官方，引擎存活，证据链可审计。
+
+这条链路上顺手修掉两个问题：
+* fail-closed 守卫不认识 `mma_` 后端，把每一次张量核调用都标成 `reference` 回退并重复记事件；
+* `smoke_generate.py` 的"项目自有路径"白名单里没有 `mma_split_decode`，导致判定为 not_verified。
