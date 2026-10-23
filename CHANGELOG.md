@@ -32,6 +32,24 @@
 - The C500 launchers export `PYTHONPATH` so that an uninstalled checkout still
   reaches the spawned worker through `sitecustomize`.
 
+### Measured on C500 (vLLM 0.28, Qwen3-8B, GQ=4, head_dim=128)
+
+- The cross-arm E2E comparison had two artifacts, both removed: vLLM's prefix
+  caching (only the first arm paid the prefill, the later arms reused the cached
+  prefix) and the M1 arm running UM2 after UM1.  `bench_e2e.py` now disables
+  prefix caching by default and takes `--um {1,2}`.
+- With the artifacts removed, M1 is within the run-to-run noise of the MetaX
+  vendor kernel at short KV, and clearly behind it at medium and long KV with
+  large batches: -15% at batch 64 and -19% at batch 128 for a medium-length
+  prompt, up to -46% for a long one.
+- An NP sweep (seqlen 1024, repeats 3) shows the split-count heuristic is
+  suboptimal but not the main cause: the best NP recovers about two points at
+  batch 16, while at batch 128 every NP stays between -17.6% and -24.2%.  The
+  remaining gap is in the kernel.
+- On vLLM 0.28 the v7 path does not dispatch at all, so the 3.59x figure from
+  the 0.17 runs - which is relative to the project's own v7 kernel - cannot be
+  reproduced there and must not be compared with vendor numbers.
+
 ### Measured on C500 (vLLM 0.28, MACA 3.8.2.6)
 
 - With `PYTHONPATH` cleared, the entry point alone registered the backend in
