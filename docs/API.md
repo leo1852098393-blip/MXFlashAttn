@@ -90,13 +90,12 @@ policy = AdaptiveDispatchPolicy(
 )
 ```
 
-没有完成目标 C500 标定的本地 profile 必须保持 `calibrated=false`，不能直接
-作为运行时配置。完成标定的 profile 也不会自动启用，必须通过环境变量显式指定。
+本地阶段生成的 profile 必须保持 `calibrated=false`，不能直接作为生产配置。
 
-### C500 MMA decode profile
+### C500 MMA decode（v1.5 开发接口）
 
-`dev/v1.5.0` 增加了 C500 张量核 decode 原型。它是 vLLM 适配层的实验接口，
-默认关闭，不改变稳定 API：
+`dev/v1.5.0` 增加了 C500 MACA 张量核 decode 原型。它是实验接口，默认关闭，
+不改变 v1.4 稳定路径：
 
 ```bash
 export MXFA_MMA_DECODE=auto
@@ -105,22 +104,47 @@ export MXFA_MMA_PROFILE=/path/to/c500_mma_profile.json
 
 模式含义：
 
-- `0`、未设置：关闭 MMA，走既有 vendor/M1 回退链；
+- 未设置、`0`：关闭 MMA，走既有 vendor/M1 回退链；
 - `1`、`true`、`force`：强制尝试 MMA，`MXFA_MMA_SPLITS` 指定分片上限；
-- `auto`：只在 profile 中找到**完全相同**的 decode shape，且 MMA 相对 vendor
+- `auto`：只在 profile 中找到完全相同的 decode shape，且 MMA 相对 vendor
   至少快 5% 时启用，否则回退 vendor。
 
-profile 的 shape 包含 `batch_size`、`query_len`、`kv_len`、`head_dim` 和
-`gqa_ratio`。`auto` 不做邻近 shape 外推；`MXFA_MMA_SPLITS` 在 auto 模式下
-不会覆盖 profile 选择的分片数。当前 C500 标定覆盖 GQ=4/8 的 70 个 shape，
-实际保留 7 个 MMA 点，其他 shape 有意回退 vendor。
+profile shape 包含 `batch_size`、`query_len`、`kv_len`、`head_dim` 和
+`gqa_ratio`。`auto` 不做邻近 shape 外推；分片数以 profile 的
+`mma_splits` 为准。`scripts/merge_mma_profiles.py` 只合并不同的精确
+shape/backend 点，重复点或 C500/torch 环境不一致会直接失败。
 
-MMA 的输入契约是 C500、单 token decode、FP16 query/key/value、`head_dim` 为
-64 或 128，且 GQA 比例属于当前内核守卫范围。BF16、Prefill、GQ=7 和未标定
-shape 不进入该扩展；BF16 会安全回退 vendor。CUDA Graph 捕获期间，auto 会
-保守回退，force 模式也不会在 capture 中首次分配 split scratch。
+当前 C500 标定边界：
 
-dispatch 事件会写入：
+- FP16 输入和输出；
+- 单 token decode；
+- `head_dim` 为 64 或 128；
+- `gqa_ratio` 为 1、2、4、8，但已标定的公开候选点仍以 profile
+  实际内容为准；
+- BF16、Prefill、GQ=7、CUDA Graph auto capture 和未标定 shape 不进入
+  MMA 路径，安全回退 vendor。
+
+当前高轮数 C500 profile 只表示算子级标定结果，不会自动成为默认运行时配置：
+
+- HD=64：48 个 shape、100 轮复测，保留 28 个至少快 5% 的 MMA 点；
+- HD=128：70 个 shape、100 轮复测，保留 9 个至少快 5% 的 MMA 点；
+- 合并 profile：155 个精确 shape/backend 点，其中 37 个 MMA 点；
+- 两个 profile 的所有结果均 finite，最高绝对误差为 `2.4414e-4`；
+- HD=64 当前没有匹配的真实模型 checkpoint，不能写成 vLLM 模型级
+  E2E 加速；HD=128 也不能把算子级收益外推到未标定的 serving shape。
+
+复测数据和 profile 位于上层工作区 `02_evidence/`：
+
+```text
+c500_mma_hd64_recheck_20261024.json
+c500_mma_hd128_recheck_20261024.json
+c500_mma_profile_full_recheck_20261024.json
+```
+
+profile 通过环境变量显式指定时才会被读取；即便 `calibrated=true`，它仍是
+开发线实验配置，不能据此宣称跨硬件、全场景或默认路径加速。
+
+dispatch 事件会包含：
 
 ```json
 {
@@ -132,9 +156,9 @@ dispatch 事件会写入：
 }
 ```
 
-`integrations/vllm/smoke_generate.py` 同时输出 `candidate_dispatch_verified` 和
-`mma_dispatch_verified`。前者只说明候选桥接产生了 dispatch/fallback 证据，
-后者才表示日志中确实出现了成功的 MMA decode 事件。
+`integrations/vllm/smoke_generate.py` 中的 `mma_dispatch_verified` 才表示
+日志中确实出现了成功的 MMA decode 事件；`candidate_dispatch_verified`
+本身不能证明 MMA 命中。生成文本也不能替代内核级数值对照。
 
 ### Autograd（开发预览）
 

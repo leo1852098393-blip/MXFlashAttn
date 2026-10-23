@@ -186,7 +186,10 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
 
 ## 5.1 2026-10-24 交错扫参与 auto dispatch
 
-本轮在同一台 C500 上完成了交错基准和精确 shape profile：
+本轮先完成了 5 轮初筛，随后对 HD=64 和 HD=128 分别做了 100 轮复测。
+初筛只用于发现候选点，高轮数结果才用于当前 provisional profile。
+
+初筛在同一台 C500 上完成了交错基准和精确 shape profile：
 
 - 矩阵覆盖 `GQ={4,8}`、`batch={1,2,4,8,16,32,64}`、
   `KV={128,512,2048,4096,8192}`、`splits={1,2,4,8}`，共 70 个 shape，
@@ -210,6 +213,31 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
 对照和至少 5% 的实测收益；未知 shape、收益不足或 profile 无法加载时回退
 vendor，不做邻近点外推。`MXFA_MMA_SPLITS` 只影响 force 模式，auto 模式以
 profile 中的 `mma_splits` 为准。
+
+### 5.1.2 高轮数复测结果
+
+#### HD=64
+
+- 48 个 shape，100 轮；
+- 所有 vendor/MMA 输出 finite；
+- 最高绝对误差 `2.4414e-4`；
+- 28 个 shape 达到至少 5% 相对 vendor 收益；
+- 按 KV 长度统计，候选数量为 `KV=128: 12`、`512: 10`、`2048: 6`、
+  `4096: 0`；
+- 最佳点为 `GQ=2, batch=1, KV=128, split=4`，相对延迟下降约 `29.41%`。
+
+#### HD=128
+
+- 70 个 shape，100 轮；
+- 所有 vendor/MMA 输出 finite；
+- 最高绝对误差 `2.4414e-4`；
+- 9 个 shape 达到至少 5% 相对 vendor 收益，全部位于 `KV=128/512`；
+- 最佳点为 `GQ=4, batch=1, KV=128, split=8`，相对延迟下降约 `18.11%`。
+
+两个高轮数 profile 合并后得到 155 个精确 shape/backend 点，其中 37 个
+`mma_split_kv` 点。这个结果说明当前 MMA 原型的可用收益区间比初筛更窄：
+短 KV、低 batch 是主要交叉区，`KV>=2048` 的 HD=128 结果没有一个跨过
+5% 门槛。未标定 shape 仍必须回退 vendor。
 
 ### 5.1.1 vLLM 0.17 真实 FP16 命中
 
@@ -249,8 +277,8 @@ auto profile 命中和真实 vLLM 接线，不把生成文本当成逐位正确�
    **判据必须用内核级误差（第 3 节），不能用这段文本。**
 2. **MMA 仍是 FP16-only 原型**。BF16 不会进入 MMA 扩展，而是由 adapter
    回退 vendor；因此 BF16 已有安全行为，但没有 MMA 性能结论。
-3. **分片策略是拍的**。第 4 节的数据说明"最优 splits 依赖 batch 和 seq_len"，
-   auto profile 已覆盖本轮 70 个 shape，但未覆盖的 shape 仍然回退 vendor；
-   不能把 7 个 MMA 点外推到全矩阵。
+3. **分片策略是 shape-dependent 的**。第 4 节和高轮数复测都说明最优
+   `splits` 依赖 batch、KV 长度、GQA 和 head_dim；当前 auto profile 只接受
+   155 个精确标定点，不能外推到全矩阵。
 4. **prefill 仍由 vendor 处理**。MMA 只接管单 token decode，不能据此宣称
    Prefill 加速。

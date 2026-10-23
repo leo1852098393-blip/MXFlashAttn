@@ -10,15 +10,19 @@ def sweep_case(*, gq=4, batch=1, seqlen=128, vendor_ms=1.0, variants=None):
         "seqlen": seqlen,
         "head_dim": 128,
         "quality": {"vendor": {"all_finite": True}},
-        "variants": variants or [
-            {
-                "splits": 4,
-                "mma_ms": 0.8,
-                "vendor_ms": vendor_ms,
-                "quality": {"all_finite": True},
-                "sample_count": 5,
-            }
-        ],
+        "variants": (
+            variants
+            if variants is not None
+            else [
+                {
+                    "splits": 4,
+                    "mma_ms": 0.8,
+                    "vendor_ms": vendor_ms,
+                    "quality": {"all_finite": True},
+                    "sample_count": 5,
+                }
+            ]
+        ),
     }
 
 
@@ -109,14 +113,7 @@ def test_build_profile_drops_mma_below_improvement_margin():
             {
                 "kind": "mma_split_sweep_interleaved",
                 "status": "ok",
-                "cases": [{
-                    "gq": 4,
-                    "batch": 1,
-                    "seqlen": 128,
-                    "head_dim": 128,
-                    "quality": {"vendor": {"all_finite": True}},
-                    "variants": [],
-                }],
+                "cases": [sweep_case(variants=[])],
             },
             "missing vendor latency",
         ),

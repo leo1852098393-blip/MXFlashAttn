@@ -394,18 +394,47 @@ batch=1/S=2048 1.28x，batch=16/S=2048 3.84x。原型首次在 C500 上追平官
 细节见 `docs/V1_5_MMA_KV_SPLIT.md`，证据见上层工作区
 `02_evidence/c500_mma_split_20261023/`。
 
-## v1.5.0 张量核 KV split 标定与 auto dispatch（2026-10-24）
+### 张量核 HD=64/128 扩展与高轮数 profile（2026-10-24）
 
-- ✅ 完成 C500 交错扫参：70 个 shape、5 轮、GQ=4/8、batch=1..64、
-  KV=128..8192、splits=1/2/4/8；所有输出 finite，最大绝对误差
-  `2.4414e-4`。
-- ✅ 生成 schema 2 profile：70 个 vendor 对照点、7 个满足至少 5% 收益门槛的
-  `mma_split_kv` 点；auto dispatch 只做精确 shape 匹配，不外推。
-- ✅ 完成 MMA 分片接线的 BF16 guard、CUDA Graph scratch guard 和 GQ=7 明确拒绝。
-- ✅ C500 vLLM 0.17 / Qwen3-4B / FP16 真实生成命中 auto profile：127 prompt
-  tokens、`max_tokens=2`，decode 记录 36 次
-  `mma_split_decode`、`selection=profile_exact_shape_match`、
-  `kv_splits=4`；prefill 按设计走 vendor。
-- ✅ `smoke_generate.py` 新增 `mma_dispatch_verified`，避免把 vendor fallback
-  的 `candidate_dispatch_verified` 误读为 MMA 命中。
-- ⏳ 该分支仍是本地 v1.5.0 开发线；未推送、未宣称跨硬件或全场景加速。
+- ✅ HD=64 完成 C500 真实扫参：`GQ={1,2,4,8}`、`batch={1,2,4}`、
+  `KV={128,512,2048,4096}`、`splits={1,2,4,8}`，共 48 个 shape，
+  100 轮复测；所有输出 finite，最高绝对误差为 `2.4414e-4`。
+- ✅ HD=64 高轮数复测保留 28 个达到至少 5% 相对 vendor 收益的 MMA 点。
+  最好点为 `GQ=2, batch=1, KV=128, split=4`，相对延迟下降约
+  `29.41%`；按 KV 长度统计，`KV=128/512/2048/4096` 分别有
+  `12/10/6/0` 个候选点。
+- ✅ HD=128 完成同矩阵规模的 C500 100 轮复测：70 个 shape，
+  所有输出 finite，最高绝对误差为 `2.4414e-4`；保留 9 个达到至少
+  5% 收益的 MMA 点，全部位于 `KV=128/512`，没有把长 KV 的噪声收益
+  写进 profile。
+- ✅ 生成高轮数精确 profile：HD=64 为 48 个 vendor 点和 28 个 MMA 点，
+  HD=128 为 70 个 vendor 点和 9 个 MMA 点；两者合并为
+  `155` 个精确 shape/backend 点，其中 `37` 个 MMA 点。
+- ✅ `scripts/build_mma_profile.py` 与 `scripts/merge_mma_profiles.py`
+  已通过本地测试；合并脚本拒绝环境不一致和重复 shape/backend 点，
+  不做邻近 shape 外推。
+- ⚠️ 这些 profile 是 C500 算子级实验配置，不是默认发布配置。HD=64
+  没有匹配的真实模型 checkpoint，因此不能称为 vLLM 模型级 E2E 加速；
+  HD=128 也只有 `GQ=4/8` 的真实 vLLM auto-profile 命中证据。
+
+复现工具：
+
+```bash
+python scripts/build_mma_profile.py \
+  --input ../02_evidence/c500_mma_hd64_recheck_20261024.json \
+  --output ../02_evidence/c500_mma_profile_hd64_recheck_20261024.json
+
+python scripts/build_mma_profile.py \
+  --input ../02_evidence/c500_mma_hd128_recheck_20261024.json \
+  --output ../02_evidence/c500_mma_profile_hd128_recheck_20261024.json
+
+python scripts/merge_mma_profiles.py \
+  --input ../02_evidence/c500_mma_profile_hd64_recheck_20261024.json \
+         ../02_evidence/c500_mma_profile_hd128_recheck_20261024.json \
+  --output ../02_evidence/c500_mma_profile_full_recheck_20261024.json
+```
+
+研究到实验的映射见 `docs/V1_5_RESEARCH_20261024.md`。下一轮优先测量
+split/combine 的独立成本、`NWARP=1/2` 的短 KV 交叉点、双缓冲预取深度
+以及 HD=64 的专用 dispatch；任何变体都必须同时通过 finite、误差、重复性
+和 vendor 对照门槛后，才能进入 profile。
