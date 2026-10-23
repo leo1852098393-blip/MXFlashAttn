@@ -122,3 +122,76 @@ Split-KV decode 已在真实 Qwen3-4B/8B vLLM 生成链路复现；Prefill proto
 
 原始日志和 dispatch 文件位于本地忽略目录
 `artifacts/c500_vllm017_20261023/`；M1 correctness JSON 与日志也保存在该目录。
+
+## vLLM 0.28 适配与跨进程注册修复（2026-10-23，C500 实测）
+
+### 根因：10-23 的 dispatch=0 是交付机制问题，不是注册逻辑问题
+
+`AsyncLLMEngine` 用 **spawn** 拉起 EngineCore 子进程。spawn 会重新 import
+`__main__`，但 `if __name__ == "__main__":` 守卫块在子进程**不执行**；项目此前的
+注册调用写在 `run_c500_streaming_ttft.py` 的 `_run()` 函数体内，因此 EngineCore
+进程永远拿不到注册，回落到 MetaX vendor backend，`m1_split_decode` 计数为 0，而
+harness 仍然报告 `registered=true`。
+
+`sitecustomize.py` 无法兜底：CPython 只在解释器启动的 `site` 阶段按 `PYTHONPATH`
+查找 `sitecustomize`，而启动脚本原先只在运行时做 `sys.path.insert`（太晚）。
+
+本地 mock 测试（`tests/test_vllm_backend_selection.py`，14 项，无 GPU / 无 vLLM）
+证明**注册包装逻辑本身是正确的**：只要注册在解析进程里执行，选定路径、自动选择
+路径、MetaX 重新注册之后，解析到的实现类都是 `MXFlashAttnImpl`；而且
+`get_impl_cls` patch 是承重路径——即使 class-path override 被彻底夺走仍能命中。
+
+### 修复
+
+- 新增 `integrations/vllm/plugin.py` 与 `pyproject.toml` 中的
+  `vllm.general_plugins` entry point。vLLM 在**每个**自己创建的进程里加载该组
+  （`vllm/v1/engine/core.py`、`vllm/v1/worker/worker_base.py` 均调用
+  `load_general_plugins()`），与沐曦自己的 platform plugin 同一机制。
+- `integrations/vllm/backend.py` 改为分步骤报告，任一步失败即 `registered=false`，
+  并在注册完成后自检 `get_impl_cls` 是否真的解析到 `MXFlashAttnImpl`。
+- `integrations/vllm/compat.py` 将 vLLM 0.28 列为 supported。
+- `scripts/run_c500_streaming_ttft.py` 改用 `AsyncLLM`（0.28 重命名了类名，
+  `AsyncLLMEngine` 仅作别名），baseline 分支显式关闭插件注册以保证走 vendor 路径，
+  并导出 `PYTHONPATH` 以便未安装的 checkout 也能覆盖 worker。
+- `sitecustomize.py` 与插件入口采用同一套开关（`MXFLASHATTN_DISABLE_AUTOREGISTER`、
+  `MXFLASHATTN_AUTOREGISTER=0`）。
+
+### C500 0.28 实测（`PYTHONPATH` 清空，只靠 entry point）
+
+环境：MetaX C500 64 GiB，MACA 3.8.2.6，驱动 3.9.35，vLLM 0.28.0，
+vllm-metax 0.28.0+g666b8f.d20260929.maca3.8.2.401.torch2.10.0，
+torch 2.10.0+metax3.8.2.2，flash-attn 2.6.3。
+
+| 证据 | 结果 |
+|---|---|
+| entry point 注册日志 | 父进程与 EngineCore **两个进程都注册成功** |
+| `impl_constructed` | 28 次，位于 EngineCore 进程 |
+| dispatch | 9 × `m1_split_decode`（`paged_decode_split_strided`） |
+| harness 自带 gate | `m1_split_dispatch_verified: true` |
+| TTFT | median 72.86 ms，p95 72.93 ms，p99 72.94 ms（4 请求，batch 4，16 token） |
+| baseline 对照 | `kernel_variant: vendor_baseline`，dispatch 0，插件未注册 |
+| 同步 `LLM` 路径 | 28 × `m1_split_decode` + 56 × `vendor_direct` |
+
+### 0.28 上的性能结论（必须如实记录）
+
+同一 workload（`IndexTTS-2/qwen0.6bemo4-merge`，batch 4，16 token，
+max_model_len 2048，禁用 async scheduling）：
+
+| 路径 | 吞吐 | TTFT p95 |
+|---|---|---|
+| baseline（MetaX vendor） | **197.81 tok/s** | **51.80 ms** |
+| candidate（M1 split-KV） | 147.25 tok/s | 72.94 ms |
+
+**在这个形状上 M1 落后于 vendor 约 25%。** 这与 10-22 成对内核测试的结论一致
+（短上下文窄 crossover，中长上下文与较大 batch 下明显落后 vendor）。0.17 上的
+3.59× 是相对**项目自有 v7 内核**，不是相对 vendor，两者不可混用。
+
+⚠️ 0.28 上尚未跑完整的 batch × seqlen 矩阵，以上只是一个形状的点，不能外推。
+证据：`02_evidence/c500_v28_20261023/`。
+
+### 0.28 上仍未完成
+
+- 完整 batch × 序列长度矩阵与 0.17 的 vendor 对照
+- 固定 batch 的 token-id 等价对照
+- 0.17 上用同一修复复跑流式 smoke（当前修复只在 0.28 上验证过）
+- vLLM 0.30 兼容

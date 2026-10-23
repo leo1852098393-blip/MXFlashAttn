@@ -1,7 +1,7 @@
 # MXFlashAttn
 
 > **Status (2026-10-17): v1.4.0 C500 release candidate.** Operator tests, real
-> vLLM 0.17.0 generation, dispatch, fallback, and near-16K long-context
+> vLLM generation, dispatch, fallback, and near-16K long-context
 > regression have completed on C500. Production acceleration remains limited to
 > the M1 split-KV decode path; no production prefill speedup is claimed.
 >
@@ -81,11 +81,27 @@ throughput number.** A count of 0 means the kernel was never dispatched.
 mxflashattn/       Python API, validation, reference and dispatch
 csrc/mxmac/        C++/ATen bring-up extension (naive O(n^2), correctness baseline only)
 csrc_native/       in-house M1 split-KV decode kernel + v7 kernel + bench/test/build
-integrations/vllm/ vLLM 0.17.0 bridge, decoder adapter and preflight
+integrations/vllm/ vLLM 0.17.0 / 0.28.0 bridge, decoder adapter and preflight
 benchmarks/        fixed-config fair matrix runner and reporting
 docs/gate4/        Gate 4 technical reports (raw instance logs stay local)
 tests/             CPU/reference and C500-conditional tests
 ```
+
+## vLLM plugin delivery
+
+The plugin is published through the `vllm.general_plugins` entry point, and
+vLLM loads that group in every process it creates - including the worker that
+spawns the EngineCore, which is where the attention backend is actually
+resolved.
+
+```bash
+pip install -e .          # registers the vllm.general_plugins entry point
+```
+
+Without installing the package, export `PYTHONPATH=<repository root>` so that
+the spawned worker can resolve `sitecustomize.py`: CPython only looks for it
+during the interpreter's `site` initialisation phase, so adding the repository
+to `sys.path` at runtime is too late.
 
 ## Known limitations
 

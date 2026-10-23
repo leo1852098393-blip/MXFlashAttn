@@ -1,7 +1,8 @@
 # MXFlashAttn
 
 > **状态（2026-10-17）：v1.4.0 C500 发布候选版本。**
-> 已完成 C500 上的算子、真实 vLLM 0.17.0 生成、dispatch、回退和近 16K 长上下文回归；
+> 已完成 C500 上的算子、真实 vLLM 生成、dispatch、回退和近 16K 长上下文回归；
+> 已验证 vLLM 0.17.0 与 0.28.0 两个契约；
 > 生产加速范围仍限定为 M1 Split-KV Decode，不宣称 Prefill 生产加速。
 >
 > **项目边界：**这是面向 MXMACA/MetaX C500 的专项适配与 decode 优化工程，
@@ -87,7 +88,7 @@ python csrc_native/bench_e2e.py --model /path/to/Qwen3-4B --batches 128 64 --max
 | M1 不支持的 GQA 比率（历史验证 GQ=5/7） | 不进入 M1；由上层回退，未验证比率不作支持承诺 |
 | vLLM 中 head_dim > 128 | 不进入 M1；official split 回退原始 MetaX/vendor 路径 |
 | 直接调用 MXFlashAttn 公共 API 的 head_dim > 128 | 显式 `ValueError`，不静默计算 |
-| 自研 split-KV decode kernel（M1） | C500 已验证，vLLM 0.17.0 接线 |
+| 自研 split-KV decode kernel（M1） | C500 已验证，vLLM 0.17.0 / 0.28.0 接线 |
 | dense / varlen / paged KV cache | API 已实现；paged KV append 已在 C500 验证 |
 | dispatch 后端 | `m1_split_decode`（M1）→ `native_decode`（v7）→ `vendor_direct` → `reference` |
 | PyTorch reference fallback | 需显式设置 `MXFLASHATTN_ALLOW_FALLBACK=1`，不会静默切换 |
@@ -103,7 +104,7 @@ python csrc_native/bench_e2e.py --model /path/to/Qwen3-4B --batches 128 64 --max
 mxflashattn/       Python API、校验、reference 与 dispatch
 csrc/mxmac/        C++/ATen bring-up 扩展（朴素 O(n^2) 实现，正确性对照路径）
 csrc_native/       自研 M1 split-KV decode 内核 + v7 内核 + 基准/测试/构建脚本
-integrations/vllm/ vLLM 0.17.0 适配桥接、decoder adapter 与 preflight
+integrations/vllm/ vLLM 0.17.0 / 0.28.0 适配桥接、decoder adapter 与 preflight
 benchmarks/        固定配置、公平矩阵运行器和报告工具
 scripts/           C500 实例运维与 E2E 复现脚本（模型暂存、形状扫描、各模型 E2E 编排）
 docs/gate4/        Gate 4 技术报告（原始实例日志保留在本地工作空间）
@@ -182,6 +183,16 @@ python benchmarks/fair_report.py artifacts/fair-matrix-c500.json \
 ![C500 benchmark summary](docs/results/c500-speedup-summary.png)
 
 ## vLLM 集成
+
+**安装即注册**：项目通过 `vllm.general_plugins` entry point 交付插件，vLLM 会在
+**每一个**自己创建的进程里加载它（包括拉起 EngineCore 的 worker 进程）。
+
+```bash
+pip install -e .          # 注册 vllm.general_plugins entry point
+```
+
+不安装时，请让启动器导出 `PYTHONPATH=<仓库根>`，使 worker 进程能解析到
+`sitecustomize.py`——CPython 只在解释器启动的 `site` 阶段按 `PYTHONPATH` 查找它。
 
 `integrations/vllm/vllm_plugin.py` 注册 MXFlashAttn backend。v1.3.0 起该插件在
 `MXFA_M1_DECODE=1` 时把 paged decode 派发给 M1 内核，不支持的形状自动落回 v7，

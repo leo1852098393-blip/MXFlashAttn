@@ -1,5 +1,51 @@
 # CHANGELOG
 
+## v1.5.0-dev (2026-10-23) - vLLM 0.28 adaptation and cross-process registration
+
+### Fixed
+
+- The attention backend is now delivered to the process that actually
+  resolves it.  `AsyncLLMEngine` spawns the EngineCore as a separate
+  interpreter; a registration performed inside a function body (or inside a
+  script's `__main__` guard) was never re-executed there, so the worker kept
+  the MetaX vendor implementation while the harness still reported
+  `registered=true`.  The plugin is now published through the
+  `vllm.general_plugins` entry point, which vLLM loads in every process it
+  creates.
+- `register_vllm_v1_backend()` reports every step separately and only claims
+  `registered=true` when all of them succeeded.  The MetaX compatibility layer
+  no longer swallows failures, and the function self-checks that
+  `get_impl_cls` resolves to `MXFlashAttnImpl`.
+
+### Added
+
+- `integrations/vllm/plugin.py` and the `vllm.general_plugins` entry point in
+  `pyproject.toml`.
+- `tests/test_vllm_backend_selection.py` - 14 CPU-only cases that rebuild the
+  vLLM v0.17 registry and the MetaX platform selector faithfully and assert
+  the resolved implementation class.  No GPU, no vLLM install, no network.
+
+### Changed
+
+- vLLM 0.28 is classified as supported; the streaming harness uses
+  `AsyncLLM` when it exists and keeps a baseline run on the vendor path.
+- The C500 launchers export `PYTHONPATH` so that an uninstalled checkout still
+  reaches the spawned worker through `sitecustomize`.
+
+### Measured on C500 (vLLM 0.28, MACA 3.8.2.6)
+
+- With `PYTHONPATH` cleared, the entry point alone registered the backend in
+  both the parent and the EngineCore: 28 `impl_constructed` events in the
+  worker and 9 `m1_split_decode` dispatches through the project's own
+  streaming harness, which now reports `m1_split_dispatch_verified: true`.
+- At one shape (batch 4, 16 tokens, 0.6B merged model) the M1 candidate
+  reached 147.25 tok/s against 197.81 tok/s for the MetaX vendor baseline, and
+  TTFT p95 72.94 ms against 51.80 ms.  **M1 is behind the vendor path at this
+  shape**; a full batch x sequence-length matrix on 0.28 is still outstanding.
+  The 3.59x figure from the 0.17 runs is relative to the project's own v7
+  kernel and must not be compared with vendor numbers.
+
+
 ## v1.4.1 (2026-10-17) - PyPI packaging revision
 
 - Added a dedicated PyPI landing page focused on installation, API usage, C500
