@@ -371,3 +371,25 @@ shuffle 归约），官方内核用张量核（MMA）算 QK^T，跨 lane 归约�
 **我们自己的 M1 split 内核没有被选中**（dispatch 事件是 `native_decode` 而不是
 `m1_split_decode`），只有 FLASH_ATTN 档才派发 M1。这是插件 dispatch 策略与 vLLM
 backend 选择耦合导致的问题，需单独定位。
+
+### 张量核 KV 分片：缺陷根因已定位并修复（2026-10-23 续）
+
+上一轮留的"per-split 最大值不可复现"已经查清，根因是**一行越界写**：
+`mma_decode_kernel.cpp` 发布每分片的 softmax 统计量时用的是
+`if (lp != nullptr && lane < 16)`，而 `cq` 取 0..15、`GQ` 只有 {1,2,4,8}，
+`cq >= GQ` 的 lane（其 Q 片段被清零，统计量恒为 `m=0, l=256`）
+会把 `lp[cq*4]` 写到**下一个 slot** 的开头；slot 之间的并发写构成竞态，
+所以**每次运行被破坏的 slot 集合都不同**。最后一个 slot 的越界还会越过
+整个 scratch 张量末尾。
+
+修复两处：发布统计量加 `cq < GQ` 守卫；分片范围用 `tile_hi` 而不是 `ntiles`
+（后者会让分片重复计算属于下一个分片的 tile）。
+
+修复后：8 个 slot 的 per-split (m, l) 全部精确，合并输出对 fp32 参考的误差
+从 **2.99e-2 降到 6.81e-5**（与不分片路径的 6.10e-5 同量级）。
+
+性能（`NWARP=2 + splits=8`）：batch=1/S=512 **1.00x vendor（持平）**，
+batch=1/S=2048 1.28x，batch=16/S=2048 3.84x。原型首次在 C500 上追平官方内核。
+接线：`MXFA_MMA_SPLITS` 环境变量（默认关闭），`MXFA_NWARP` 默认 2。
+细节见 `docs/V1_5_MMA_KV_SPLIT.md`，证据见上层工作区
+`02_evidence/c500_mma_split_20261023/`。

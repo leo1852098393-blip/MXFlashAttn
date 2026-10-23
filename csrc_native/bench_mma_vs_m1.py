@@ -31,6 +31,7 @@ def main():
     ap.add_argument("--nparts", type=int, default=4)
     ap.add_argument("--rounds", type=int, default=10)
     ap.add_argument("--mma-so", default="mxmmadec.so")
+    ap.add_argument("--splits", type=int, default=1)
     args = ap.parse_args()
 
     mma = load("mxmmadec", args.mma_so)
@@ -59,11 +60,19 @@ def main():
                 sl = torch.full((batch,), seqlen, device="cuda", dtype=torch.int32)
                 o = torch.zeros(batch, hq, d, device="cuda", dtype=torch.float16)
 
+                splits = max(1, args.splits)
+                o_scratch = torch.zeros(splits, batch, hkv, gq, d, device="cuda", dtype=torch.float32)
+                lse_scratch = torch.zeros(splits, batch, hkv, gq, 4, device="cuda", dtype=torch.float32)
+
                 def run_mma():
                     mma.decode(q.data_ptr(), k.data_ptr(), v.data_ptr(), o.data_ptr(),
                                batch, seqlen, hq, hkv, d, gq, scale, 5,
                                bt.data_ptr(), sl.data_ptr(), args.page_size,
-                               bt.stride(0), stream)
+                               bt.stride(0), 0, splits,
+                               o_scratch.data_ptr(), lse_scratch.data_ptr(), stream)
+                    if splits > 1:
+                        mma.combine(o_scratch.data_ptr(), lse_scratch.data_ptr(),
+                                    o.data_ptr(), batch, hkv, gq, d, splits, stream)
                     return o
 
                 def run_m1():
@@ -105,7 +114,8 @@ def main():
                         samples[name].append(s0.elapsed_time(s1))
                 case = {"gq": gq, "batch": batch, "seqlen": seqlen, "kv_heads": hkv,
                         "q_heads": hq, "page_size": args.page_size,
-                        "nparts": args.nparts, "quality": quality}
+                        "nparts": args.nparts, "mma_splits": splits,
+                        "quality": quality}
                 for name in arms:
                     case[name + "_ms"] = statistics.median(samples[name])
                 case["mma_over_vendor"] = case["mma_ms"] / case["vendor_ms"]

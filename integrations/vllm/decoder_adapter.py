@@ -64,6 +64,39 @@ def _load_m1_extension():
     return _m1_extension
 
 
+_MMA_SPLIT_SCRATCH = {}
+
+
+def _mma_split_count(batch, kv_heads, cache_seqlens):
+    """How many key slices one sequence is cut into.
+
+    The tensor-core prototype gets its parallelism from the CTA count, so a
+    single sequence is cut into ``splits`` slices that are merged afterwards.
+    The operator opts in with MXFA_MMA_SPLITS; 0 or 1 keeps the old
+    single-slice path.
+    """
+    limit = int(os.getenv("MXFA_MMA_SPLITS", "0") or 0)
+    if limit <= 1:
+        return 1
+    max_seq = int(cache_seqlens.max().item())
+    tiles = max(1, (max_seq + 15) // 16)
+    return max(1, min(limit, tiles))
+
+
+def _mma_split_scratch(splits, batch, kv_heads, gqa, head_dim, device):
+    """Reusable scratch for the per-slice partial results."""
+    key = (splits, batch, kv_heads, gqa, head_dim, str(device))
+    cached = _MMA_SPLIT_SCRATCH.get(key)
+    if cached is None:
+        o_scratch = torch.zeros((splits, batch, kv_heads, gqa, head_dim),
+                                dtype=torch.float32, device=device)
+        lse_scratch = torch.zeros((splits, batch, kv_heads, gqa, 4),
+                                  dtype=torch.float32, device=device)
+        cached = (o_scratch, lse_scratch)
+        _MMA_SPLIT_SCRATCH[key] = cached
+    return cached[0].data_ptr(), cached[1].data_ptr()
+
+
 def _try_mma_split_decode(
        query: torch.Tensor,
        key_cache: torch.Tensor,
@@ -109,19 +142,29 @@ def _try_mma_split_decode(
            stream = torch.cuda.current_stream().cuda_stream
            output = torch.empty((batch, q_heads, head_dim),
                                 dtype=query.dtype, device=query.device)
+           splits = _mma_split_count(batch, kv_heads, cache_seqlens)
+           o_scratch = lse_scratch = 0
+           if splits > 1:
+               o_scratch, lse_scratch = _mma_split_scratch(
+                   splits, batch, kv_heads, gqa, head_dim, query.device)
            extension.decode(
                query.data_ptr(), key_cache.data_ptr(), value_cache.data_ptr(),
                output.data_ptr(), batch,
                int(key_cache.shape[0]) * int(key_cache.shape[1]),
                q_heads, kv_heads, head_dim, gqa, float(softmax_scale), 5,
                block_table.data_ptr(), cache_seqlens.data_ptr(),
-               int(key_cache.shape[1]), int(block_table.stride(0)), stream,
+               int(key_cache.shape[1]), int(block_table.stride(0)),
+               0, splits, o_scratch, lse_scratch, stream,
            )
+           if splits > 1:
+               extension.combine(o_scratch, lse_scratch, output.data_ptr(),
+                                 batch, kv_heads, gqa, head_dim, splits, stream)
            from integrations.vllm.backend import _record_event
            _record_event({
                "path": "mma_split_decode",
                "operation": "mma_decode_paged",
                "fallback": "false",
+               "kv_splits": splits,
            })
            from mxflashattn.dispatch import set_last_dispatch_info
            set_last_dispatch_info("mma_split_decode", "mma_decode_paged")

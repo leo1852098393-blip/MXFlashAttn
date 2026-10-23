@@ -8,9 +8,13 @@ MXCC=/opt/maca/mxgpu_llvm/bin/mxcc
 SUFFIX=${1:-}
 shift || true
 EXTRA="$@"
+# Two warps per CTA is the fastest measured configuration: it removes the
+# memory-parallelism gap of the single-warp CTA without changing the
+# numerical contract (see docs/V1_5_MMA_DECODE_PROTOTYPE.md).
+NWARP=${MXFA_NWARP:-2}
 cd "$SRC" || exit 1
 OUT=mxmmadec$SUFFIX.so
-"$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 $EXTRA \
+"$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 $EXTRA -DMXFA_NWARP=$NWARP \
     -c mma_decode_kernel.cpp -o mma_decode_kernel$SUFFIX.o 2>&1 | grep -iE "error" | head -10
 "$MXCC" -fPIC -O2 -std=c++17 -c mma_decode_binding.cpp -o mma_decode_binding$SUFFIX.o \
   -I/opt/conda/lib/python3.10/site-packages/torch/include \

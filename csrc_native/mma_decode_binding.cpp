@@ -1,22 +1,49 @@
 // mma decode binding
 #include <torch/extension.h>
+#include <stdexcept>
 
 extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      void *O, int B, int S, int Hq, int Hkv,
                                      int D, int gq, float scale, int stage,
                                      const void *block_table, const void *seqlens,
-                                     int page_size, int bt_stride, void *stream);
+                                     int page_size, int bt_stride,
+                                     int split_id, int num_splits,
+                                     const void *o_scratch, const void *lse_scratch,
+                                     void *stream);
+
+extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
+                                void *O, int B, int Hkv, int GQ, int D,
+                                int num_splits, void *stream);
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, mxmmadec) {
   mxmmadec.def("decode", [](int64_t Q, int64_t K, int64_t V, int64_t O,
                             int64_t B, int64_t S, int64_t Hq, int64_t Hkv,
                             int64_t D, int64_t gq, double scale, int64_t stage,
                             int64_t block_table, int64_t seqlens,
-                            int64_t page_size, int64_t bt_stride, int64_t stream) {
+                            int64_t page_size, int64_t bt_stride,
+                            int64_t split_id, int64_t num_splits,
+                            int64_t o_scratch, int64_t lse_scratch,
+                            int64_t stream) {
+    if (num_splits > 1 && (o_scratch == 0 || lse_scratch == 0)) {
+      throw std::runtime_error(
+          "num_splits > 1 needs the partial-result scratch buffers");
+    }
     mma_decode_dispatch((const void *)Q, (const void *)K, (const void *)V,
                         (void *)O, (int)B, (int)S, (int)Hq, (int)Hkv,
                         (int)D, (int)gq, (float)scale, (int)stage,
                         (const void *)block_table, (const void *)seqlens,
-                        (int)page_size, (int)bt_stride, (void *)stream);
+                        (int)page_size, (int)bt_stride, (int)split_id,
+                        (int)num_splits, (const void *)o_scratch,
+                        (const void *)lse_scratch, (void *)stream);
+  });
+  mxmmadec.def("combine", [](int64_t o_scratch, int64_t lse_scratch, int64_t O,
+                             int64_t B, int64_t Hkv, int64_t GQ, int64_t D,
+                             int64_t num_splits, int64_t stream) {
+    if (num_splits < 1) {
+      throw std::runtime_error("num_splits must be at least 1");
+    }
+    mma_combine_run((const void *)o_scratch, (const void *)lse_scratch,
+                    (void *)O, (int)B, (int)Hkv, (int)GQ, (int)D, (int)num_splits,
+                    (void *)stream);
   });
 }
