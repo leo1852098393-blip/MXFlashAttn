@@ -1,0 +1,318 @@
+/**
+ * mma_decode_kernel.cpp — tensor-core (MACA 16x16x16) decode prototype.
+ *
+ * Contract (measured on C500 with mma1_probe):
+ *   builtin_mma(X, Y, C) -> D[m = 4*(tid>>4) + j][n = tid&15] += X[k][m] * Y[k][n]
+ *   where X and Y are row-major 16x16 matrices and thread tid loads
+ *   X[4*(tid>>4)+v][tid&15] (v = 0..3) into reg0={v0,v1}, reg1={v2,v3}.
+ *
+ * Algorithm (one CTA per (batch, kv_head), 64 threads = one MACA warp):
+ *   QK: D[key][query] = sum_d K[key][d] * Q[query][d]
+ *        -> X[d][key] = K[key][d] (X = K^T), Y[d][query] = Q[query][d] (Y = Q^T)
+ *   PV: D[dim][query] = sum_key V[key][dim] * P[query][key]
+ *        -> X[key][dim] = V[key][dim] (X = V), Y[key][query] = P[query][key] (Y = P^T)
+ *
+ * Properties that make this cheap on GQA:
+ *   * the accumulator holds 4 consecutive KEYS of one query head, so the
+ *     softmax reduction over keys is thread-local;
+ *   * the exponent reference (the running maximum) is shared by the four
+ *     threads that own those keys, because the PV MMA sums the 16 keys inside
+ *     the tensor core -- a per-thread maximum would scale different keys by
+ *     different factors;
+ *   * the next key tile's global loads are issued before the current tile's
+ *     math, so the HBM latency is hidden.
+ *
+ * The GQA cost: a 16x16 MMA tile can only carry the query heads of one KV
+ * head, so only GQ/16 of the tile is useful.
+ */
+#include <mc_runtime.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+using V2 = __NATIVE_VECTOR__(2, uint32_t);
+typedef __NATIVE_VECTOR__(4, int) V4;
+
+__device__ __forceinline__ uint32_t pk2(uint16_t lo, uint16_t hi) {
+  return (uint32_t)lo | ((uint32_t)hi << 16);
+}
+__device__ __forceinline__ float fast_h2f(unsigned short h) {
+  unsigned int bits = ((unsigned int)(h & 0x8000u)) << 16;
+  unsigned int expv = (h >> 10) & 0x1Fu;
+  bits |= ((expv + 112u) << 23) | ((unsigned int)(h & 0x3FFu) << 13);
+  float f; memcpy(&f, &bits, 4); return expv ? f : 0.f;
+}
+__device__ __forceinline__ unsigned short fast_f2h(float f) {
+  unsigned int x; memcpy(&x, &f, 4);
+  unsigned int sign = (x >> 16) & 0x8000u;
+  int e = (int)((x >> 23) & 0xFFu) - 127 + 15;
+  unsigned int man = x & 0x7FFFFFu;
+  if (((x >> 23) & 0xFFu) == 0xFF)
+    return (unsigned short)(sign | 0x7C00u | (man ? 0x200u : 0u));
+  if (e >= 31) return (unsigned short)(sign | 0x7C00u);
+  if (e <= 0) {
+    if (e < -10) return (unsigned short)sign;
+    man |= 0x800000u;
+    int sh = 14 - e;
+    unsigned int m = man >> sh;
+    unsigned int rem = man & ((1u << sh) - 1u);
+    unsigned int half = 1u << (sh - 1);
+    if (rem > half || (rem == half && (man & 1u))) m++;
+    return (unsigned short)(sign | m);
+  }
+  unsigned int m = man >> 13;
+  unsigned int rem = man & 0x1FFFu;
+  if (rem > 0x1000u || (rem == 0x1000u && (man & 1u))) m++;
+  if (m == 0x400u) { m = 0; e++; if (e >= 31) return (unsigned short)(sign | 0x7C00u); }
+  return (unsigned short)(sign | ((unsigned int)e << 10) | m);
+}
+
+#define FULL_MASK64 ((unsigned long long)-1)
+
+template <int D, int GQ>
+__global__ __launch_bounds__(64) void mma_decode_kernel(
+    const uint16_t *__restrict__ Q, const uint16_t *__restrict__ K,
+    const uint16_t *__restrict__ V, uint16_t *__restrict__ O,
+    int S, int Hq, int Hkv, float scale, int stage) {
+  constexpr int KT = 16;             /* key tile                                 */
+  constexpr int DT = D / 16;         /* dim tiles                                */
+  constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no bank clash) */
+  constexpr int VPR = 8;             /* halves per 16B load                      */
+  constexpr int VPT = D / VPR;       /* 16B chunks per key row                   */
+  constexpr int NLD = KT * VPT / 64; /* 16B loads per thread per tile            */
+
+  const int tid = threadIdx.x;       /* 0..63                                    */
+  const int q4 = tid >> 4;           /* 0..3   -> the 4 MMA rows the thread owns */
+  const int cq = tid & 15;           /* 0..15  -> the query slot inside the tile */
+  const int bid = blockIdx.x;
+  const int kvh = blockIdx.y;
+  const int qbase = kvh * GQ;
+
+  extern __shared__ uint16_t smem[];
+  uint16_t *sK = smem;                        /* [2][KT][STRIDE] keys,   natural */
+  uint16_t *sV = sK + 2 * KT * STRIDE;        /* [2][KT][STRIDE] values, natural */
+  uint16_t *sQ = sV + 2 * KT * STRIDE;        /* [16][STRIDE]    queries,natural */
+
+  /* ---- load Q (once) ---- */
+  if (stage >= 1) {
+    const uint16_t *qsrc = Q + (size_t)bid * Hq * D + (size_t)qbase * D;
+    for (int i = tid; i < 16 * D; i += 64) {
+      int row = i / D, col = i - row * D;
+      /* rows >= GQ belong to query slots that do not exist: zero them so the
+       * MMA never reads uninitialised shared memory. */
+      sQ[row * STRIDE + col] = (row < GQ) ? qsrc[(size_t)row * D + col] : (uint16_t)0;
+    }
+  }
+  __syncthreads();
+
+  /* ---- Q fragments stay in registers for the whole sequence ---- */
+  V2 qfrag[DT];
+#pragma unroll
+  for (int dt = 0; dt < DT; ++dt) {
+    uint16_t yv[4];
+#pragma unroll
+    for (int v = 0; v < 4; ++v) yv[v] = sQ[cq * STRIDE + dt * 16 + 4 * q4 + v];
+    qfrag[dt] = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
+  }
+
+  float acc_o[DT][4];
+#pragma unroll
+  for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+    for (int j = 0; j < 4; ++j) acc_o[dt][j] = 0.f;
+  float m_prev = -3.0e38f;
+  float l_prev = 0.f;
+  float p[4] = {0.f, 0.f, 0.f, 0.f};
+
+  const uint16_t *kbase = K + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D;
+  const uint16_t *vbase = V + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D;
+  const int ntiles = (S + KT - 1) / KT;
+
+  /* ---- prefetch registers ---- */
+  V4 kreg[NLD], vreg[NLD];
+  if (stage >= 2) {
+#pragma unroll
+    for (int j = 0; j < NLD; ++j) {
+      int i = tid + j * 64;
+      int row = i / VPT;
+      int col = (i - row * VPT) * VPR;
+      int key = row;
+      kreg[j] = {0, 0, 0, 0};
+      vreg[j] = {0, 0, 0, 0};
+      if (key < S) {
+        kreg[j] = *(const V4 *)(kbase + (size_t)key * Hkv * D + col);
+        vreg[j] = *(const V4 *)(vbase + (size_t)key * Hkv * D + col);
+      }
+    }
+  }
+
+  for (int tb = 0; tb < ntiles; ++tb) {
+    const int k0 = tb * KT;
+    const int cur = tb & 1;
+    uint16_t *cK = sK + cur * KT * STRIDE;
+    uint16_t *cV = sV + cur * KT * STRIDE;
+
+    /* ---- publish the prefetched tile, then start the next one ---- */
+    if (stage >= 2) {
+#pragma unroll
+      for (int j = 0; j < NLD; ++j) {
+        int i = tid + j * 64;
+        int row = i / VPT;
+        int col = (i - row * VPT) * VPR;
+        *(V4 *)(cK + row * STRIDE + col) = kreg[j];
+        *(V4 *)(cV + row * STRIDE + col) = vreg[j];
+      }
+      __syncthreads();
+      if (tb + 1 < ntiles) {
+        int nb = (tb + 1) * KT;
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          int i = tid + j * 64;
+          int row = i / VPT;
+          int col = (i - row * VPT) * VPR;
+          int key = nb + row;
+          kreg[j] = {0, 0, 0, 0};
+          vreg[j] = {0, 0, 0, 0};
+          if (key < S) {
+            kreg[j] = *(const V4 *)(kbase + (size_t)key * Hkv * D + col);
+            vreg[j] = *(const V4 *)(vbase + (size_t)key * Hkv * D + col);
+          }
+        }
+      }
+    }
+
+    /* ---- QK: D[key][query] = sum_d K[key][d] * Q[query][d] ---- */
+    float acc_s[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+    for (int dt = 0; dt < DT; ++dt) {
+      uint16_t xv[4];
+#pragma unroll
+      for (int v = 0; v < 4; ++v) xv[v] = cK[cq * STRIDE + dt * 16 + 4 * q4 + v];
+      V2 xf = {pk2(xv[0], xv[1]), pk2(xv[2], xv[3])};
+      auto r = __builtin_mxc_mma_16x16x16f16(xf, qfrag[dt],
+                                              {acc_s[0], acc_s[1], acc_s[2], acc_s[3]});
+      acc_s[0] = (float)r[0]; acc_s[1] = (float)r[1];
+      acc_s[2] = (float)r[2]; acc_s[3] = (float)r[3];
+    }
+
+    /* ---- softmax: thread local over 4 consecutive keys ---- */
+    if (stage >= 3) {
+      float s[4];
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        int key = k0 + 4 * q4 + j;
+        /* The softmax must use base e.  exp2(s - m) equals exp(s - m) only
+         * after the score has been scaled by log2(e): changing the base is NOT
+         * a harmless rescaling of the reference point m. */
+        s[j] = (key < S) ? acc_s[j] * (scale * 1.4426950408889634f) : -3.0e38f;
+      }
+      float m_tile = s[0];
+#pragma unroll
+      for (int j = 1; j < 4; ++j) m_tile = fmaxf(m_tile, s[j]);
+      /* The PV MMA sums the 16 keys of the tile INSIDE the tensor core, so the
+       * exponent reference has to be shared by the four threads that own those
+       * keys (lanes c, c+16, c+32, c+48). */
+      if (stage >= 5) {
+        m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 16));
+        m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 32));
+      }
+      if (m_tile > m_prev) {
+        float corr = __builtin_exp2f(m_prev - m_tile);
+        m_prev = m_tile;
+        l_prev *= corr;
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+          for (int j = 0; j < 4; ++j) acc_o[dt][j] *= corr;
+      }
+      float lsum = 0.f;
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        p[j] = (s[j] > -1.0e38f) ? __builtin_exp2f(s[j] - m_prev) : 0.f;
+        lsum += p[j];
+      }
+      l_prev += lsum;
+    }
+
+    /* ---- PV: D[dim][query] = sum_key V[key][dim] * P[query][key] ---- */
+    if (stage >= 4) {
+      V2 pfrag = {pk2(fast_f2h(p[0]), fast_f2h(p[1])),
+                  pk2(fast_f2h(p[2]), fast_f2h(p[3]))};
+#pragma unroll
+      for (int dt = 0; dt < DT; ++dt) {
+        uint16_t yv[4];
+#pragma unroll
+        for (int v = 0; v < 4; ++v) yv[v] = cV[(4 * q4 + v) * STRIDE + dt * 16 + cq];
+        V2 yf = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
+        auto r = __builtin_mxc_mma_16x16x16f16(yf, pfrag,
+                                                {acc_o[dt][0], acc_o[dt][1],
+                                                 acc_o[dt][2], acc_o[dt][3]});
+        acc_o[dt][0] = (float)r[0]; acc_o[dt][1] = (float)r[1];
+        acc_o[dt][2] = (float)r[2]; acc_o[dt][3] = (float)r[3];
+      }
+    }
+  }
+
+  /* ---- reconcile the four threads that share a query head (once) ---- */
+  float l_g = l_prev;
+  if (stage >= 5) {
+    l_g += __shfl_xor_sync(FULL_MASK64, l_g, 16);
+    l_g += __shfl_xor_sync(FULL_MASK64, l_g, 32);
+  }
+  float inv_l = (l_g > 0.f) ? (1.f / l_g) : 0.f;
+  float oscale = inv_l;   /* every thread already uses the shared maximum */
+
+  if (cq < GQ) {
+    uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+#pragma unroll
+    for (int dt = 0; dt < DT; ++dt) {
+      uint16_t ov[4];
+#pragma unroll
+      for (int j = 0; j < 4; ++j)
+        ov[j] = fast_f2h(acc_o[dt][j] * oscale);
+      oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+      oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+      oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+      oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+    }
+  }
+}
+
+template <int D, int GQ>
+static void launch_mma_decode(const void *Q, const void *K, const void *V, void *O,
+                              int B, int S, int Hq, int Hkv, float scale, int stage,
+                              void *stream) {
+  constexpr int STRIDE = D + 16;
+  constexpr int SMEM = (2 * 16 * STRIDE + 2 * 16 * STRIDE + 16 * STRIDE) * (int)sizeof(uint16_t);
+  dim3 grid(B, Hkv);
+  mma_decode_kernel<D, GQ><<<grid, 64, SMEM, (mcStream_t)stream>>>(
+      (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,
+      (uint16_t *)O, S, Hq, Hkv, scale, stage);
+}
+
+extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
+                                     void *O, int B, int S, int Hq, int Hkv,
+                                     int D, int gq, float scale, int stage,
+                                     void *stream) {
+#define LAUNCH(d, g) \
+  launch_mma_decode<d, g>(Q, K, V, O, B, S, Hq, Hkv, scale, stage, stream);
+  if (D == 128) {
+    switch (gq) {
+      case 1: LAUNCH(128, 1) return;
+      case 2: LAUNCH(128, 2) return;
+      case 4: LAUNCH(128, 4) return;
+      case 8: LAUNCH(128, 8) return;
+      default: break;
+    }
+  }
+  if (D == 64) {
+    switch (gq) {
+      case 1: LAUNCH(64, 1) return;
+      case 2: LAUNCH(64, 2) return;
+      case 4: LAUNCH(64, 4) return;
+      case 8: LAUNCH(64, 8) return;
+      default: break;
+    }
+  }
+#undef LAUNCH
+}
