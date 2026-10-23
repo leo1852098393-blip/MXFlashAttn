@@ -23,6 +23,7 @@ def candidate_dispatch_verified(records: list[dict]) -> bool:
         "mxmac_aten_correctness",
         "m1_split_decode",
         "m1_split_decode_unrolled",
+        "mma_split_decode",
     }
     return any(
         event.get("path") in verified_paths

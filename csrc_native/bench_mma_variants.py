@@ -40,7 +40,8 @@ def main():
         for stage in args.stages:
             def run():
                 ext.decode(q.data_ptr(), k.data_ptr(), v.data_ptr(), o.data_ptr(),
-                           args.batch, args.seqlen, hq, hkv, d, args.gq, scale, stage, stream)
+                           args.batch, args.seqlen, hq, hkv, d, args.gq, scale, stage,
+                              0, 0, 0, 0, stream)
             for _ in range(3):
                 run()
             torch.cuda.synchronize()

@@ -34,6 +34,23 @@ def _transparent_enabled() -> bool:
 _m1_extension = None
 
 
+_mma_extension = None
+
+
+def _load_mma_extension():
+       """Load the tensor-core (MACA 16x16x16 MMA) decode extension."""
+       global _mma_extension
+       if _mma_extension is None:
+           path = Path(__file__).resolve().parents[2] / "csrc_native" / "mxmmadec.so"
+           spec = importlib.util.spec_from_file_location("mxmmadec", path)
+           if spec is None or spec.loader is None:
+               raise ImportError(f"cannot load MMA extension from {path}")
+           module = importlib.util.module_from_spec(spec)
+           spec.loader.exec_module(module)
+           _mma_extension = module
+       return _mma_extension
+
+
 def _load_m1_extension():
     global _m1_extension
     if _m1_extension is None:
@@ -45,6 +62,72 @@ def _load_m1_extension():
         spec.loader.exec_module(module)
         _m1_extension = module
     return _m1_extension
+
+
+def _try_mma_split_decode(
+       query: torch.Tensor,
+       key_cache: torch.Tensor,
+       value_cache: torch.Tensor,
+       block_table: torch.Tensor,
+       cache_seqlens: torch.Tensor,
+       *,
+       softmax_scale: float,
+):
+       """Use the C500 tensor-core decode kernel when it is enabled and applicable.
+       """
+       debug_path = os.getenv("MXFLASHATTN_M1_DEBUG_LOG")
+
+       def skip(reason: str):
+           if debug_path:
+               try:
+                   with open(debug_path, "a", encoding="utf-8") as stream:
+                       stream.write(
+                           f"mma_skip shape={tuple(query.shape)} reason={reason}\n")
+               except OSError:
+                   pass
+           return None
+
+       if os.getenv("MXFA_MMA_DECODE", "0") != "1":
+           return skip("flag_off")
+       if query.ndim != 4 or query.shape[1] != 1:
+           return skip(f"query_contract:{tuple(query.shape)}")
+       if key_cache.ndim != 4 or value_cache.shape != key_cache.shape:
+           return skip(
+               f"cache_contract:{tuple(key_cache.shape)}/{tuple(value_cache.shape)}")
+       if query.dtype not in (torch.float16, torch.bfloat16):
+           return skip(f"dtype_contract:{query.dtype}")
+       batch, _, q_heads, head_dim = query.shape
+       kv_heads = key_cache.shape[2]
+       gqa = q_heads // kv_heads if kv_heads else 0
+       if head_dim not in (64, 128) or gqa not in (1, 2, 4, 8):
+           return skip(f"shape_contract:q_heads={q_heads},kv_heads={kv_heads},d={head_dim}")
+       if cache_seqlens.numel() != batch or block_table.shape[0] != batch:
+           return skip(
+               f"metadata_contract:batch={batch},seq={cache_seqlens.numel()}")
+       try:
+           extension = _load_mma_extension()
+           stream = torch.cuda.current_stream().cuda_stream
+           output = torch.empty((batch, q_heads, head_dim),
+                                dtype=query.dtype, device=query.device)
+           extension.decode(
+               query.data_ptr(), key_cache.data_ptr(), value_cache.data_ptr(),
+               output.data_ptr(), batch,
+               int(key_cache.shape[0]) * int(key_cache.shape[1]),
+               q_heads, kv_heads, head_dim, gqa, float(softmax_scale), 5,
+               block_table.data_ptr(), cache_seqlens.data_ptr(),
+               int(key_cache.shape[1]), int(block_table.stride(0)), stream,
+           )
+           from integrations.vllm.backend import _record_event
+           _record_event({
+               "path": "mma_split_decode",
+               "operation": "mma_decode_paged",
+               "fallback": "false",
+           })
+           from mxflashattn.dispatch import set_last_dispatch_info
+           set_last_dispatch_info("mma_split_decode", "mma_decode_paged")
+           return output
+       except Exception as exc:
+           return skip(f"mma_failed:{type(exc).__name__}:{exc}")
 
 
 def _try_m1_split_decode(
@@ -367,10 +450,15 @@ def decode_forward(
         if block_table_raw.device == query.device and block_table_raw.dtype == torch.int32
         else block_table_raw.to(device=query.device, dtype=torch.int32)
     )
-    result = _try_m1_split_decode(
+    result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
         softmax_scale=softmax_scale,
     )
+    if result is None:
+        result = _try_m1_split_decode(
+            q, key_cache, value_cache, block_table, cache_seqlens,
+            softmax_scale=softmax_scale,
+        )
     if result is None:
         result = flash_attn_with_kvcache(
             q, key_cache, value_cache, cache_seqlens=cache_seqlens,
@@ -425,10 +513,15 @@ def _decode_forward_graph(
         raise DecoderAdapterBlocked("decode_metadata_batch_mismatch")
     cache_seqlens = cache_seqlens.contiguous()
     block_table = block_table.contiguous()
-    result = _try_m1_split_decode(
+    result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
         softmax_scale=softmax_scale,
     )
+    if result is None:
+        result = _try_m1_split_decode(
+            q, key_cache, value_cache, block_table, cache_seqlens,
+            softmax_scale=softmax_scale,
+        )
     if result is None:
         result = flash_attn_with_kvcache(
             q, key_cache, value_cache, cache_seqlens=cache_seqlens,

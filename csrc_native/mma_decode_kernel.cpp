@@ -187,6 +187,20 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
 
     /* ---- publish the prefetched tile, then start the next one ---- */
     if constexpr (STAGE >= 2) {
+#ifdef MXFA_NO_PREFETCH
+      /* diagnostic: load and publish in the same iteration */
+#pragma unroll
+      for (int j = 0; j < NLD; ++j) {
+        int i = tid + j * 64;
+        int row = i / VPT;
+        int col = (i - row * VPT) * VPR;
+        int key = tb * KT + row;
+        size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
+                              key, Hkv, D, col);
+        kreg[j] = (key < seq_len) ? *(const V4 *)(kbase + off) : V4{0, 0, 0, 0};
+        vreg[j] = (key < seq_len) ? *(const V4 *)(vbase + off) : V4{0, 0, 0, 0};
+      }
+#endif
 #pragma unroll
       for (int j = 0; j < NLD; ++j) {
         int i = tid + j * 64;
@@ -196,6 +210,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
         *(V4 *)(cV + row * STRIDE + col) = vreg[j];
       }
       __syncthreads();
+#ifndef MXFA_NO_PREFETCH
       if (tb + 1 < ntiles) {
         int nb = (tb + 1) * KT;
 #pragma unroll
@@ -214,6 +229,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
           }
         }
       }
+#endif
     }
 
     /* ---- QK: D[key][query] = sum_d K[key][d] * Q[query][d] ---- */

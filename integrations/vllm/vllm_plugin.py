@@ -498,9 +498,10 @@ class MXFlashAttnImpl(FlashAttentionImpl):
         dispatch_info = get_last_dispatch_info()
         if dispatch_info is None:
             raise RuntimeError("MXFlashAttn decoder returned without dispatch evidence")
-        if dispatch_info.backend.startswith("m1_"):
-            # The M1 path published its own event (it carries the split
-            # parameters); recording a second one here would double count.
+        if dispatch_info.backend.startswith("m1_") or dispatch_info.backend.startswith("mma_"):
+            # Our own kernels publish their own event (it carries the split
+            # parameters); recording a second one here would double count and
+            # would mislabel the call as a reference fallback.
             event = None
         elif dispatch_info.backend == "vendor_direct":
             event = {"path": "vendor_direct", "operation": dispatch_info.operation, "fallback": "false"}
