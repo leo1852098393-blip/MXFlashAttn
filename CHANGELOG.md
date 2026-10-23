@@ -32,6 +32,24 @@
 - The C500 launchers export `PYTHONPATH` so that an uninstalled checkout still
   reaches the spawned worker through `sitecustomize`.
 
+### Rechecked on the vLLM 0.17 C500 instance (2026-10-23)
+
+- The long-decode headline numbers reproduce within 6%: 3.59x -> 3.54x and
+  2.76x -> 2.67x for Qwen3-4B, 3.49x -> 3.39x and 2.86x -> 2.76x for Qwen3-8B,
+  all against the project's own v7 path.
+- The short-decode numbers do not reproduce: 3.31x -> 1.64x and 2.14x -> 1.21x
+  for Qwen3-4B, 2.94x -> 1.59x and 2.20x -> 1.33x for Qwen3-8B.  The v7 kernel
+  itself became about 1.9x faster since the original run (1375.59 -> 2608.15 at
+  batch 128), while M1 stayed roughly where it was (4554.69 -> 4271.51), so the
+  ratio against v7 has halved.  The long-decode v7 path was not optimised, which
+  is why those ratios still hold.
+- Prefix caching turns out to change these results by less than 1.5%: the
+  prompts are short and the decode is long, so prefill is a small fraction.  The
+  concern that the headline numbers were contaminated by prefix caching is not
+  borne out.
+- Against the MetaX vendor kernel, M1 is negative on 0.17 as well
+  (-9.6% to -21.6%), matching the 0.28 measurements.
+
 ### Measured on C500 (vLLM 0.28, Qwen3-8B, GQ=4, head_dim=128)
 
 - The cross-arm E2E comparison had two artifacts, both removed: vLLM's prefix
