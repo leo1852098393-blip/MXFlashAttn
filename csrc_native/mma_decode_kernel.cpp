@@ -78,6 +78,10 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 
 #define FULL_MASK64 ((unsigned long long)-1)
 
+#ifndef MXFA_SINGLE_BUFFER
+#define MXFA_SINGLE_BUFFER 0
+#endif
+
 /* Element offset of one (key, dim) pair inside a K or V cache.
  * The paged layout is [page, slot, kv_heads, head_dim] addressed through
  * a per-sequence block table, which is what vLLM hands to the backend;
@@ -104,6 +108,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   constexpr int KT = 16;             /* key tile                                 */
   constexpr int DT = D / 16;         /* dim tiles                                */
   constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no clash)  */
+  constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
   constexpr int VPR = 4;             /* halves per 8B staging load              */
   constexpr int VPT = D / VPR;       /* load chunks per key row                   */
   constexpr int NLD = KT * VPT / 64; /* loads per thread per tile                 */
@@ -124,9 +129,9 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   const int qbase = kvh * GQ;
 
   extern __shared__ uint16_t smem[];
-  uint16_t *sK = smem;                                  /* [2*NWARP][KT][STRIDE] */
-  uint16_t *sV = sK + 2 * NWARP * KT * STRIDE;           /* [2*NWARP][KT][STRIDE] */
-  uint16_t *sQ = sV + 2 * NWARP * KT * STRIDE;           /* [16][STRIDE]           */
+  uint16_t *sK = smem;                                  /* [BUFFER_COUNT*NWARP][KT][STRIDE] */
+  uint16_t *sV = sK + BUFFER_COUNT * NWARP * KT * STRIDE;
+  uint16_t *sQ = sV + BUFFER_COUNT * NWARP * KT * STRIDE; /* [16][STRIDE]         */
 
   /* ---- load Q (once, shared by every warp) ---- */
   if constexpr (STAGE >= 1) {
@@ -187,7 +192,8 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 
   for (int it = 0; it < ngroups; ++it) {
     const int tb = tile_lo + it * NWARP + warp;  /* this warp's tile          */
-    const int cur = (it & 1) * NWARP + warp;  /* its double buffer slot    */
+    const int cur = (MXFA_SINGLE_BUFFER ? 0 : (it & 1)) * NWARP + warp;
+                                                /* current staging buffer    */
     uint16_t *cK = sK + cur * KT * STRIDE;
     uint16_t *cV = sV + cur * KT * STRIDE;
 
@@ -228,23 +234,27 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 #else
       __syncthreads();
 #endif
-      /* start the next load so it overlaps the math below */
-      const int tbn = tile_lo + (it + 1) * NWARP + warp;
-      if (tbn < tile_hi) {
-        const int k0 = tbn * KT;
+      /* Double buffering overlaps the next global load with the current
+       * MMA/softmax work. The compact single-buffer build deliberately skips
+       * that overlap so HD=128/W4 stays within C500's 64 KiB limit. */
+      if constexpr (!MXFA_SINGLE_BUFFER) {
+        const int tbn = tile_lo + (it + 1) * NWARP + warp;
+        if (tbn < tile_hi) {
+          const int k0 = tbn * KT;
 #pragma unroll
-        for (int j = 0; j < NLD; ++j) {
-          int i = lane + j * 64;
-          int row = i / VPT;
-          int col = (i - row * VPT) * VPR;
-          int key = k0 + row;
-          kreg[j] = {0u, 0u};
-          vreg[j] = {0u, 0u};
-          if (key < seq_len) {
-            size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
-                                  key, Hkv, D, col);
-            kreg[j] = *(const V2U *)(kbase + off);
-            vreg[j] = *(const V2U *)(vbase + off);
+          for (int j = 0; j < NLD; ++j) {
+            int i = lane + j * 64;
+            int row = i / VPT;
+            int col = (i - row * VPT) * VPR;
+            int key = k0 + row;
+            kreg[j] = {0u, 0u};
+            vreg[j] = {0u, 0u};
+            if (key < seq_len) {
+              size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
+                                    key, Hkv, D, col);
+              kreg[j] = *(const V2U *)(kbase + off);
+              vreg[j] = *(const V2U *)(vbase + off);
+            }
           }
         }
       }
@@ -391,40 +401,82 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       l_all += lw * __builtin_exp2f(mw - m_all);
     }
     float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
-    const int other_warp = (warp + 1) % NWARP;
-    float m_other = ml[(other_warp * 16 + cq) * 2 + 0];
-    float my_scale = __builtin_exp2f(m_g - m_all);
-    float other_scale = __builtin_exp2f(m_other - m_all);
-    float *mine = ex + (warp * 64 + lane) * DT * 4;
+    if constexpr (NWARP == 2) {
+      const int other_warp = (warp + 1) % NWARP;
+      float m_other = ml[(other_warp * 16 + cq) * 2 + 0];
+      float my_scale = __builtin_exp2f(m_g - m_all);
+      float other_scale = __builtin_exp2f(m_other - m_all);
+      float *mine = ex + (warp * 64 + lane) * DT * 4;
 #pragma unroll
-    for (int dt = 0; dt < DT; ++dt)
+      for (int dt = 0; dt < DT; ++dt)
 #pragma unroll
-      for (int j = 0; j < 4; ++j) mine[dt * 4 + j] = acc_o[dt][j];
-    __syncthreads();
-    float *other = ex + (other_warp * 64 + lane) * DT * 4;
-    if (cq < GQ) {
-      float *dst = (op != nullptr) ? (op + (size_t)cq * D) : nullptr;
+        for (int j = 0; j < 4; ++j) mine[dt * 4 + j] = acc_o[dt][j];
+      __syncthreads();
+      float *other = ex + (other_warp * 64 + lane) * DT * 4;
+      if (cq < GQ) {
+        float *dst = (op != nullptr) ? (op + (size_t)cq * D) : nullptr;
 #pragma unroll
-      for (int dt = 0; dt < DT; ++dt) {
-        float sum[4];
+        for (int dt = 0; dt < DT; ++dt) {
+          float sum[4];
 #pragma unroll
-        for (int j = 0; j < 4; ++j)
-          sum[j] = mine[dt * 4 + j] * my_scale
-                 + other[dt * 4 + j] * other_scale;
-        if (dst != nullptr) {
-          /* split path: publish the partial in the reference of the
-           * recorded maximum, the combine kernel normalises it */
+          for (int j = 0; j < 4; ++j)
+            sum[j] = mine[dt * 4 + j] * my_scale
+                   + other[dt * 4 + j] * other_scale;
+          if (dst != nullptr) {
+            /* split path: publish the partial in the reference of the
+             * recorded maximum, the combine kernel normalises it */
 #pragma unroll
-          for (int j = 0; j < 4; ++j) dst[dt * 16 + 4 * q4 + j] = sum[j];
-        } else {
-          uint16_t ov[4];
+            for (int j = 0; j < 4; ++j) dst[dt * 16 + 4 * q4 + j] = sum[j];
+          } else {
+            uint16_t ov[4];
 #pragma unroll
-          for (int j = 0; j < 4; ++j) ov[j] = fast_f2h(sum[j] * inv_l);
-          uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
-          oslot[dt * 16 + 4 * q4 + 0] = ov[0];
-          oslot[dt * 16 + 4 * q4 + 1] = ov[1];
-          oslot[dt * 16 + 4 * q4 + 2] = ov[2];
-          oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+            for (int j = 0; j < 4; ++j) ov[j] = fast_f2h(sum[j] * inv_l);
+            uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+            oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+            oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+            oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+            oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+          }
+        }
+      }
+    } else {
+      /* NWARP=2 used to be the only valid multi-warp configuration.  For
+       * larger CTAs every warp must participate in the output reduction;
+       * pairing only with (warp + 1) would silently drop one or more
+       * partials. */
+      float *mine = ex + (warp * 64 + lane) * DT * 4;
+#pragma unroll
+      for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+        for (int j = 0; j < 4; ++j) mine[dt * 4 + j] = acc_o[dt][j];
+      __syncthreads();
+      if (cq < GQ) {
+        float *dst = (op != nullptr) ? (op + (size_t)cq * D) : nullptr;
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt) {
+          float sum[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+          for (int w = 0; w < NWARP; ++w) {
+            float mw = ml[(w * 16 + cq) * 2 + 0];
+            float weight = __builtin_exp2f(mw - m_all);
+            float *src = ex + (w * 64 + lane) * DT * 4;
+#pragma unroll
+            for (int j = 0; j < 4; ++j)
+              sum[j] += src[dt * 4 + j] * weight;
+          }
+          if (dst != nullptr) {
+#pragma unroll
+            for (int j = 0; j < 4; ++j) dst[dt * 16 + 4 * q4 + j] = sum[j];
+          } else {
+            uint16_t ov[4];
+#pragma unroll
+            for (int j = 0; j < 4; ++j) ov[j] = fast_f2h(sum[j] * inv_l);
+            uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+            oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+            oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+            oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+            oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+          }
         }
       }
     }
@@ -475,11 +527,12 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 /* Merge the partial results of the KV split.
  * Each split published its own output scaled by exp2(m_split - M) together
  * with the split's maximum and sum, so the merge is a weighted sum. */
+template <int STATIC_SPLITS>
 __global__ void mma_combine_kernel(const float *__restrict__ op,
-                               const float *__restrict__ lp,
-                               uint16_t *__restrict__ out,
-                               int B, int Hkv, int GQ, int D,
-                               int num_splits) {
+                                   const float *__restrict__ lp,
+                                   uint16_t *__restrict__ out,
+                                   int B, int Hkv, int GQ, int D,
+                                   int num_splits) {
   int total = B * Hkv * GQ * D;
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= total) return;
@@ -488,25 +541,54 @@ __global__ void mma_combine_kernel(const float *__restrict__ op,
   int kvh = (idx / (D * GQ)) % Hkv;
   int b = idx / (D * GQ * Hkv);
   float m_all = -3.0e38f;
-  for (int sp = 0; sp < num_splits; ++sp) {
-    const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
-    float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
-    m_all = fmaxf(m_all, m);
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      m_all = fmaxf(m_all, m);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      m_all = fmaxf(m_all, m);
+    }
   }
   float l_all = 0.f;
-  for (int sp = 0; sp < num_splits; ++sp) {
-    const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
-    float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
-    float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
-    l_all += l * __builtin_exp2f(m - m_all);
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
+      l_all += l * __builtin_exp2f(m - m_all);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
+      l_all += l * __builtin_exp2f(m - m_all);
+    }
   }
   float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
   float acc = 0.f;
-  for (int sp = 0; sp < num_splits; ++sp) {
-    const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
-    float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
-    float v = op[(slot * GQ + (size_t)q) * D + d];
-    acc += v * __builtin_exp2f(m - m_all);
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float v = op[(slot * GQ + (size_t)q) * D + d];
+      acc += v * __builtin_exp2f(m - m_all);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float v = op[(slot * GQ + (size_t)q) * D + d];
+      acc += v * __builtin_exp2f(m - m_all);
+    }
   }
   out[((size_t)b * Hkv + kvh) * GQ * D + (size_t)q * D + d] = fast_f2h(acc * inv_l);
 }
@@ -517,10 +599,34 @@ extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
   int total = B * Hkv * GQ * D;
   int threads = 256;
   int blocks = (total + threads - 1) / threads;
-  mma_combine_kernel<<<blocks, threads, 0, (mcStream_t)stream>>>(
-      (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O,
-      B, Hkv, GQ, D, num_splits);
+#define LAUNCH_COMBINE(NS) \
+  mma_combine_kernel<NS><<<blocks, threads, 0, (mcStream_t)stream>>>( \
+      (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O, \
+      B, Hkv, GQ, D, num_splits); return;
+  switch (num_splits) {
+    case 1: LAUNCH_COMBINE(1)
+    case 2: LAUNCH_COMBINE(2)
+    case 4: LAUNCH_COMBINE(4)
+    case 8: LAUNCH_COMBINE(8)
+    default:
+      mma_combine_kernel<0><<<blocks, threads, 0, (mcStream_t)stream>>>(
+          (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O,
+          B, Hkv, GQ, D, num_splits);
+      return;
+  }
+#undef LAUNCH_COMBINE
 }
+
+/*
+ * Keep the scratch indexing and numerical order in one kernel body.  The
+ * compile-time variants above only remove the split-count loop/control
+ * overhead for the calibrated powers of two; unexpected split counts still
+ * use the dynamic fallback rather than becoming an unsupported case.
+ */
+/*
+  Legacy dynamic implementation intentionally removed: STATIC_SPLITS=0 in
+  mma_combine_kernel is the fallback.
+*/
 
 template <int D, int GQ, int STAGE, int NWARP>
 static void launch_mma_decode(const void *Q, const void *K, const void *V, void *O,
@@ -530,7 +636,9 @@ static void launch_mma_decode(const void *Q, const void *K, const void *V, void 
                               void *o_scratch, void *lse_scratch,
                               float scale, void *stream) {
   constexpr int STRIDE = D + 16;
-  constexpr int SMEM = (2 * NWARP * 16 * STRIDE + 2 * NWARP * 16 * STRIDE
+  constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+  constexpr int SMEM = (BUFFER_COUNT * NWARP * 16 * STRIDE
+                        + BUFFER_COUNT * NWARP * 16 * STRIDE
                         + 16 * STRIDE) * (int)sizeof(uint16_t);
   dim3 grid(B, Hkv, num_splits);
   mma_decode_kernel<D, GQ, STAGE, NWARP><<<grid, 64 * NWARP, SMEM, (mcStream_t)stream>>>(

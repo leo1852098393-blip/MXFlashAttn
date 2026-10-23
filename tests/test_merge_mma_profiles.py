@@ -56,3 +56,12 @@ def test_merge_profiles_rejects_incompatible_device():
     other.environment["device"] = "other"
     with pytest.raises(ValueError, match="device"):
         merge_profiles([profile(), other])
+
+
+def test_merge_profiles_rejects_incompatible_mma_variant():
+    first = profile()
+    second = profile(seed="b")
+    first.environment["mma_variant"] = "nwarp2"
+    second.environment["mma_variant"] = "nwarp4"
+    with pytest.raises(ValueError, match="mma_variant"):
+        merge_profiles([first, second])

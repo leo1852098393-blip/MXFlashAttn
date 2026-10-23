@@ -438,3 +438,18 @@ python scripts/merge_mma_profiles.py \
 split/combine 的独立成本、`NWARP=1/2` 的短 KV 交叉点、双缓冲预取深度
 以及 HD=64 的专用 dispatch；任何变体都必须同时通过 finite、误差、重复性
 和 vendor 对照门槛后，才能进入 profile。
+
+### NWARP=3 combine 实验（2026-10-24）
+
+- ✅ 将 `NWARP>2` 的 warp partial 从“只合并相邻两个 warp”改为完整
+  compile-time warp reduction；默认 `NWARP=2` 分支保持原有实现。
+- ✅ C500 编译出 `mxmmadec_w3.so`，HD=128 的
+  `GQ={4,8}`、`batch={1,2,4,16}`、`KV={512,2048}` 共 16 个 shape
+  完成 100 轮复测；所有输出 finite，最高绝对误差 `2.4414e-4`。
+- ✅ HD=64 的 48 个 shape 完成 100 轮复测，保留 30 个至少快 5% 的
+  MMA 点；按 KV 长度为 `128/512/2048/4096 -> 12/10/8/0`。
+- ✅ 额外对 HD=128、GQ=1/2 的 8 个 shape 做 100 轮 stress，全部 finite，
+  最高绝对误差 `2.4414e-4`。
+- ⚠️ `NWARP=3` 在长 KV 上比 `NWARP=2` 的 MMA 自身耗时约低 15%--20%，
+  但已测 HD=128 长 KV 仍未超过 MetaX vendor；它是研究变体，不替换默认
+  `NWARP=2`，不进入当前 auto profile。

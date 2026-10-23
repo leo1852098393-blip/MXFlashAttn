@@ -112,7 +112,19 @@ export MXFA_MMA_PROFILE=/path/to/c500_mma_profile.json
 profile shape 包含 `batch_size`、`query_len`、`kv_len`、`head_dim` 和
 `gqa_ratio`。`auto` 不做邻近 shape 外推；分片数以 profile 的
 `mma_splits` 为准。`scripts/merge_mma_profiles.py` 只合并不同的精确
-shape/backend 点，重复点或 C500/torch 环境不一致会直接失败。
+shape/backend 点，重复点或 C500/torch/MMA warp 变体环境不一致会直接失败。
+新生成的 profile 还会记录 `kv_heads` 与 `page_size`；运行时不匹配时直接
+回退 vendor。默认加载 `csrc_native/mxmmadec.so`（NWARP=2），研究变体只能
+显式指定，例如：
+
+```bash
+export MXFA_MMA_SO=/path/to/csrc_native/mxmmadec_w4.so
+export MXFA_MMA_VARIANT=nwarp4
+```
+
+如果 profile 记录了 `mma_variant`，adapter 会拒绝把它用于另一种编译变体。
+这样可以分别保存 NWARP=2/3/4 的实验结果，而不会因文件名或 profile 复用
+把研究数据误接到默认扩展。
 
 当前 C500 标定边界：
 

@@ -32,7 +32,13 @@ def test_build_profile_keeps_vendor_and_best_mma_split():
         "status": "ok",
         "device": "MetaX C500",
         "torch": "2.8.0+metax3.5.3.9",
-        "settings": {"rounds": 5, "seed": 20261024},
+        "settings": {
+            "rounds": 5,
+            "seed": 20261024,
+            "mma_so": "mxmmadec_w2.so",
+            "kv_heads": 4,
+            "page_size": 16,
+        },
         "cases": [
             sweep_case(
                 variants=[
@@ -70,6 +76,11 @@ def test_build_profile_keeps_vendor_and_best_mma_split():
         "source_kind": "mma_split_sweep_interleaved",
         "source_rounds": "5",
         "source_seed": "20261024",
+        "kv_heads": "4",
+        "page_size": "16",
+        "mma_so": "mxmmadec_w2.so",
+        "mma_nwarp": "2",
+        "mma_variant": "nwarp2",
     }
 
 

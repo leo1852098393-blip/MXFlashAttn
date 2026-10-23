@@ -14,7 +14,15 @@ if str(REPO_ROOT) not in sys.path:
 from mxflashattn.profile import PerformanceProfile, ProfilePoint, load_profile, save_profile
 
 
-_COMPATIBLE_ENVIRONMENT_KEYS = ("device", "torch", "source_kind")
+_COMPATIBLE_ENVIRONMENT_KEYS = (
+    "device",
+    "torch",
+    "source_kind",
+    "mma_variant",
+    "mma_nwarp",
+    "kv_heads",
+    "page_size",
+)
 
 
 def merge_profiles(profiles: list[PerformanceProfile]) -> PerformanceProfile:

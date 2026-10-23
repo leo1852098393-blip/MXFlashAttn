@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import importlib.util
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,12 +45,48 @@ _MMA_PROFILE_PATH = None
 _MMA_PROFILE_ERROR = None
 
 
+def _mma_extension_path() -> Path:
+    """Resolve the explicitly selected research build or the safe default."""
+    configured = os.getenv("MXFA_MMA_SO", "").strip()
+    default = Path(__file__).resolve().parents[2] / "csrc_native" / "mxmmadec.so"
+    if not configured:
+        return default
+    candidate = Path(configured).expanduser()
+    if not candidate.is_absolute():
+        candidate = default.parent / candidate
+    return candidate
+
+
+def _mma_variant_from_name(name: str) -> str:
+    basename = Path(name).name
+    match = re.search(r"(?:^|[_-])w([1-9][0-9]*)\.so$", basename)
+    if match:
+        return f"nwarp{int(match.group(1))}"
+    if basename == "mxmmadec.so":
+        return "nwarp2"
+    return "unknown"
+
+
+def _runtime_mma_variant() -> str:
+    explicit = os.getenv("MXFA_MMA_VARIANT", "").strip().casefold()
+    if explicit:
+        return explicit
+    explicit_nwarp = os.getenv("MXFA_MMA_NWARP", "").strip()
+    if explicit_nwarp.isdigit() and int(explicit_nwarp) > 0:
+        return f"nwarp{int(explicit_nwarp)}"
+    return _mma_variant_from_name(_mma_extension_path().name)
+
+
 def _load_mma_extension():
     """Load the tensor-core (MACA 16x16x16 MMA) decode extension."""
     global _mma_extension
     if _mma_extension is None:
-        path = Path(__file__).resolve().parents[2] / "csrc_native" / "mxmmadec.so"
-        spec = importlib.util.spec_from_file_location("mxmmadec", path)
+        path = _mma_extension_path()
+        # The binding's PYBIND11_MODULE name follows TORCH_EXTENSION_NAME.
+        # Research builds therefore export e.g. PyInit_mxmmadec_w4 rather
+        # than the default PyInit_mxmmadec symbol.
+        module_name = path.stem
+        spec = importlib.util.spec_from_file_location(module_name, path)
         if spec is None or spec.loader is None:
             raise ImportError(f"cannot load MMA extension from {path}")
         module = importlib.util.module_from_spec(spec)
@@ -110,11 +147,50 @@ def _load_mma_profile():
     return _MMA_PROFILE
 
 
+def _profile_mma_compatibility_reason(profile, query, key_cache) -> str | None:
+    """Reject calibrated data from a different compiled/runtime variant."""
+    environment = profile.environment
+    profile_variant = environment.get("mma_variant", "").strip().casefold()
+    if profile_variant and profile_variant != "unknown":
+        runtime_variant = _runtime_mma_variant()
+        if profile_variant != runtime_variant:
+            return (
+                f"profile_variant_mismatch:profile={profile_variant},"
+                f"runtime={runtime_variant}"
+            )
+
+    expected_kv_heads = environment.get("kv_heads", "").strip()
+    if expected_kv_heads and expected_kv_heads != "unknown":
+        if expected_kv_heads != str(int(key_cache.shape[2])):
+            return (
+                f"profile_kv_heads_mismatch:profile={expected_kv_heads},"
+                f"runtime={int(key_cache.shape[2])}"
+            )
+
+    expected_page_size = environment.get("page_size", "").strip()
+    if expected_page_size and expected_page_size != "unknown":
+        if expected_page_size != str(int(key_cache.shape[1])):
+            return (
+                f"profile_page_size_mismatch:profile={expected_page_size},"
+                f"runtime={int(key_cache.shape[1])}"
+            )
+    return None
+
+
 def _profile_mma_selection(query, key_cache, cache_seqlens):
     profile = _load_mma_profile()
     if profile is None:
         return None, "profile_unavailable"
+    compatibility_reason = _profile_mma_compatibility_reason(
+        profile, query, key_cache
+    )
+    if compatibility_reason is not None:
+        return None, compatibility_reason
     max_seq = int(cache_seqlens.max().item())
+    if cache_seqlens.numel() and not bool(
+        torch.all(cache_seqlens == max_seq).item()
+    ):
+        return None, "profile_requires_uniform_kv_len"
     kv_heads = int(key_cache.shape[2])
     q_heads = int(query.shape[2])
     gqa = q_heads // kv_heads if kv_heads else 0

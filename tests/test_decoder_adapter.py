@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -112,6 +114,37 @@ def test_m1_uses_strided_split_api_for_vllm028_cache(monkeypatch):
     assert "strided" in seen
     assert "contiguous" not in seen
     assert seen["strided"][0][-1] == seen["strided"][1][-1] == 1
+
+
+def test_mma_extension_loader_uses_shared_object_stem(monkeypatch, tmp_path):
+    module = object()
+    loaded_names = []
+
+    class Loader:
+        def exec_module(self, loaded_module):
+            assert loaded_module is module
+
+    spec = SimpleNamespace(loader=Loader())
+    monkeypatch.setenv("MXFA_MMA_SO", str(tmp_path / "mxmmadec_w4.so"))
+    monkeypatch.setattr(decoder_adapter, "_mma_extension", None)
+    monkeypatch.setattr(
+        decoder_adapter.importlib.util,
+        "spec_from_file_location",
+        lambda name, path: (
+            loaded_names.append((name, Path(path))),
+            spec,
+        )[1],
+    )
+    monkeypatch.setattr(
+        decoder_adapter.importlib.util,
+        "module_from_spec",
+        lambda loaded_spec: module,
+    )
+
+    assert decoder_adapter._load_mma_extension() is module
+    assert loaded_names == [
+        ("mxmmadec_w4", tmp_path / "mxmmadec_w4.so"),
+    ]
 
 
 def test_m1_unrolled_combine_is_explicit_and_records_actual_dispatch(monkeypatch):
@@ -304,6 +337,100 @@ def test_mma_auto_uses_exact_profile_split_count(tmp_path, monkeypatch):
         "kv_splits": 4,
         "selection": "profile_exact_shape_match",
     }]
+
+
+def test_mma_auto_rejects_profile_from_other_warp_variant(tmp_path, monkeypatch):
+    profile_path = tmp_path / "mma-w4-profile.json"
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    save_profile(
+        PerformanceProfile(
+            calibrated=True,
+            environment={
+                "mma_variant": "nwarp4",
+                "kv_heads": "4",
+                "page_size": "16",
+            },
+            points=[
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="vendor",
+                    median_latency_ms=0.10,
+                    sample_count=100,
+                ),
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="mma_split_kv",
+                    median_latency_ms=0.08,
+                    sample_count=100,
+                    mma_splits=4,
+                ),
+            ],
+        ),
+        profile_path,
+    )
+    extension = FakeMmaExtension()
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setenv("MXFA_MMA_PROFILE", str(profile_path))
+    monkeypatch.delenv("MXFA_MMA_SO", raising=False)
+    monkeypatch.delenv("MXFA_MMA_VARIANT", raising=False)
+    monkeypatch.delenv("MXFA_MMA_NWARP", raising=False)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+
+    assert decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens,
+        softmax_scale=128**-0.5,
+    ) is None
+    assert extension.decode_splits == []
+
+
+def test_mma_auto_rejects_mixed_kv_lengths(tmp_path, monkeypatch):
+    profile_path = tmp_path / "mma-profile.json"
+    query = torch.randn(2, 1, 16, 128, dtype=torch.float16)
+    key = torch.randn(16, 16, 4, 128, dtype=torch.float16)
+    value = torch.randn_like(key)
+    block_table = torch.zeros((2, 8), dtype=torch.int32)
+    cache_seqlens = torch.tensor([128, 64], dtype=torch.int32)
+    save_profile(
+        PerformanceProfile(
+            calibrated=True,
+            points=[
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=2,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="vendor",
+                    median_latency_ms=0.10,
+                    sample_count=100,
+                )
+            ],
+        ),
+        profile_path,
+    )
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setenv("MXFA_MMA_PROFILE", str(profile_path))
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
+    assert decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens,
+        softmax_scale=128**-0.5,
+    ) is None
 
 
 def test_mma_never_runs_bfloat16_kernel(monkeypatch):

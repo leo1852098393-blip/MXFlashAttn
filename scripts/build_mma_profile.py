@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -15,6 +16,40 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from mxflashattn.profile import PerformanceProfile, ProfilePoint, save_profile
+
+
+def _mma_build_metadata(settings: dict) -> dict[str, str]:
+    """Record the compiled MMA variant so profiles cannot cross-contaminate.
+
+    ``mxmmadec.so`` is the repository's default two-warp build.  Explicit
+    ``*_wN.so`` names are used by the C500 research builds.  Older sweep
+    payloads do not carry this metadata; those remain loadable, but new
+    profiles always identify the build variant.
+    """
+    raw_so = str(settings.get("mma_so", "unknown"))
+    so_name = Path(raw_so).name
+    raw_nwarp = settings.get("mma_nwarp")
+    if raw_nwarp is not None:
+        try:
+            nwarp = int(raw_nwarp)
+        except (TypeError, ValueError):
+            nwarp = None
+    else:
+        match = re.search(r"(?:^|[_-])w([1-9][0-9]*)\.so$", so_name)
+        if match:
+            nwarp = int(match.group(1))
+        elif so_name == "mxmmadec.so":
+            nwarp = 2
+        else:
+            nwarp = None
+
+    metadata = {"mma_so": so_name}
+    if nwarp is not None:
+        metadata["mma_nwarp"] = str(nwarp)
+        metadata["mma_variant"] = f"nwarp{nwarp}"
+    else:
+        metadata["mma_variant"] = "unknown"
+    return metadata
 
 
 def build_profile(
@@ -36,7 +71,10 @@ def build_profile(
         "source_kind": str(payload.get("kind")),
         "source_rounds": str(settings.get("rounds", "unknown")),
         "source_seed": str(settings.get("seed", "unknown")),
+        "kv_heads": str(settings.get("kv_heads", "unknown")),
+        "page_size": str(settings.get("page_size", "unknown")),
     }
+    environment.update(_mma_build_metadata(settings))
     points: list[ProfilePoint] = []
     required_ratio = 1.0 - minimum_improvement_pct / 100.0
 

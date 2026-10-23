@@ -2,6 +2,10 @@
 #include <torch/extension.h>
 #include <stdexcept>
 
+#ifndef MXFA_SINGLE_BUFFER
+#define MXFA_SINGLE_BUFFER 0
+#endif
+
 extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      void *O, int B, int S, int Hq, int Hkv,
                                      int D, int gq, float scale, int stage,
