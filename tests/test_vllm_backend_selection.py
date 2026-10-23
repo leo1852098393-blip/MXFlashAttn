@@ -511,3 +511,54 @@ def test_repository_root_is_not_on_sys_path_by_default(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "False"
+
+
+# --------------------------------------------------------------------------
+# Worker-side delivery of the registration
+# --------------------------------------------------------------------------
+
+
+def _launcher_scripts():
+    return sorted((REPO_ROOT / "scripts").glob("*.py"))
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "The C500 launchers only add the repository root to sys.path at "
+        "runtime, which is too late for sitecustomize: the interpreter has "
+        "already run its site initialisation.  The spawned EngineCore "
+        "therefore never imports the plugin, so the backend resolves to the "
+        "vendor implementation.  Exporting PYTHONPATH fixes the delivery."
+    ),
+)
+def test_c500_launchers_export_pythonpath():
+    """A launcher must put the repository root on PYTHONPATH, not sys.path."""
+    offenders = []
+    for script in _launcher_scripts():
+        text = script.read_text(encoding="utf-8", errors="replace")
+        if "PYTHONPATH" not in text:
+            offenders.append(script.name)
+    assert not offenders, (
+        "these launchers start vLLM without exporting PYTHONPATH, so the "
+        f"worker-side sitecustomize hook cannot fire: {sorted(offenders)}"
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "vLLM loads the vllm.general_plugins group in every process it "
+        "creates.  MetaX's own platform plugin is delivered that way, which "
+        "is why it is present in the EngineCore while this project - hooked "
+        "through sitecustomize - is not.  A general_plugins entry point is "
+        "the supported cross-process delivery mechanism."
+    ),
+)
+def test_project_declares_a_general_plugins_entry_point():
+    """The plugin must be delivered through vLLM's plugin entry point."""
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "vllm.general_plugins" in pyproject, (
+        "no vllm.general_plugins entry point is declared; the plugin will "
+        "not be loaded in spawned workers"
+    )
