@@ -93,6 +93,34 @@ static __device__ __forceinline__ float exp2_fast(float x) {
   return p * sc.f32;
 }
 
+/* ---- exponent implementation switch ---------------------------------------
+ * The polynomial above was written because the libdevice exp2f call was
+ * measured to break the software pipeline.  An isolated probe on C500
+ * (csrc_native/exp_probe.cu) then showed that the polynomial is the slowest
+ * of every candidate: on a dependent chain, exp2_fast costs 2436 ns per
+ * exponent against 1084 ns for __builtin_exp2f, 1180 ns for __expf and
+ * 1276 ns for __expf(x*ln2).
+ *
+ * The probe also showed why the original conclusion was off: exp2f and
+ * __builtin_exp2f are different functions.  exp2f lowers to a libdevice
+ * call; __builtin_exp2f is the form FlashAttention-2 uses and it is both
+ * faster and more accurate (the polynomial truncates at about 1.5e-6).
+ *
+ * MXFA_EXP_MODE 0 keeps the historical polynomial, 1 selects the hardware
+ * builtin.  Both are built so the two can be compared on the same instance.
+ */
+#ifndef MXFA_EXP_MODE
+#define MXFA_EXP_MODE 1
+#endif
+
+static __device__ __forceinline__ float m1_exp2(float x) {
+#if MXFA_EXP_MODE == 0
+  return exp2_fast(x);
+#else
+  return __builtin_exp2f(x);
+#endif
+}
+
 /* ---- M1 experimental register-pipeline kernel (not dispatched pending validation) ---- */
 template <int HD, int GQ>
 __global__ void paged_decode_reg(const unsigned short *__restrict__ Q,
@@ -733,7 +761,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
            * 实测数据 |s|<50，gate 测试范围安全；生产用 UM==2（mode 11）。 */
 #pragma unroll
           for (int jj = 0; jj < GQ; ++jj) {
-            float p = (s[jj] > -INFINITY) ? exp2_fast(s[jj]) : 0.f;
+            float p = (s[jj] > -INFINITY) ? m1_exp2(s[jj]) : 0.f;
             d += p;
             m = fmaxf(m, s[jj]);
             s[jj] = p;
@@ -751,7 +779,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
             /*桶上界：m_new/32 先向零截断再加 1 再乘 32（对负数按向零截断处理，
              * 结果恒满足 mb >= m_new）；不是数学 ceil，实现保持不变。 */
             float mb = ((float)(int)(m_new * 0.03125f) + 1.f) * 32.f;
-            float os = exp2_fast(m - mb);       /* m=-inf 时 os=0，d/o 本就为零 */
+            float os = m1_exp2(m - mb);       /* m=-inf 时 os=0，d/o 本就为零 */
             d *= os;
 #pragma unroll
             for (int i = 0; i < VEC; ++i) o[i] *= os;
@@ -759,7 +787,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
           }
 #pragma unroll
           for (int jj = 0; jj < GQ; ++jj) {
-            float p = (s[jj] > -INFINITY) ? exp2_fast(s[jj] - m) : 0.f;
+            float p = (s[jj] > -INFINITY) ? m1_exp2(s[jj] - m) : 0.f;
             d += p;
             s[jj] = p;
           }
@@ -767,13 +795,13 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
         float m_new = m;
 #pragma unroll
         for (int jj = 0; jj < GQ; ++jj) m_new = fmaxf(m_new, s[jj]);
-        float os = (m_new > -INFINITY) ? exp2_fast(m_prev - m_new) : 1.f;
+        float os = (m_new > -INFINITY) ? m1_exp2(m_prev - m_new) : 1.f;
         d *= os;
 #pragma unroll
         for (int i = 0; i < VEC; ++i) o[i] *= os;
 #pragma unroll
         for (int jj = 0; jj < GQ; ++jj) {
-          float p = (s[jj] > -INFINITY) ? exp2_fast(s[jj] - m_new) : 0.f;
+          float p = (s[jj] > -INFINITY) ? m1_exp2(s[jj] - m_new) : 0.f;
           d += p;
           s[jj] = p;
         }
@@ -815,7 +843,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
     /* UM 收尾：把 (o,d) 从 φ=0 基准换算回真实 max 基准：o = o'·2^(-m)。
      * merge/输出代码不变，输出比值 o/d 数学不变。（UM==2 分桶版 m 已是
      * m_used 基准，无需换算。） */
-    float osf = (m > -INFINITY) ? exp2_fast(-m) : 0.f;
+    float osf = (m > -INFINITY) ? m1_exp2(-m) : 0.f;
     d *= osf;
 #pragma unroll
     for (int i = 0; i < VEC; ++i) o[i] *= osf;

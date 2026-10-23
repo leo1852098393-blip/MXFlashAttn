@@ -32,6 +32,27 @@
 - The C500 launchers export `PYTHONPATH` so that an uninstalled checkout still
   reaches the spawned worker through `sitecustomize`.
 
+### Exponent path: measured, and the roadmap corrected
+
+- Decoded what the hardware instruction actually is: llvm.mxc.expadd.f32.i32(X, Y)
+  computes 2^X * 2^Y, and the compiler uses it for exp(a - b) and for overflow
+  protection.  v7 gets it because it writes __expf(sc[s] - m); M1's hand written
+  polynomial never can.
+- An isolated probe of nine exponent implementations shows the polynomial
+  MXFlashAttn has been using is the slowest of them all: 2436 ns per dependent
+  exponent against 1084 ns for __builtin_exp2f.  The original conclusion
+  ("exp2f is a libdevice call that breaks the pipeline") was about exp2f, which
+  is a different function from __builtin_exp2f.
+- End to end the change is worth 0.5% to 1.5% only, because M1's exponents are
+  independent of each other and their latency is hidden by ILP.  The exponent is
+  not on the critical path.
+- The change is kept anyway: slightly faster, more accurate (1 ulp instead of a
+  1.5e-6 truncation) and 993 fewer llvm.floor.f32 in the IR.  MXFA_EXP_MODE
+  selects the implementation, with the historical polynomial still available.
+- Consequence for the plan: the cross lane reduction is the real critical path
+  (4231 llvm.mxc.mov.shfl.i32 against 0 in v7), not the exponent.  The Gate 4
+  note proposing expadd as the next move is superseded.
+
 ### Rechecked on the vLLM 0.17 C500 instance (2026-10-23)
 
 - The long-decode headline numbers reproduce within 6%: 3.59x -> 3.54x and
