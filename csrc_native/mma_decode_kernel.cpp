@@ -6,7 +6,7 @@
  *   where X and Y are row-major 16x16 matrices and thread tid loads
  *   X[4*(tid>>4)+v][tid&15] (v = 0..3) into reg0={v0,v1}, reg1={v2,v3}.
  *
- * Algorithm (one CTA per (batch, kv_head), 64 threads = one MACA warp):
+ * Algorithm (one CTA per (batch, kv_head), NWARP warps of 64 threads):
  *   QK: D[key][query] = sum_d K[key][d] * Q[query][d]
  *        -> X[d][key] = K[key][d] (X = K^T), Y[d][query] = Q[query][d] (Y = Q^T)
  *   PV: D[dim][query] = sum_key V[key][dim] * P[query][key]
@@ -21,6 +21,14 @@
  *     different factors;
  *   * the next key tile's global loads are issued before the current tile's
  *     math, so the HBM latency is hidden.
+ *
+ * NWARP: the warps of one CTA take different key tiles.  With one warp per
+ * CTA nothing hides the fragment load latency behind other work -- the
+ * measured cost of one MMA went from 22-30 cycles in isolation to about
+ * 100 cycles in situ -- and the staging stage is limited by how many bytes
+ * are in flight.  More warps per CTA fix both, and the warps are fully
+ * independent (each owns its own K/V tiles), so the tile loop needs no
+ * barrier at all.
  *
  * The GQA cost: a 16x16 MMA tile can only carry the query heads of one KV
  * head, so only GQ/16 of the tile is useful.
@@ -67,11 +75,12 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
   return (unsigned short)(sign | ((unsigned int)e << 10) | m);
 }
 
+#define FULL_MASK64 ((unsigned long long)-1)
+
 /* Element offset of one (key, dim) pair inside a K or V cache.
  * The paged layout is [page, slot, kv_heads, head_dim] addressed through
  * a per-sequence block table, which is what vLLM hands to the backend;
- * the dense layout is [batch, seq, kv_heads, head_dim].
- */
+ * the dense layout is [batch, seq, kv_heads, head_dim]. */
 static __device__ __forceinline__ size_t kv_offset(
     const int *__restrict__ block_table, int bt_stride, bool paged,
     int page_size, int bid, int key, int Hkv, int D, int col) {
@@ -83,43 +92,43 @@ static __device__ __forceinline__ size_t kv_offset(
   return (size_t)key * Hkv * D + (size_t)col;
 }
 
-#define FULL_MASK64 ((unsigned long long)-1)
-
-template <int D, int GQ, int STAGE>
-__global__ __launch_bounds__(64) void mma_decode_kernel(
+template <int D, int GQ, int STAGE, int NWARP>
+__global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
     const uint16_t *__restrict__ Q, const uint16_t *__restrict__ K,
     const uint16_t *__restrict__ V, uint16_t *__restrict__ O,
     const int *__restrict__ block_table, const int *__restrict__ seqlens,
     int S, int Hq, int Hkv, int page_size, int bt_stride, float scale) {
   constexpr int KT = 16;             /* key tile                                 */
   constexpr int DT = D / 16;         /* dim tiles                                */
-  constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no bank clash) */
+  constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no clash)  */
+  constexpr int VPR = 8;             /* halves per 16B load                      */
+  constexpr int VPT = D / VPR;       /* 16B chunks per key row                   */
+  constexpr int NLD = KT * VPT / 64; /* 16B loads per thread per tile            */
 #ifndef MXFA_QK_TILES
 #define MXFA_QK_TILES DT
 #endif
 #ifndef MXFA_PV_TILES
 #define MXFA_PV_TILES DT
 #endif
-  constexpr int VPR = 8;             /* halves per 16B load                      */
-  constexpr int VPT = D / VPR;       /* 16B chunks per key row                   */
-  constexpr int NLD = KT * VPT / 64; /* 16B loads per thread per tile            */
 
-  const int tid = threadIdx.x;       /* 0..63                                    */
-  const int q4 = tid >> 4;           /* 0..3   -> the 4 MMA rows the thread owns */
-  const int cq = tid & 15;           /* 0..15  -> the query slot inside the tile */
+  const int tid = threadIdx.x;        /* 0..64*NWARP-1                           */
+  const int warp = tid >> 6;          /* 0..NWARP-1                              */
+  const int lane = tid & 63;          /* lane inside the 64-thread MMA group    */
+  const int q4 = lane >> 4;           /* 0..3   -> the 4 MMA rows the thread owns */
+  const int cq = lane & 15;           /* 0..15  -> the query slot inside the tile */
   const int bid = blockIdx.x;
   const int kvh = blockIdx.y;
   const int qbase = kvh * GQ;
 
   extern __shared__ uint16_t smem[];
-  uint16_t *sK = smem;                        /* [2][KT][STRIDE] keys,   natural */
-  uint16_t *sV = sK + 2 * KT * STRIDE;        /* [2][KT][STRIDE] values, natural */
-  uint16_t *sQ = sV + 2 * KT * STRIDE;        /* [16][STRIDE]    queries,natural */
+  uint16_t *sK = smem;                                  /* [2*NWARP][KT][STRIDE] */
+  uint16_t *sV = sK + 2 * NWARP * KT * STRIDE;           /* [2*NWARP][KT][STRIDE] */
+  uint16_t *sQ = sV + 2 * NWARP * KT * STRIDE;           /* [16][STRIDE]           */
 
-  /* ---- load Q (once) ---- */
+  /* ---- load Q (once, shared by every warp) ---- */
   if constexpr (STAGE >= 1) {
     const uint16_t *qsrc = Q + (size_t)bid * Hq * D + (size_t)qbase * D;
-    for (int i = tid; i < 16 * D; i += 64) {
+    for (int i = tid; i < 16 * D; i += 64 * NWARP) {
       int row = i / D, col = i - row * D;
       /* rows >= GQ belong to query slots that do not exist: zero them so the
        * MMA never reads uninitialised shared memory. */
@@ -127,6 +136,17 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
     }
   }
   __syncthreads();
+
+  const bool paged = block_table != nullptr;
+  const int seq_len = (seqlens != nullptr) ? seqlens[bid] : S;
+  const uint16_t *kbase = paged
+      ? (K + (size_t)kvh * D)
+      : (K + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
+  const uint16_t *vbase = paged
+      ? (V + (size_t)kvh * D)
+      : (V + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
+  const int ntiles = (seq_len + KT - 1) / KT;
+  const int ngroups = (ntiles + NWARP - 1) / NWARP;
 
   /* ---- Q fragments stay in registers for the whole sequence ---- */
   V2 qfrag[DT];
@@ -149,76 +169,53 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
   float l_prev = 0.f;
   float p[4] = {0.f, 0.f, 0.f, 0.f};
 
-  const bool paged = block_table != nullptr;
-  const int seq_len = (seqlens != nullptr) ? seqlens[bid] : S;
-  const uint16_t *kbase = paged
-      ? (K + (size_t)kvh * D)
-      : (K + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
-  const uint16_t *vbase = paged
-      ? (V + (size_t)kvh * D)
-      : (V + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
-  const int ntiles = (seq_len + KT - 1) / KT;
-
-  /* ---- prefetch registers ---- */
+  /* ---- per warp prefetch registers ---- */
   V4 kreg[NLD], vreg[NLD];
-  if constexpr (STAGE >= 2) {
-#pragma unroll
-    for (int j = 0; j < NLD; ++j) {
-      int i = tid + j * 64;
-      int row = i / VPT;
-      int col = (i - row * VPT) * VPR;
-      int key = row;
-      kreg[j] = {0, 0, 0, 0};
-      vreg[j] = {0, 0, 0, 0};
-      if (key < seq_len) {
-        size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
-                              key, Hkv, D, col);
-        kreg[j] = *(const V4 *)(kbase + off);
-        vreg[j] = *(const V4 *)(vbase + off);
-      }
-    }
-  }
 
-  for (int tb = 0; tb < ntiles; ++tb) {
-    const int k0 = tb * KT;
-    const int cur = tb & 1;
+  for (int it = 0; it < ngroups; ++it) {
+    const int tb = it * NWARP + warp;          /* this warp's tile          */
+    const int cur = (it & 1) * NWARP + warp;  /* its double buffer slot    */
     uint16_t *cK = sK + cur * KT * STRIDE;
     uint16_t *cV = sV + cur * KT * STRIDE;
 
-    /* ---- publish the prefetched tile, then start the next one ---- */
     if constexpr (STAGE >= 2) {
-#ifdef MXFA_NO_PREFETCH
-      /* diagnostic: load and publish in the same iteration */
-#pragma unroll
-      for (int j = 0; j < NLD; ++j) {
-        int i = tid + j * 64;
-        int row = i / VPT;
-        int col = (i - row * VPT) * VPR;
-        int key = tb * KT + row;
-        size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
-                              key, Hkv, D, col);
-        kreg[j] = (key < seq_len) ? *(const V4 *)(kbase + off) : V4{0, 0, 0, 0};
-        vreg[j] = (key < seq_len) ? *(const V4 *)(vbase + off) : V4{0, 0, 0, 0};
-      }
-#endif
-#pragma unroll
-      for (int j = 0; j < NLD; ++j) {
-        int i = tid + j * 64;
-        int row = i / VPT;
-        int col = (i - row * VPT) * VPR;
-        *(V4 *)(cK + row * STRIDE + col) = kreg[j];
-        *(V4 *)(cV + row * STRIDE + col) = vreg[j];
-      }
-      __syncthreads();
-#ifndef MXFA_NO_PREFETCH
-      if (tb + 1 < ntiles) {
-        int nb = (tb + 1) * KT;
+      if (tb < ntiles) {
+        const int k0 = tb * KT;
 #pragma unroll
         for (int j = 0; j < NLD; ++j) {
-          int i = tid + j * 64;
+          int i = lane + j * 64;
           int row = i / VPT;
           int col = (i - row * VPT) * VPR;
-          int key = nb + row;
+          int key = k0 + row;
+          kreg[j] = {0, 0, 0, 0};
+          vreg[j] = {0, 0, 0, 0};
+          if (key < seq_len) {
+            size_t off = kv_offset(block_table, bt_stride, paged, page_size, bid,
+                                  key, Hkv, D, col);
+            kreg[j] = *(const V4 *)(kbase + off);
+            vreg[j] = *(const V4 *)(vbase + off);
+          }
+        }
+        /* publish into the shared buffer */
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          int i = lane + j * 64;
+          int row = i / VPT;
+          int col = (i - row * VPT) * VPR;
+          *(V4 *)(cK + row * STRIDE + col) = kreg[j];
+          *(V4 *)(cV + row * STRIDE + col) = vreg[j];
+        }
+      }
+      /* start the next load so it overlaps the math below */
+      const int tbn = (it + 1) * NWARP + warp;
+      if (tbn < ntiles) {
+        const int k0 = tbn * KT;
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          int i = lane + j * 64;
+          int row = i / VPT;
+          int col = (i - row * VPT) * VPR;
+          int key = k0 + row;
           kreg[j] = {0, 0, 0, 0};
           vreg[j] = {0, 0, 0, 0};
           if (key < seq_len) {
@@ -229,8 +226,12 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
           }
         }
       }
-#endif
     }
+
+    if (tb >= ntiles) {
+      continue;   /* this warp has no work in this group */
+    }
+    const int k0 = tb * KT;
 
     /* ---- QK: D[key][query] = sum_d K[key][d] * Q[query][d] ---- */
     float acc_s[4] = {0.f, 0.f, 0.f, 0.f};
@@ -318,13 +319,75 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
 
   /* ---- reconcile the four threads that share a query head (once) ---- */
   float l_g = l_prev;
+  float m_g = m_prev;
   if constexpr (STAGE >= 5) {
+    m_g = fmaxf(m_prev, __shfl_xor_sync(FULL_MASK64, m_prev, 16));
+    m_g = fmaxf(m_g, __shfl_xor_sync(FULL_MASK64, m_prev, 32));
+    l_g = l_prev * __builtin_exp2f(m_prev - m_g);
     l_g += __shfl_xor_sync(FULL_MASK64, l_g, 16);
     l_g += __shfl_xor_sync(FULL_MASK64, l_g, 32);
   }
+
+  if constexpr (NWARP > 1) {
+    /* The warps of this CTA covered different key ranges of the same query
+     * heads, so their partial results have to be merged.  The K/V shared
+     * memory is free at this point and is reused for the exchange. */
+    float *ex = (float *)smem;
+    float *ml = ex + 64 * NWARP * DT * 4;
+    __syncthreads();
+    if (lane < 16) {
+      ml[(warp * 16 + cq) * 2 + 0] = m_g;
+      ml[(warp * 16 + cq) * 2 + 1] = l_g;
+    }
+    __syncthreads();
+    float m_all = ml[cq * 2 + 0];
+#pragma unroll
+    for (int w = 0; w < NWARP; ++w) {
+      float mw = ml[(w * 16 + cq) * 2 + 0];
+      m_all = fmaxf(m_all, mw);
+    }
+    float l_all = 0.f;
+#pragma unroll
+    for (int w = 0; w < NWARP; ++w) {
+      float mw = ml[(w * 16 + cq) * 2 + 0];
+      float lw = ml[(w * 16 + cq) * 2 + 1];
+      l_all += lw * __builtin_exp2f(mw - m_all);
+    }
+    float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
+    const int other_warp = (warp + 1) % NWARP;
+    float m_other = ml[(other_warp * 16 + cq) * 2 + 0];
+    float my_scale = __builtin_exp2f(m_g - m_all) * inv_l;
+    float other_scale = __builtin_exp2f(m_other - m_all) * inv_l;
+    float *mine = ex + (warp * 64 + lane) * DT * 4;
+#pragma unroll
+    for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+      for (int j = 0; j < 4; ++j) mine[dt * 4 + j] = acc_o[dt][j];
+    __syncthreads();
+    float *other = ex + (other_warp * 64 + lane) * DT * 4;
+    if (cq < GQ) {
+      uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+#pragma unroll
+      for (int dt = 0; dt < DT; ++dt) {
+        float sum[4];
+#pragma unroll
+        for (int j = 0; j < 4; ++j)
+          sum[j] = mine[dt * 4 + j] * my_scale
+                 + other[dt * 4 + j] * other_scale;
+        uint16_t ov[4];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) ov[j] = fast_f2h(sum[j]);
+        oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+        oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+        oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+        oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+      }
+    }
+    return;
+  }
+
   float inv_l = (l_g > 0.f) ? (1.f / l_g) : 0.f;
   float oscale = inv_l;   /* every thread already uses the shared maximum */
-
   if (cq < GQ) {
     uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
 #pragma unroll
@@ -341,19 +404,24 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
   }
 }
 
-template <int D, int GQ, int STAGE>
+template <int D, int GQ, int STAGE, int NWARP>
 static void launch_mma_decode(const void *Q, const void *K, const void *V, void *O,
                               const void *block_table, const void *seqlens,
                               int B, int S, int Hq, int Hkv, int page_size,
                               int bt_stride, float scale, void *stream) {
   constexpr int STRIDE = D + 16;
-  constexpr int SMEM = (2 * 16 * STRIDE + 2 * 16 * STRIDE + 16 * STRIDE) * (int)sizeof(uint16_t);
+  constexpr int SMEM = (2 * NWARP * 16 * STRIDE + 2 * NWARP * 16 * STRIDE
+                        + 16 * STRIDE) * (int)sizeof(uint16_t);
   dim3 grid(B, Hkv);
-  mma_decode_kernel<D, GQ, STAGE><<<grid, 64, SMEM, (mcStream_t)stream>>>(
+  mma_decode_kernel<D, GQ, STAGE, NWARP><<<grid, 64 * NWARP, SMEM, (mcStream_t)stream>>>(
       (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,
       (uint16_t *)O, (const int *)block_table, (const int *)seqlens,
       S, Hq, Hkv, page_size, bt_stride, scale);
 }
+
+#ifndef MXFA_NWARP
+#define MXFA_NWARP 1
+#endif
 
 extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      void *O, int B, int S, int Hq, int Hkv,
@@ -361,17 +429,17 @@ extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      const void *block_table,
                                      const void *seqlens, int page_size,
                                      int bt_stride, void *stream) {
-#define LAUNCH(d, g, s) \
-  launch_mma_decode<d, g, s>(Q, K, V, O, block_table, seqlens, B, S, Hq, Hkv, \
-                          page_size, bt_stride, scale, stream); return;
+#define LAUNCH(d, g, s, w) \
+  launch_mma_decode<d, g, s, w>(Q, K, V, O, block_table, seqlens, B, S, Hq, Hkv, \
+                                page_size, bt_stride, scale, stream); return;
 #define LAUNCH_STAGE(d, g) \
   switch (stage) { \
-    case 0: LAUNCH(d, g, 0) \
-    case 1: LAUNCH(d, g, 1) \
-    case 2: LAUNCH(d, g, 2) \
-    case 3: LAUNCH(d, g, 3) \
-    case 4: LAUNCH(d, g, 4) \
-    default: LAUNCH(d, g, 5) \
+    case 0: LAUNCH(d, g, 0, MXFA_NWARP) \
+    case 1: LAUNCH(d, g, 1, MXFA_NWARP) \
+    case 2: LAUNCH(d, g, 2, MXFA_NWARP) \
+    case 3: LAUNCH(d, g, 3, MXFA_NWARP) \
+    case 4: LAUNCH(d, g, 4, MXFA_NWARP) \
+    default: LAUNCH(d, g, 5, MXFA_NWARP) \
   }
   if (D == 128) {
     switch (gq) {

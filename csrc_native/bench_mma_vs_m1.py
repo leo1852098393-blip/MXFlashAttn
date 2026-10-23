@@ -11,7 +11,9 @@ from local_paths import NATIVE_DIR
 
 
 def load(name, so):
-    spec = importlib.util.spec_from_file_location(name, os.path.join(str(NATIVE_DIR), so))
+    # the pybind module name has to match the shared object name
+    spec = importlib.util.spec_from_file_location(
+        so[:-3] if so.endswith(".so") else so, os.path.join(str(NATIVE_DIR), so))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
