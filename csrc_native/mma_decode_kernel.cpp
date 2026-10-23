@@ -69,11 +69,11 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 
 #define FULL_MASK64 ((unsigned long long)-1)
 
-template <int D, int GQ>
+template <int D, int GQ, int STAGE>
 __global__ __launch_bounds__(64) void mma_decode_kernel(
     const uint16_t *__restrict__ Q, const uint16_t *__restrict__ K,
     const uint16_t *__restrict__ V, uint16_t *__restrict__ O,
-    int S, int Hq, int Hkv, float scale, int stage) {
+    int S, int Hq, int Hkv, float scale) {
   constexpr int KT = 16;             /* key tile                                 */
   constexpr int DT = D / 16;         /* dim tiles                                */
   constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no bank clash) */
@@ -94,7 +94,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
   uint16_t *sQ = sV + 2 * KT * STRIDE;        /* [16][STRIDE]    queries,natural */
 
   /* ---- load Q (once) ---- */
-  if (stage >= 1) {
+  if constexpr (STAGE >= 1) {
     const uint16_t *qsrc = Q + (size_t)bid * Hq * D + (size_t)qbase * D;
     for (int i = tid; i < 16 * D; i += 64) {
       int row = i / D, col = i - row * D;
@@ -130,7 +130,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
 
   /* ---- prefetch registers ---- */
   V4 kreg[NLD], vreg[NLD];
-  if (stage >= 2) {
+  if constexpr (STAGE >= 2) {
 #pragma unroll
     for (int j = 0; j < NLD; ++j) {
       int i = tid + j * 64;
@@ -153,7 +153,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
     uint16_t *cV = sV + cur * KT * STRIDE;
 
     /* ---- publish the prefetched tile, then start the next one ---- */
-    if (stage >= 2) {
+    if constexpr (STAGE >= 2) {
 #pragma unroll
       for (int j = 0; j < NLD; ++j) {
         int i = tid + j * 64;
@@ -196,7 +196,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
     }
 
     /* ---- softmax: thread local over 4 consecutive keys ---- */
-    if (stage >= 3) {
+    if constexpr (STAGE >= 3) {
       float s[4];
 #pragma unroll
       for (int j = 0; j < 4; ++j) {
@@ -212,7 +212,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
       /* The PV MMA sums the 16 keys of the tile INSIDE the tensor core, so the
        * exponent reference has to be shared by the four threads that own those
        * keys (lanes c, c+16, c+32, c+48). */
-      if (stage >= 5) {
+      if constexpr (STAGE >= 5) {
         m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 16));
         m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 32));
       }
@@ -235,7 +235,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
     }
 
     /* ---- PV: D[dim][query] = sum_key V[key][dim] * P[query][key] ---- */
-    if (stage >= 4) {
+    if constexpr (STAGE >= 4) {
       V2 pfrag = {pk2(fast_f2h(p[0]), fast_f2h(p[1])),
                   pk2(fast_f2h(p[2]), fast_f2h(p[3]))};
 #pragma unroll
@@ -255,7 +255,7 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
 
   /* ---- reconcile the four threads that share a query head (once) ---- */
   float l_g = l_prev;
-  if (stage >= 5) {
+  if constexpr (STAGE >= 5) {
     l_g += __shfl_xor_sync(FULL_MASK64, l_g, 16);
     l_g += __shfl_xor_sync(FULL_MASK64, l_g, 32);
   }
@@ -278,41 +278,51 @@ __global__ __launch_bounds__(64) void mma_decode_kernel(
   }
 }
 
-template <int D, int GQ>
+template <int D, int GQ, int STAGE>
 static void launch_mma_decode(const void *Q, const void *K, const void *V, void *O,
-                              int B, int S, int Hq, int Hkv, float scale, int stage,
+                              int B, int S, int Hq, int Hkv, float scale,
                               void *stream) {
   constexpr int STRIDE = D + 16;
   constexpr int SMEM = (2 * 16 * STRIDE + 2 * 16 * STRIDE + 16 * STRIDE) * (int)sizeof(uint16_t);
   dim3 grid(B, Hkv);
-  mma_decode_kernel<D, GQ><<<grid, 64, SMEM, (mcStream_t)stream>>>(
+  mma_decode_kernel<D, GQ, STAGE><<<grid, 64, SMEM, (mcStream_t)stream>>>(
       (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,
-      (uint16_t *)O, S, Hq, Hkv, scale, stage);
+      (uint16_t *)O, S, Hq, Hkv, scale);
 }
 
 extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      void *O, int B, int S, int Hq, int Hkv,
                                      int D, int gq, float scale, int stage,
                                      void *stream) {
-#define LAUNCH(d, g) \
-  launch_mma_decode<d, g>(Q, K, V, O, B, S, Hq, Hkv, scale, stage, stream);
+#define LAUNCH(d, g, s) \
+  launch_mma_decode<d, g, s>(Q, K, V, O, B, S, Hq, Hkv, scale, stream); return;
+#define LAUNCH_STAGE(d, g) \
+  switch (stage) { \
+    case 0: LAUNCH(d, g, 0) \
+    case 1: LAUNCH(d, g, 1) \
+    case 2: LAUNCH(d, g, 2) \
+    case 3: LAUNCH(d, g, 3) \
+    case 4: LAUNCH(d, g, 4) \
+    default: LAUNCH(d, g, 5) \
+  }
   if (D == 128) {
     switch (gq) {
-      case 1: LAUNCH(128, 1) return;
-      case 2: LAUNCH(128, 2) return;
-      case 4: LAUNCH(128, 4) return;
-      case 8: LAUNCH(128, 8) return;
+      case 1: LAUNCH_STAGE(128, 1)
+      case 2: LAUNCH_STAGE(128, 2)
+      case 4: LAUNCH_STAGE(128, 4)
+      case 8: LAUNCH_STAGE(128, 8)
       default: break;
     }
   }
   if (D == 64) {
     switch (gq) {
-      case 1: LAUNCH(64, 1) return;
-      case 2: LAUNCH(64, 2) return;
-      case 4: LAUNCH(64, 4) return;
-      case 8: LAUNCH(64, 8) return;
+      case 1: LAUNCH_STAGE(64, 1)
+      case 2: LAUNCH_STAGE(64, 2)
+      case 4: LAUNCH_STAGE(64, 4)
+      case 8: LAUNCH_STAGE(64, 8)
       default: break;
     }
   }
+#undef LAUNCH_STAGE
 #undef LAUNCH
 }
