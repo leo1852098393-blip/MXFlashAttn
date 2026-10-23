@@ -339,3 +339,35 @@ shuffle 归约），官方内核用张量核（MMA）算 QK^T，跨 lane 归约�
 * **路线 B：承认内核不是竞争力来源**——把项目重心移到集成层（worker 进程接管、
   dispatch 证据链、形状守卫契约、公平对照矩阵），让 M1 成为"官方张量核之外
   可审计、可回退的补充路径"，由 dispatch 策略按形状选择。
+
+### GQA 分组扫描与"能否赢"的定论（2026-10-23 续）
+
+内核级对拍（`bench_c500_decode_paired.py`，vendor vs M1 多档 NP，9 轮随机交错，
+随机物理页映射，q_heads=16 / head_dim=128 / kv_heads=16/GQ）：
+
+| GQ | batch=1,S=512 | batch=16,S=512 | batch=16,S=2048 |
+|---|---|---|---|
+| 1 | 0.597× | 0.388× | 0.411× |
+| 2 | 0.793× | 0.329× | 0.271× |
+| 4 | 0.828× | 0.246× | 0.174× |
+| 8 | 0.695× | 0.212× | 0.114× |
+
+（数值是 M1/vendor，<1 表示 M1 更慢。）
+
+**两条结构规律**：
+1. **官方耗时随 GQA 分组变大而大幅下降**（batch=16/S=2048：0.201 → 0.048 ms，快 4.2×），
+   因为它的 kBlockM=16 tile 把一次 K tile 读取分摊给同一 KV head 下的多个 query head；
+2. **M1 耗时基本不随 GQA 变化**（0.490 → 0.422 ms），标量路径的成本与分组大小无关。
+
+**⇒ 差距是 GQA 分组大小的单调函数，M1 在任何形状上都不赢。**
+"�� HA / MQA 是 M1 生态位"的假设被证伪（即使在张量核最不擅长的 GQ=1，官方仍快 1.7× ~ 2.6×）。
+
+**但 GQ=1 的扩展是正确可用的**：max_abs_error 6.1e-5 ~ 1.2e-4（fp16 量级）。
+`m1_kernel.cpp` 新增 `MXFA_GQ_EXTRA` 编译开关（0 = 保持已发布 contract {2,4,8}；
+1 = 额外允许 GQ=1，仅供测量）。**注意守卫在 kernel 与 binding 两处重复，
+放宽时必须同时改**（split 入口与 cp 直通入口各有一份）。
+
+**附带发现**：0.17 上 `VLLM_ATTENTION_BACKEND` 选 FLASHINFER / TRITON_ATTN 时，
+**我们自己的 M1 split 内核没有被选中**（dispatch 事件是 `native_decode` 而不是
+`m1_split_decode`），只有 FLASH_ATTN 档才派发 M1。这是插件 dispatch 策略与 vLLM
+backend 选择耦合导致的问题，需单独定位。

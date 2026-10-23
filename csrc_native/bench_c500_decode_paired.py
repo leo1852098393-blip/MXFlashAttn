@@ -36,6 +36,10 @@ def main():
     parser.add_argument("--iterations", type=int, default=30)
     parser.add_argument("--rounds", type=int, default=15)
     parser.add_argument("--max-seconds", type=int, default=300)
+    parser.add_argument("--q-heads", type=int, default=16,
+                        help="query heads; GQA ratio = q_heads / kv_heads")
+    parser.add_argument("--kv-heads", type=int, default=4,
+                        help="key/value heads; GQA ratio = q_heads / kv_heads")
     args = parser.parse_args()
     if min(*args.batches, *args.seqlens, *args.nparts, args.iterations,
            args.rounds, args.max_seconds) <= 0:
@@ -63,7 +67,8 @@ def main():
             if time.monotonic() - started > args.max_seconds:
                 payload["status"] = "time_budget_reached"
                 break
-            page_size, head_dim, q_heads, kv_heads = 16, 128, 16, 4
+            page_size, head_dim = 16, 128
+            q_heads, kv_heads = args.q_heads, args.kv_heads
             page_count = batch * math.ceil(seqlen / page_size)
             torch.manual_seed(20261022 + 13 * batch + seqlen)
             q = torch.randn(batch, 1, q_heads, head_dim, device="cuda",

@@ -93,6 +93,24 @@ static __device__ __forceinline__ float exp2_fast(float x) {
   return p * sc.f32;
 }
 
+/* ---- extended GQA contract ----------------------------------------------
+ * GQ = 3/5/6/7 are rejected because BDZ = NTH/(BDX*GQ) truncates and
+ * produces silently wrong results.  GQ = 1 (MQA / MHA) is the one ratio
+ * outside the shipped set that the layout represents exactly: BDZ stays an
+ * integer (256/16 = 16 for head_dim 128, 256/8 = 32 for head_dim 64), the
+ * thread count still matches NTH, and the head mapping reduces to
+ * kvh = block_head.  Whether it is *faster* than the vendor kernel is an
+ * open question: the vendor computes QK^T with tensor cores, whose
+ * kBlockM = 16 tile has to span 16 distinct KV heads when GQ = 1, so the
+ * K-tile reuse collapses exactly in that regime.
+ *
+ * MXFA_GQ_EXTRA = 0 keeps the shipped contract {2,4,8}.
+ * MXFA_GQ_EXTRA = 1 additionally allows GQ = 1, for measurement only.
+ */
+#ifndef MXFA_GQ_EXTRA
+#define MXFA_GQ_EXTRA 0
+#endif
+
 /* ---- exponent implementation switch ---------------------------------------
  * The polynomial above was written because the libdevice exp2f call was
  * measured to break the software pipeline.  An isolated probe on C500
@@ -1142,6 +1160,9 @@ static int launch_split_dispatch(const void *q, const void *k, const void *v, co
                                  mcStream_t st) {
   const int GQ = HQ / HKV;
   switch (GQ) {
+#if MXFA_GQ_EXTRA
+    case 1: return launch_split<HD, 1>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
+#endif
     case 2: return launch_split<HD, 2>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
     case 3: return launch_split<HD, 3>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
     case 4: return launch_split<HD, 4>(q,k,v,bt,sl,out,ows,mdws,scale,B,HQ,HKV,PS,BTW,bf16,NP,c_len,um,unroll_combine,k_s0,k_s1,k_s2,k_s3,v_s0,v_s1,v_s2,v_s3,st);
@@ -1337,10 +1358,17 @@ extern "C" int mxfa_paged_decode_m1_launch(const void *q, const void *k, const v
   /* 当前生产 contract 仅开放已验证的 GQ={2,4,8}。
    * GQ=3/5/6/7 在当前 NTH/BDX 布局下实测会因整数布局截断产生静默错误；
    * 其他比率（例如 GQ=16）未完成线程布局、资源占用和 correctness 验证，当前明确拒绝。 */
+#if MXFA_GQ_EXTRA
+  if (GQ != 1 && GQ != 2 && GQ != 4 && GQ != 8) return -1;
+#else
   if (GQ != 2 && GQ != 4 && GQ != 8) return -1;
+#endif
   mcStream_t st = (mcStream_t)stream;
   if (D == 128) {
     switch (GQ) {
+#if MXFA_GQ_EXTRA
+      case 1: return launch_cp_dispatch<128, 1>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
+#endif
       case 2: return launch_cp_dispatch<128, 2>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
       case 3: return launch_cp_dispatch<128, 3>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
       case 4: return launch_cp_dispatch<128, 4>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
@@ -1351,6 +1379,9 @@ extern "C" int mxfa_paged_decode_m1_launch(const void *q, const void *k, const v
     }
   } else {
     switch (GQ) {
+#if MXFA_GQ_EXTRA
+      case 1: return launch_cp_dispatch<64, 1>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
+#endif
       case 2: return launch_cp_dispatch<64, 2>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
       case 3: return launch_cp_dispatch<64, 3>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
       case 4: return launch_cp_dispatch<64, 4>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, mode, st);
@@ -1378,7 +1409,11 @@ extern "C" int mxfa_paged_decode_split_launch(const void *q, const void *k, cons
   const int GQ = HQ / HKV;
   if (HQ % HKV != 0) return -1;
   if (D != 128 && D != 64) return -1;
+#if MXFA_GQ_EXTRA
+  if ((GQ != 1 && GQ != 2 && GQ != 4 && GQ != 8) || NP < 1) return -1;
+#else
   if ((GQ != 2 && GQ != 4 && GQ != 8) || NP < 1) return -1;
+#endif
   if (unroll_combine && (NP & (NP - 1))) return -1;
   if (qhead && unroll_combine) return -1;
   mcStream_t st = (mcStream_t)stream;

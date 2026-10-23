@@ -32,6 +32,29 @@
 - The C500 launchers export `PYTHONPATH` so that an uninstalled checkout still
   reaches the spawned worker through `sitecustomize`.
 
+### GQA sweep: where the self written kernel stands
+
+- A kernel level paired sweep over GQ in {1, 2, 4, 8} (vendor against the best
+  M1 split count, nine interleaved randomised rounds, random physical page
+  mapping) shows M1 behind the vendor everywhere, from 1.7x at GQ=1 to 8.8x at
+  GQ=8.
+- The reason is structural and now measured: the vendor's time falls sharply as
+  the GQA group grows - its kBlockM = 16 tile amortises one K tile read over
+  several query heads - while M1's time barely moves, because a scalar path
+  does not care how the group is sized.  The gap is therefore a monotone
+  function of the GQA group size.
+- The hypothesis that MHA or MQA would be a niche for M1 is refuted: even at
+  GQ=1, where the tensor core is least efficient, the vendor stays 1.7x to
+  2.6x ahead.
+- Extending the contract to GQ=1 does work numerically (max absolute error
+  6.1e-5 to 1.2e-4).  MXFA_GQ_EXTRA adds it behind a compile time switch that
+  defaults to the shipped contract {2,4,8}.  Note that the guard exists twice,
+  in the split entry and in the direct entry, and both have to move together.
+- Incidental finding: with VLLM_ATTENTION_BACKEND set to FLASHINFER or
+  TRITON_ATTN, the M1 split kernel is not dispatched at all - the events show
+  native_decode instead of m1_split_decode.  Only the FLASH_ATTN backend
+  engages it.  That coupling still needs to be located.
+
 ### The kernel gap is an algorithm gap, not an instruction choice
 
 - The MetaX vendor kernel computes QK^T with tensor cores: the xcore1000
