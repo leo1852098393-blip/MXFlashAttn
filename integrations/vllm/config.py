@@ -1,3 +1,6 @@
+# The version the published performance evidence was collected on.  The
+# 0.28 contract is validated as well (see PROGRESS.md), and both versions
+# are covered by the same backend contract.
 VLLM_TARGET_VERSION = "0.17.0"
 VLLM_SUPPORTED_VERSIONS = ("0.17.0", "0.28.0")
 QUICK_MODEL = "/mnt/moark-models/Qwen3-0.6B"
