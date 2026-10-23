@@ -310,3 +310,32 @@ max）；M1 的 `exp2_fast` 是手写多项式，永远不会被折成 expadd。
 三条候选与估计降幅见 `docs/V1_5_EXP_BREAKTHROUGH.md` §4。
 
 ⚠️ **Gate4 §八 的"下一步打法"已被本次实测证伪（端到端只值 1% 上下），需要更新。**
+
+### 内核差距的根因：算法代差（已核实）
+
+本轮把"为什么 M1 比官方慢"追到了根：**M1 用前张量核时代的算法（标量 FMA + 跨 lane
+shuffle 归约），官方内核用张量核（MMA）算 QK^T，跨 lane 归约次数为 0。**
+
+| | QK^T 算法 | 跨 lane 归约 |
+|---|---|---|
+| 官方 `MetaX-MACA/flashattn` xcore1000 split kernel | **MMA（82 处 TiledMma/partition_fragment）** | **0 处** |
+| M1 `m1_kernel.cpp` | 标量 FMA（每 lane 8 元素） | **4231 次 `llvm.mxc.mov.shfl.i32`** |
+
+三方交叉证据：源码（`xcore1000/flash_fwd_split_kernel.h`）、IR（同一编译口径下的指令计数）、
+端到端（M1 在 0.17 / 0.28 的所有已测形状上落后官方 10% ~ 21%）。
+
+**这条结论否掉了此前两条计划路线：**
+1. "把 online-softmax 换成 expadd"（Gate4 §八）——已实测，端到端只值 0.5% ~ 1.5%，
+   因为指数不在关键路径上；
+2. "省掉跨 lane 归约的 shuffle 优化"——硬件的快速 `mov_shfl` 只有
+   广播/上移/下移三个模式族（`0x150+k` / `0x111+k` / `0x101+k`），
+   **没有 XOR 置换**，蝶形归约不可表达；用 BSM 版 `__shfl_xor_sync` 反而更慢。
+
+**内核层因此只剩两条路**（详见 `docs/V1_5_KERNEL_GAP_ROOTCAUSE.md` §4）：
+* **路线 A：用张量核重写 QK^T**——decode 阶段把同一 KV head 的 GQ 个 query head
+  打包进 MMA 的 M 维（FA2 decode 的做法，McFlashInfer 的
+  `get_heuristic_num_threads(group_size)` 就是这个思路）。这是唯一能追上/超过官方的路，
+  但是数周级工程，不是补丁。
+* **路线 B：承认内核不是竞争力来源**——把项目重心移到集成层（worker 进程接管、
+  dispatch 证据链、形状守卫契约、公平对照矩阵），让 M1 成为"官方张量核之外
+  可审计、可回退的补充路径"，由 dispatch 策略按形状选择。

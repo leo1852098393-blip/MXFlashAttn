@@ -32,6 +32,23 @@
 - The C500 launchers export `PYTHONPATH` so that an uninstalled checkout still
   reaches the spawned worker through `sitecustomize`.
 
+### The kernel gap is an algorithm gap, not an instruction choice
+
+- The MetaX vendor kernel computes QK^T with tensor cores: the xcore1000
+  split kernel in MetaX-MACA/flashattn has 82 MMA references and **zero**
+  cross lane reductions.  M1 computes it with scalar FMAs and **4231**
+  llvm.mxc.mov.shfl.i32.  That is the 3.2x to 7.43x kernel level gap.
+- This supersedes two earlier plans.  Switching the softmax rescale to the
+  hardware expadd is worth 0.5% to 1.5% end to end, because the exponent is
+  not on the critical path.  And the fast mov_shfl primitive has only three
+  mode families (broadcast from a fixed lane, up, down) with no XOR permute,
+  so a butterfly reduction cannot be expressed; the BSM xor is slower anyway.
+- What remains for the kernel is either an MMA rewrite of QK^T - packing the
+  GQ query heads of one KV head into the MMA M dimension, the way
+  FlashAttention-2 does for decode - or accepting that the kernel is not the
+  contribution and that the integration layer is.
+- See docs/V1_5_KERNEL_GAP_ROOTCAUSE.md.
+
 ### Exponent path: measured, and the roadmap corrected
 
 - Decoded what the hardware instruction actually is: llvm.mxc.expadd.f32.i32(X, Y)
