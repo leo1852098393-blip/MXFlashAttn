@@ -97,3 +97,53 @@ not a code or compiler result.
 No v1.5.0 remote push was performed. Resume from local commit `2f06751` after
 the instance SSH service is available again, then rebuild the native extension
 and run the three fresh-process measurements described above.
+
+## Follow-up Dispatch Smoke
+
+Date: 2026-10-23
+
+The C500 instance was reachable on the previously supplied vLLM 0.17.0
+endpoint. The earlier SSH disconnect did not indicate that the instance was
+stopped. Preflight passed on the live instance:
+
+- MetaX C500, 65,536 MiB reported memory;
+- driver 3.8.30 and MACA 3.5.3.20;
+- PyTorch `2.8.0+metax3.5.3.9`;
+- vLLM `0.17.0` and Triton `3.0.0+metax3.5.3.9`;
+- `mxmmain.so` imported successfully and exposed
+  `paged_decode_split_unrolled`.
+
+A bounded one-request M1 smoke used Qwen3-0.6B, eager mode, async scheduling
+disabled, and an eight-token output limit. The request completed with all
+eight token IDs. The process exited successfully. This confirms that the
+current environment can complete the small streaming request when async
+scheduling is disabled.
+
+It did **not** pass the project-kernel dispatch gate:
+
+- candidate registration returned `registered=true`;
+- the runtime log selected the `FLASH_ATTN` family;
+- the plugin log recorded only its import, with the parent implementation
+  module `vllm_metax.v1.attention.backends.flash_attn`;
+- no `MXFlashAttnImpl` construction or forward-entry record appeared;
+- dispatch event count was zero, so neither M1 nor unrolled combine was
+  verified.
+
+The measured one-request TTFT (`70.11 ms`) and token rate (`49.80 token/s`)
+are diagnostic only. They are not baseline comparisons and must not be used
+as kernel performance claims. Since the dispatch gate failed, the planned
+baseline/M1/unrolled E2E comparison was stopped without running a larger
+request matrix.
+
+After shutdown, `mx-smi` reported 0% utilization, 826 MiB used, and no GPU
+process. The test JSON, full process log, plugin log, and empty dispatch log
+are archived under
+`artifacts/v15_vllm017_dispatch_gate_20261023/`.
+
+This follow-up supersedes the earlier statement that the instance was
+unavailable. The remaining blocker is the vLLM backend-selection/registration
+boundary, not C500 availability, model loading, or request completion. Before
+renting more test time, add a local integration check that proves the selected
+implementation class is `MXFlashAttnImpl`; then repeat only a one-request
+dispatch smoke. Do not run the larger A/B until a successful
+`m1_split_decode` event is present.
