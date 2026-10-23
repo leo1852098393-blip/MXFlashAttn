@@ -113,17 +113,24 @@ def _try_m1_split_decode(
             nparts,
             chunk_len,
         )
+        path_name = (
+            "m1_split_decode_unrolled"
+            if operation == "paged_decode_split_unrolled"
+            else "m1_split_decode"
+        )
         from integrations.vllm.backend import _record_event
         _record_event({
-            "path": (
-                "m1_split_decode_unrolled"
-                if operation == "paged_decode_split_unrolled"
-                else "m1_split_decode"
-            ),
+            "path": path_name,
             "operation": operation,
             "fallback": "false",
             "nparts": str(nparts),
         })
+        # The M1 kernel is reached through the native extension, not through
+        # the mxflashattn public API, so the package level dispatch evidence
+        # has to be published here.  Without it the vLLM bridge sees no
+        # dispatch info and fails the EngineCore closed.
+        from mxflashattn.dispatch import set_last_dispatch_info
+        set_last_dispatch_info(path_name, operation)
         return result
     except Exception as exc:
         # This is an opt-in accelerator path. Unsupported or unavailable

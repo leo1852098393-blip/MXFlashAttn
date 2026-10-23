@@ -56,9 +56,12 @@ def _record_event(event: dict[str, str]) -> None:
             path = plugin_log.removesuffix(".plugin.log") + ".dispatch.jsonl"
     if not path:
         return
-    if _SAMPLE_EVERY > 0:
+    if _SAMPLE_EVERY > 1:
         # Sampling keeps the evidence trail (which backend served which call)
         # while removing the write cost from the measured hot path.
+        # A sampling factor of one means "write everything"; the old
+        # modulo test never matched for one and silently produced an
+        # empty dispatch log, which reads like "the kernel never ran".
         global _event_count
         _event_count += 1
         if _event_count % _SAMPLE_EVERY != 1:

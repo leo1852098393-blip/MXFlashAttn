@@ -498,14 +498,19 @@ class MXFlashAttnImpl(FlashAttentionImpl):
         dispatch_info = get_last_dispatch_info()
         if dispatch_info is None:
             raise RuntimeError("MXFlashAttn decoder returned without dispatch evidence")
-        if dispatch_info.backend == "vendor_direct":
+        if dispatch_info.backend.startswith("m1_"):
+            # The M1 path published its own event (it carries the split
+            # parameters); recording a second one here would double count.
+            event = None
+        elif dispatch_info.backend == "vendor_direct":
             event = {"path": "vendor_direct", "operation": dispatch_info.operation, "fallback": "false"}
         elif dispatch_info.backend == "mxmac_aten_correctness":
             event = {"path": "mxmac_aten_correctness", "operation": dispatch_info.operation, "fallback": "true", "fallback_reason": dispatch_info.fallback_reason or "unspecified"}
         else:
             event = {"path": "reference", "operation": dispatch_info.operation, "fallback": "true", "fallback_reason": dispatch_info.fallback_reason or "unspecified"}
-        _record_event(event)
-        _record_worker_event(event)
+        if event is not None:
+            _record_event(event)
+            _record_worker_event(event)
         if output is None:
             raise ValueError("vLLM must provide an output buffer")
         target = output[: result.shape[0]]

@@ -29,6 +29,22 @@ _state = threading.local()
 def get_last_dispatch_info() -> DispatchInfo | None:
     return getattr(_state, "dispatch_info", None)
 
+def set_last_dispatch_info(
+    backend: str, operation: str, fallback_reason: str | None = None
+) -> DispatchInfo:
+    """Publish which path served the most recent attention call.
+
+    ``dispatch()`` does this for every call that goes through the public
+    API.  A caller that reaches a native kernel directly -- the C500 M1
+    split decode does exactly that -- has to publish its own evidence,
+    otherwise the vLLM bridge sees no dispatch info and fails closed.
+    """
+    info = DispatchInfo(
+        backend=backend, operation=operation, fallback_reason=fallback_reason
+    )
+    _state.dispatch_info = info
+    return info
+
 
 def _native_extension() -> Any | None:
     try:
