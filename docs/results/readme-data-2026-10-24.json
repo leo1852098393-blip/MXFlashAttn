@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "updated_on": "2026-10-24",
+    "units": {
+      "throughput": "generated tokens per second",
+      "latency": "milliseconds"
+    },
+    "notes": [
+      "Every comparison is scoped to its recorded model, workload, software stack, and baseline.",
+      "vLLM 0.17 end-to-end results and v1.5 operator results are separate measurements and must not be merged."
+    ]
+  },
+  "e2e_recheck_vllm017": {
+    "measured_on": "2026-10-23",
+    "source": "docs/V1_5_017_RECHECK.md",
+    "code_commit": "30084e2",
+    "device": "MetaX C500, 64 GiB",
+    "stack": {
+      "driver": "3.8.30",
+      "maca": "3.5.3.20",
+      "pytorch": "2.8.0+metax3.5.3.9",
+      "vllm": "0.17.0",
+      "flash_attn": "2.6.3"
+    },
+    "workload": {
+      "generation_tokens": 1024,
+      "prefix_caching": false,
+      "measurement": "Real vLLM generation; throughput is measured by the benchmark harness."
+    },
+    "comparison_note": "v7 is this project's own native path; MetaX vendor is an independent baseline.",
+    "rows": [
+      {
+        "label": "Qwen3-4B | batch 32",
+        "vendor_tok_s": 1485.32,
+        "m1_tok_s": 1270.77,
+        "v7_tok_s": 358.82
+      },
+      {
+        "label": "Qwen3-4B | batch 16",
+        "vendor_tok_s": 788.45,
+        "m1_tok_s": 682.07,
+        "v7_tok_s": 255.74
+      },
+      {
+        "label": "Qwen3-8B | batch 32",
+        "vendor_tok_s": 1470.70,
+        "m1_tok_s": 1165.31,
+        "v7_tok_s": 343.40
+      },
+      {
+        "label": "Qwen3-8B | batch 16",
+        "vendor_tok_s": 775.34,
+        "m1_tok_s": 663.41,
+        "v7_tok_s": 240.17
+      }
+    ]
+  },
+  "e2e_matrix_vllm028": {
+    "measured_on": "2026-10-23",
+    "source": "docs/V1_5_028_MATRIX.md",
+    "device": "MetaX C500, 64 GiB",
+    "stack": {
+      "driver": "3.9.35",
+      "maca": "3.8.2.6",
+      "pytorch": "2.10.0+metax3.8.2.2",
+      "vllm": "0.28.0",
+      "flash_attn": "2.6.3"
+    },
+    "model": "Qwen3-8B, GQA=4, head_dim=128",
+    "comparison": "M1-UM2 end-to-end generated-token throughput relative to MetaX vendor, (M1/vendor - 1) * 100.",
+    "series": [
+      {
+        "label": "Short KV | prompt ~20, decode 64",
+        "sample_note": "Selected clean measurements; repeated runs show material timing variance.",
+        "points": [
+          { "batch": 1, "delta_pct": -1.8 },
+          { "batch": 4, "delta_pct": -3.8 },
+          { "batch": 16, "delta_pct": -5.9 },
+          { "batch": 32, "delta_pct": 3.0 },
+          { "batch": 64, "delta_pct": 15.2 },
+          { "batch": 128, "delta_pct": 1.1 }
+        ]
+      },
+      {
+        "label": "Medium KV | prompt ~480, decode 64",
+        "sample_note": "Selected clean measurements from the reported matrix.",
+        "points": [
+          { "batch": 1, "delta_pct": -13.0 },
+          { "batch": 4, "delta_pct": -10.9 },
+          { "batch": 16, "delta_pct": -5.0 },
+          { "batch": 32, "delta_pct": -5.5 },
+          { "batch": 64, "delta_pct": -15.0 },
+          { "batch": 128, "delta_pct": -19.3 }
+        ]
+      },
+      {
+        "label": "Long KV | prompt ~960, decode 512",
+        "sample_note": "Reported measured cases; do not interpret as a calibrated dispatch policy.",
+        "points": [
+          { "batch": 1, "delta_pct": -7.8 },
+          { "batch": 4, "delta_pct": 22.7 },
+          { "batch": 16, "delta_pct": -28.5 },
+          { "batch": 32, "delta_pct": -32.3 },
+          { "batch": 64, "delta_pct": -46.4 },
+          { "batch": 128, "delta_pct": -46.1 }
+        ]
+      }
+    ],
+    "claim_limit": "One reported matrix on one model/software stack. Short-KV results are noisy; no broadly calibrated crossover or vendor-speedup claim is made."
+  },
+  "mma_operator_recheck": {
+    "measured_on": "2026-10-24",
+    "source": "docs/V1_5_CLOSEOUT_20261024.md",
+    "device": "MetaX C500, 64 GiB",
+    "stack": {
+      "maca": "3.5.3.20",
+      "pytorch": "2.8.0+metax3.5.3.9",
+      "vllm": "0.17.0"
+    },
+    "shape": {
+      "model": "Qwen3-4B",
+      "dtype": "FP16",
+      "batch": 1,
+      "kv_len": 128,
+      "q_heads": 32,
+      "kv_heads": 8,
+      "gqa_ratio": 4,
+      "head_dim": 128,
+      "page_size": 16,
+      "splits": 4
+    },
+    "repeats": 100,
+    "vendor_median_ms": 0.046592,
+    "mma_median_ms": 0.043520,
+    "vllm_dispatch_events": {
+      "vendor_prefill_or_blocked": 72,
+      "mma_split_decode": 36,
+      "vendor_direct": 288
+    },
+    "claim_limit": "One exact operator shape and a short real-vLLM dispatch check; not an end-to-end throughput result."
+  }
+}
