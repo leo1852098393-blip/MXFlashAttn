@@ -2,7 +2,7 @@
 
 日期：2026-10-23
 环境：MetaX C500 64 GiB，MACA 3.5.3.20，vLLM 0.17.0，Qwen3-4B
-代码：`03_versions/MXFlashAttn_v1.5.0-dev`（新增 `csrc_native/exp_probe.cu`）
+代码：v1.5.0 实验基线（新增 `csrc_native/exp_probe.cu`）
 证据：`02_evidence/c500_017_explorepoch_20261023/`
 
 ---

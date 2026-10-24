@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+/mxflashattn-*.tar.gz
 
 # 评测证据必须随仓库公开（README 直接引用 artifacts/ 下的报告），不要忽略
 # 公开仓库只保留 docs/results/ 下的脱敏摘要；artifacts/ 为本地实验缓存

@@ -1,6 +1,47 @@
 # CHANGELOG
 
-## v1.5.0-dev (2026-10-23) - vLLM 0.28 adaptation and cross-process registration
+## v1.5.0 (2026-10-24) - observable C500 decode and exact-profile MMA
+
+v1.5.0 connects the project's M1 and MMA Split-KV decode work to real C500
+vLLM workers, makes candidate execution auditable, and publishes the measured
+performance boundary against both project v7 and MetaX vendor.
+
+### Release highlights
+
+- Added the C500 MMA Split-KV decode path for FP16 single-token decode. Device
+  probes recovered the fragment mapping used by
+  `__builtin_mxc_mma_16x16x16f16`, and runtime selection is restricted to
+  exact calibrated shapes.
+- Fixed a nondeterministic Split-KV scratch corruption. Invalid query lanes
+  used `lane < 16` instead of `lane < GQ`, wrote into the next slot, and raced
+  with its legitimate writer. The corrected path validates all 8/8 split
+  slots and reduces combined-output max error from `2.99e-2` to `6.81e-5`
+  against the FP32 reference.
+- Added exact-profile guards for batch, KV length, dtype, head dimension, GQA,
+  KV heads, page size, MMA binary variant, and shared-object identity.
+  Unprofiled or mismatched requests return to MetaX vendor.
+- Added cross-process vLLM backend registration through
+  `vllm.general_plugins`, with explicit verification that EngineCore resolves
+  `MXFlashAttnImpl`.
+- Verified real worker dispatch on C500 with vLLM 0.17.0 and 0.28.0. Dispatch
+  records distinguish M1, MMA, vendor prefill, direct vendor execution, and
+  fallback.
+- Published sanitized result data, reproducible README charts, an evidence
+  index, technical highlights, and a release-validation report.
+
+### Measured release boundary
+
+- On four vLLM 0.17.0 Qwen3-4B/8B long-decode workloads, M1 delivered
+  `2.67-3.54x` project-v7 throughput and reached `79.2%-86.5%` of MetaX
+  vendor throughput. Project v7 is an in-house historical baseline.
+- On one exact Qwen3-4B operator shape
+  (`batch=1, KV=128, 32 Q heads, 8 KV heads, GQA=4, head_dim=128,
+  page_size=16, split=4`), MMA median latency was `43.520 us` versus
+  `46.592 us` for vendor over 100 rounds, about 6.6% lower at that shape.
+  This is not an end-to-end speedup claim.
+- Prefill remains on the MetaX vendor production path. Backward uses an
+  explicit MetaX provider and is not an in-house kernel. BF16 MMA, FP8,
+  multi-card execution, SGLang, and GQ=7 remain outside the release claim.
 
 ### Fixed
 

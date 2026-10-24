@@ -111,7 +111,7 @@
   },
   "mma_operator_recheck": {
     "measured_on": "2026-10-24",
-    "source": "docs/V1_5_CLOSEOUT_20261024.md",
+    "source": "docs/V1_5_RELEASE_VALIDATION.md",
     "device": "MetaX C500, 64 GiB",
     "stack": {
       "maca": "3.5.3.20",

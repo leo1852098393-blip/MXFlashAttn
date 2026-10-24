@@ -247,7 +247,7 @@ def render_mma_chart(data: dict, output: Path) -> None:
     add_header(
         figure,
         "C500 MMA latency on one exact operator shape",
-        "Qwen3-4B | FP16 | batch 1 | KV 128 | GQA 4 | head_dim 128 | split 4 | 100 rounds",
+        "Qwen3-4B | FP16 | batch 1 | KV 128 | 32 Q heads / 8 KV heads | GQA 4 | split 4 | 100 rounds",
     )
 
     labels = [row[0] for row in values]

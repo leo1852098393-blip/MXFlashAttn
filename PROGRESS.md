@@ -1,15 +1,20 @@
-# MXFlashAttn Progress: v1.4 Stable / v1.5 Local Development
+# MXFlashAttn Progress: v1.5.0 Release Record
 
 更新时间：2026-10-24
 
 ## 当前状态
 
-- v1.4.0 是当前稳定发布线；本分支 `dev/v1.5.0` 只保存尚未发布的本地开发与实验。
-- 本开发线从已冻结的 `v1.3.0` public candidate 创建。
-- v1.3.0 的 M1 split-KV decode 能力、C500/vLLM 0.17.0 证据和回退边界保持不变。
-- v1.4.0 已完成本轮新实例上的 C500 验证，但尚未宣称 Prefill 生产加速、
-  自适应阈值、vLLM 0.30、FP8、多卡或 SGLang 支持。
-- C500 原始证据保存在上层工作区 `02_evidence/`，不随公开代码提交。
+- v1.5.0 汇总 M1 Split-KV、MMA Split-KV、vLLM 0.17.0 / 0.28.0
+  EngineCore 接线、dispatch 证据和精确 profile 守卫。
+- M1 已在真实 Qwen3-4B/8B vLLM 生成路径验证；MMA 已在一个
+  Qwen3-4B 精确 shape 完成算子标定与真实 worker 派发复核。
+- 生产 Prefill 保留 MetaX vendor 路径；chunked prefill 只作为正确性研究
+  原型，不构成 Prefill 性能声明。
+- backward 使用显式 MetaX provider，不是项目自研反向 kernel。
+- FP8、多卡、SGLang、GQ=7 和更多软件栈组合不在 v1.5.0 支持声明内。
+- 公开仓库包含脱敏数据、profile、图表和结论；完整租用实例日志、模型权重
+  和凭据不进入公开源码。
+- 首页结论、限制与公开证据的对应关系见 `docs/EVIDENCE.md`。
 
 ## 第一阶段进度
 
@@ -78,7 +83,7 @@ Split-KV decode 已在真实 Qwen3-4B/8B vLLM 生成链路复现；Prefill proto
 
 ## v1.5.0 本地阶段 A（2026-10-18）
 
-- ✅ 建立独立 `dev/v1.5.0` 分支和工作树；开发基线为已同步的 `main` 合并提交。
+- ✅ 建立独立 v1.5.0 版本分支和工作树；开发基线为已同步的 `main` 合并提交。
 - ✅ 增加可在 CPU/设备执行的 Prefill benchmark 和固定本地矩阵。
 - ✅ 扩展 Prefill 的 head_dim、GQA、causal 组合测试。
 - ✅ 统一 latency/TTFT 统计，并增加 baseline/candidate 比较和 M1 dispatch 证据门槛。
@@ -513,4 +518,5 @@ python scripts/build_mma_profile.py \
   都是 `head_dim=128`；没有合适的 HD=64 因果语言模型，因此 W6 仍只有
   算子级证据，暂不宣称真实 vLLM 模型级 W6 命中。
 
-收尾时的权威边界和证据索引见 `docs/V1_5_CLOSEOUT_20261024.md`。
+v1.5.0 的权威边界与发布复核见
+`docs/V1_5_RELEASE_VALIDATION.md` 和 `docs/EVIDENCE.md`。

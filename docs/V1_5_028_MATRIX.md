@@ -1,4 +1,4 @@
-# vLLM 0.28 C500 形状矩阵：M1 vs MetaX vendor
+# vLLM 0.28 C500 形状矩阵：M1 与 MetaX vendor
 
 日期：2026-10-23
 环境：MetaX C500 64 GiB，MACA 3.8.2.6，驱动 3.9.35，vLLM 0.28.0，
@@ -6,18 +6,18 @@ vllm-metax 0.28.0+g666b8f.d20260929.maca3.8.2.401.torch2.10.0，
 torch 2.10.0+metax3.8.2.2，flash-attn 2.6.3
 模型：Qwen3-8B（28 层，32 Q head / 8 KV head → **GQ=4**，head_dim=128）
 工具：`csrc_native/bench_e2e.py`（同步 `LLM` 路径，engine 内热切换 dispatch 档位）
-证据：`02_evidence/c500_v28_20261023/matrix028/`
+公开摘要：`docs/results/readme-data-2026-10-24.json`
 
 ---
 
-## 0. 先说结论
+## 0. 结论
 
 **在 0.28 上，M1 split-KV 没有在任何已测形状里稳定超过 MetaX vendor 内核。**
 短 KV 区间在噪声带内（−6% ~ +15%），中/长 KV 区间稳定落后，batch 越大落后越多
 （中 KV 最大 −19%，长 KV 最大 −46%）。
 
-这不是"M1 没用"——它是把项目自有的 v7 路径拉回到 vendor 水平（0.17 上 v7 比
-vendor 慢 3.2×）。但**"比自己的旧内核快"和"比官方快"是两件事**，申报里必须分开写。
+这组矩阵用于确定 v1.5.0 的性能边界。项目自有 v7 与 MetaX vendor 是不同
+基线，相关倍率分别报告，不互相替代。
 
 ---
 
@@ -151,24 +151,16 @@ partial state 的开销。
 
 ---
 
-## 5. 申报口径建议
+## 5. 发布结论与边界
 
-可以写的：
+v1.5.0 对外采用以下结论：
 
-- 在 C500 上完成自研 split-KV paged-decode 内核（M1），并把它接进 vLLM 0.28 的
-  attention backend，**在真实 EngineCore worker 进程里**被选中并派发
-  （`m1_split_decode` 事件可查）
-- 完整公开了与官方内核的公平对照矩阵，并**如实给出"M1 未超过官方"的结论**
-- 记录并修复了两个会污染 E2E 对照的测量伪影（prefix caching、档内顺序）
-
-不能写的：
-
-- 任何 "M1 比 MetaX vendor 快" 的表述（现有证据不支持）
-- 把 0.17 的 3.59× 与这里的 vendor 数字并列
-- 在中/长 KV 大 batch 上暗示 M1 适用
-
-**"我们诚实地证明了自研内核在国产 GPU 上的能力边界，并把这个边界量化到了形状级别"**——
-这本身是稀缺的能力，也是这个项目真正的价值所在。
+- M1 已接入 vLLM 0.28 attention backend，并在真实 EngineCore worker
+  中记录到 `m1_split_decode`。
+- 短 KV 结果存在与差异同量级的重复测量方差，不据此建立通用 crossover。
+- 中/长 KV 的大 batch 样本低于 vendor；这些形状不进入自动加速承诺。
+- 0.17 的项目 v7 倍率不用于解释 0.28 的 vendor 对照。
+- Prefix caching 与候选执行顺序均已纳入测量控制。
 
 ---
 

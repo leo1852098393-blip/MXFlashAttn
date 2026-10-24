@@ -11,8 +11,7 @@
 - 模型：`/mnt/moark-models/Qwen3-0.6B`。
 - Conda：`/opt/conda` base。
 
-本轮使用独立部署目录 `/root/MXFlashAttn_v1.5.0-dev`。没有更改模型文件或
-Conda 依赖。
+本轮使用独立的 v1.5.0 源码部署目录。没有更改模型文件或 Conda 依赖。
 
 ## M1 packed/strided correctness
 

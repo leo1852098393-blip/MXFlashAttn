@@ -10,34 +10,103 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![PyPI](https://img.shields.io/pypi/v/mxflashattn.svg)](https://pypi.org/project/mxflashattn/)
 
-Attention optimization on an AI accelerator is more than one kernel. The
-implementation must consume paged KV cache, run inside the actual inference
-worker, reject unsupported inputs, leave dispatch evidence, and preserve a
-safe fallback. MXFlashAttn addresses this full path with FlashAttention-style
-forward APIs, an in-house M1 Split-KV decode kernel, an exact-shape profiled
-MMA Split-KV path, and adapters for vLLM 0.17 and 0.28.
+**Version**: v1.5.0 (2026-10-24) · **Device**: MetaX C500 64 GiB ·
+**Verified engines**: vLLM 0.17.0 / 0.28.0 · **License**: Apache-2.0
 
-Focused on the MetaX C500 / MXMACA inference ecosystem, MXFlashAttn advances
-in-house attention optimization from standalone kernels into a real vLLM
-execution path: kernels run inside the worker, requests are routed by shape,
-unsupported cases fall back to vendor, and every candidate dispatch leaves
-evidence. This provides a **runnable, measurable, auditable, and continuously
-evolving** C500 decode acceleration stack.
+MXFlashAttn brings in-house Attention optimization into a real C500 inference
+path. It consumes vLLM paged KV cache, registers inside the EngineCore worker,
+selects M1 or MMA Split-KV decode by request shape, and records auditable
+evidence for every candidate dispatch. Requests outside the contract retain
+the MetaX vendor path.
+
+## Verified Results
+
+| Result | Measured scope | Evidence |
+| --- | --- | --- |
+| M1 delivers **2.67-3.54x** project-v7 throughput and reaches **79.2%-86.5%** of MetaX vendor throughput | vLLM 0.17.0, Qwen3-4B/8B, four long-decode workloads | [Recheck report](docs/V1_5_017_RECHECK.md) |
+| MMA median latency is `43.520 us` versus vendor `46.592 us`, about **6.6% lower at this exact shape** | FP16, batch=1, KV=128, 32 Q heads / 8 KV heads, GQA=4, head_dim=128, split=4 | [Release validation](docs/V1_5_RELEASE_VALIDATION.md) |
+| In-house paths execute inside the real EngineCore worker, with distinct candidate, fallback, and unprofiled records | C500 instances with vLLM 0.17.0 / 0.28.0 | [Evidence index](docs/EVIDENCE.md) |
+
+Project v7 is an in-house historical kernel, not the MetaX vendor baseline.
+The 6.6% MMA result covers one exact operator shape and is not an end-to-end
+request-speedup claim.
+
+| What you need | Start here |
+| --- | --- |
+| Install and run on C500 | [Quick Start](#quick-start) |
+| Evaluate the technical work | [Engineering Challenges and Evolution](#engineering-challenges-and-evolution) |
+| Audit a performance number | [Measured Results](#measured-results) · [Evidence index](docs/EVIDENCE.md) |
+| Check support and fallback boundaries | [Support and Performance Boundaries](#support-and-performance-boundaries) |
+
+## Why This Engineering Matters
+
+Attention optimization on an AI accelerator does not end when an isolated
+kernel compiles. A production inference path must also handle:
+
+1. vLLM paged-KV-cache layout and lifetime;
+2. backend registration across the launcher and EngineCore worker;
+3. dtype, GQA, head-dimension, KV-head, and page-size guards;
+4. reliable fallback for prefill, unprofiled shapes, and native failures;
+5. the evidence gap between "registration succeeded" and "the kernel ran";
+6. attribution boundaries among operator latency, end-to-end throughput, and
+   TTFT.
+
+MXFlashAttn is built around that complete path. Its goal is not a one-time
+kernel demonstration, but a **runnable, measurable, auditable, and extensible**
+C500 Attention engineering base.
 
 ## Core Contributions
 
 | Capability | Project implementation |
 | --- | --- |
 | In-house paged decode | M1 Split-KV kernel that consumes vLLM paged KV cache; FP16 / BF16, head dimensions 64 / 128, and GQA ratios 2 / 4 / 8 |
+| Tensor-core path | In-house MMA Split-KV decode with a fragment mapping recovered through device probes; enabled only for exact calibrated FP16 shapes |
 | Real engine integration | A vLLM general plugin loaded in the EngineCore worker; real dispatch recorded on C500 with vLLM 0.17.0 and 0.28.0 |
-| Observable runtime | Candidate calls record backend, operation, fallback, and split metadata, preventing "registered but never executed" results |
-| Guards and fallback | Unsupported dtype, shape, layout, profile, or native execution returns to the MetaX vendor path instead of silently using an experimental kernel |
-| Exact profiling | MMA selection requires matching batch, KV length, GQA, head dimension, KV heads, page size, and compiled binary variant |
-| Reproducible evidence | Benchmark scripts, chart data, measurement methods, and boundary reports are included; every performance claim is scoped to a device, stack, model, and baseline |
+| Observable runtime | Candidate calls record backend, operation, selection, fallback, and split metadata |
+| Guards and fallback | Unsupported dtype, shape, layout, profile, or native execution returns to MetaX vendor instead of entering an unknown experimental path |
+| Reproducible evidence | Benchmark scripts, sanitized data, chart generation, measurement methods, and negative results are published with the repository |
 
-The project moves beyond “the kernel runs” to “the real worker selected it,
-the result is attributable, and unsupported inputs have a defined destination.”
-That end-to-end engineering contract is MXFlashAttn's primary contribution.
+## Engineering Challenges and Evolution
+
+### 1. Recovering the MMA fragment contract with device probes
+
+The project could not rely on a complete fragment-layout contract for
+`__builtin_mxc_mma_16x16x16f16`. Per-thread write/readback probes with NumPy
+references established the observed 64-thread C500 execution group and the
+accumulator mapping used by the kernel. An incorrect mapping can return finite
+but wrong values instead of crashing, so the probe is also a correctness gate.
+
+### 2. Diagnosing a nondeterministic Split-KV out-of-bounds write
+
+An early MMA Split-KV implementation damaged different scratch slots across
+identical runs. A slot-by-slot scan exposed the `m=0, l=256` fingerprint and
+traced it to a publication guard using `lane < 16` instead of `lane < GQ`.
+Invalid query lanes wrote into the next slot and raced with its legitimate
+CTA. After the fix:
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| Correct per-split `(m, l)` slots | 4 / 8 | 8 / 8 |
+| Combined-output max error vs FP32 reference | `2.99e-2` | `6.81e-5` |
+
+### 3. Registering the backend in the process that executes it
+
+vLLM may create EngineCore in a separate interpreter. Launcher-only
+registration can therefore print `registered=true` while the worker continues
+to use vendor. v1.5.0 publishes a `vllm.general_plugins` entry point, repeats
+registration in every process, and verifies the resolved implementation class
+before reporting success.
+
+### 4. Evolving from the historical v7 path to exact-profile routing
+
+The project began with v7 as its historical baseline, then added M1 Split-KV
+paged decode, real-worker integration, and dispatch records, followed by the
+MMA tensor-core path and exact-shape profiles. MMA does not extrapolate to
+nearby shapes. A mismatch in batch, KV length, GQA, head dimension, KV heads,
+page size, binary variant, or shared-object identity returns to vendor.
+
+See [Technical Highlights](docs/TECHNICAL_HIGHLIGHTS.md) for implementation
+details.
 
 ## Measured Results
 
@@ -53,16 +122,12 @@ Environment: MACA 3.5.3.20, PyTorch `2.8.0+metax3.5.3.9`, and vLLM 0.17.0.
 Each Qwen3-4B / 8B workload generated 1024 tokens with prefix caching disabled,
 and every workload recorded `m1_split_decode`:
 
-- M1 delivered **2.67–3.54x** the throughput of the project's v7 path.
-- M1 reached **79.2%–86.5%** of MetaX vendor throughput and remained
-  **13.5%–20.8% lower**.
-- v7 is the project's historical in-house baseline, not the MetaX vendor
-  baseline. All three paths are shown to avoid translating "faster than v7"
-  into "faster than vendor."
+- M1 delivered **2.67-3.54x** the throughput of the project-v7 path.
+- M1 reached **79.2%-86.5%** of MetaX vendor throughput.
+- M1 remained **13.5%-20.8% below vendor**.
 
-The result shows that Split-KV moved the previously constrained in-house
-decode path into a range much closer to vendor, while quantifying the remaining
-kernel optimization gap.
+The result shows that M1 materially improved the project's own decode path
+while quantifying the remaining vendor gap.
 
 Data and method: [vLLM 0.17 recheck](docs/V1_5_017_RECHECK.md) ·
 [chart data](docs/results/readme-data-2026-10-24.json)
@@ -71,28 +136,28 @@ Data and method: [vLLM 0.17 recheck](docs/V1_5_017_RECHECK.md) ·
 
 ![C500 MMA operator latency for one exact shape](docs/results/readme-mma-operator-2026-10-24.png)
 
-For the actual Qwen3-4B configuration, using FP16, batch 1, KV length 128,
-GQA 4, head dimension 128, split 4, and 100 operator-timing rounds:
+For the actual Qwen3-4B configuration, using FP16, batch=1, KV=128,
+32 Q heads, 8 KV heads, GQA=4, head_dim=128, page_size=16, split=4, and
+100 operator-timing rounds:
 
 - MetaX vendor median latency: `46.592 us`.
 - MXFlashAttn MMA Split-KV median latency: `43.520 us`.
 - MMA median latency was about **6.6% lower for this exact shape**.
 
-The same profile produced 36 `mma_split_decode` events in a real vLLM request.
-This validates the path from calibration to worker dispatch. It is an operator
-result, not a claim that the full request became 6.6% faster.
+The same profile produced 36 `mma_split_decode` events in a real vLLM request
+containing 396 attention events. This validates the path from operator
+calibration to an exact profile and real-worker dispatch. It is not a claim
+that the full request became 6.6% faster.
 
 Data and method: [MMA Split-KV notes](docs/V1_5_MMA_KV_SPLIT.md) ·
-[closeout recheck](docs/V1_5_CLOSEOUT_20261024.md)
+[release validation](docs/V1_5_RELEASE_VALIDATION.md) ·
+[public profile](docs/results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json)
 
 ## Runtime Path
 
 ![MXFlashAttn vLLM C500 dispatch and fallback path](docs/results/readme-runtime-routing.png)
 
-MXFlashAttn uses guarded, shape-aware routing for its in-house paths while
-retaining MetaX vendor for the remaining requests:
-
-1. The vLLM worker sends an attention request to the MXFlashAttn adapter.
+1. The vLLM worker sends an Attention request to the MXFlashAttn adapter.
 2. The adapter checks phase, dtype, layout, shape, and profile metadata.
 3. MMA may run on an exact profile match; M1 may run for an eligible shape
    when explicitly enabled.
@@ -101,57 +166,12 @@ retaining MetaX vendor for the remaining requests:
 5. Candidate paths write dispatch evidence before their performance is
    attributed to MXFlashAttn.
 
-This design allows continued kernel research while preserving a usable vLLM
-workflow.
-
-## Support Scope
-
-| Area | Current capability |
-| --- | --- |
-| Python API | `flash_attn_func`, `flash_attn_varlen_func`, `flash_attn_with_kvcache` |
-| M1 decode dtype | FP16 / BF16 |
-| M1 shapes | Head dimensions 64 / 128; GQA ratios 2 / 4 / 8 |
-| vLLM | C500 worker integration and dispatch verified on 0.17.0 and 0.28.0 |
-| MMA decode | FP16 single-token decode; enabled only for exact calibrated shapes |
-| Prefill | Production requests use MetaX vendor; chunked prefill in the repository is a correctness research prototype |
-| Backward | MetaX backward provider can be selected explicitly; it is not an in-house backward kernel |
-| Unsupported shapes | Do not enter an in-house kernel; they return to MetaX vendor or fail explicitly |
-
-See the [support matrix](docs/support-matrix.md) and
-[API guide](docs/API.md) for the full dtype, shape, stack, and fallback
-contract.
-
-## Performance Boundaries
-
-### vLLM 0.28 shape matrix
-
-![vLLM 0.28 C500 throughput delta versus MetaX vendor](docs/results/readme-vllm028-delta-2026-10-23.png)
-
-This matrix uses a separate stack: MACA 3.8.2.6, PyTorch 2.10.0, vLLM 0.28.0,
-and Qwen3-8B. It exposes the current M1 boundary:
-
-- Short-KV measurements vary materially, with differences comparable to
-  run-to-run variance.
-- Medium-KV, large-batch samples are about 15%–19% below vendor.
-- Long-KV samples at batch 16 or larger are about 28%–46% below vendor.
-- The `+22.7%` batch-4 long-KV point is one observation, not a general
-  crossover.
-
-An additional NP sweep brought one batch-16, sequence-capacity-1024 workload
-to `-2.2%` versus vendor, while all measured NP values at batch 128 remained
-17.6%–24.2% behind. Shape calibration can remove scheduling loss, but
-large-batch scaling still requires kernel-level improvements to memory
-staging, softmax / reduction, and split / combine.
-
-See the [vLLM 0.28 measurement report](docs/V1_5_028_MATRIX.md) for the full
-matrix and measurement-artifact fixes.
-
 ## Quick Start
 
 ### Python API
 
 ```bash
-python -m pip install mxflashattn
+python -m pip install mxflashattn==1.5.0
 ```
 
 ```python
@@ -198,10 +218,48 @@ python integrations/vllm/smoke_generate.py \
 
 Validate both the result JSON and its `dispatch.jsonl`. Throughput or latency
 may be attributed to an in-house MXFlashAttn path only when a successful
-`m1_split_decode` or `mma_split_decode` event is present.
+`m1_split_decode` or `mma_split_decode` event is present. See the
+[API guide](docs/API.md) for MMA build, profile, and exact-match configuration.
 
-See the [API guide](docs/API.md) for MMA build, profile, and exact-match
-configuration.
+## Support and Performance Boundaries
+
+| Area | Current capability |
+| --- | --- |
+| Python API | `flash_attn_func`, `flash_attn_varlen_func`, `flash_attn_with_kvcache` |
+| M1 decode dtype | FP16 / BF16 |
+| M1 shapes | Head dimensions 64 / 128; GQA ratios 2 / 4 / 8 |
+| vLLM | C500 worker integration and dispatch verified on 0.17.0 and 0.28.0 |
+| MMA decode | FP16 single-token decode; enabled only for exact calibrated shapes |
+| Prefill | Production requests use MetaX vendor; chunked prefill is a correctness research prototype |
+| Backward | An explicit MetaX backward provider can be selected; there is no in-house backward kernel |
+| Unsupported shapes | Do not enter an in-house kernel; they return to MetaX vendor or fail explicitly |
+
+See the [support matrix](docs/support-matrix.md) and
+[API guide](docs/API.md) for the full dtype, shape, stack, and fallback
+contract.
+
+### vLLM 0.28 shape matrix
+
+![vLLM 0.28 C500 throughput delta versus MetaX vendor](docs/results/readme-vllm028-delta-2026-10-23.png)
+
+This matrix uses a separate stack: MACA 3.8.2.6, PyTorch 2.10.0, vLLM 0.28.0,
+and Qwen3-8B. It exposes the current M1 boundary:
+
+- Short-KV measurements vary materially, with some differences comparable to
+  run-to-run variance.
+- Medium-KV, large-batch samples are about 15%-19% below vendor.
+- Long-KV samples at batch 16 or larger are about 28%-46% below vendor.
+- The `+22.7%` batch-4 long-KV point is one observation, not a general
+  crossover.
+
+An additional NP sweep brought one batch-16, sequence-capacity-1024 workload
+to `-2.2%` versus vendor, while all measured NP values at batch 128 remained
+17.6%-24.2% behind. Shape calibration can remove scheduling loss, but
+large-batch scaling still requires kernel-level improvements to memory
+staging, softmax / reduction, and split / combine.
+
+See the [vLLM 0.28 measurement report](docs/V1_5_028_MATRIX.md) for the full
+matrix and measurement-artifact fixes.
 
 ## Repository Layout
 
@@ -223,8 +281,8 @@ docs/              support boundaries, experiment methods, and technical records
   [`scripts/plot_readme_results.py`](scripts/plot_readme_results.py)
   from
   [`docs/results/readme-data-2026-10-24.json`](docs/results/readme-data-2026-10-24.json).
-- Every published number links to a report recording the device, software
-  stack, model, workload, baseline, and limitations.
+- The [evidence index](docs/EVIDENCE.md) maps each headline claim to its
+  device, software stack, model, workload, baseline, public data, and limit.
 - vLLM 0.17 and 0.28 use different software stacks and are interpreted
   independently.
 - Model weights, rented-instance logs, and credentials are not committed.
@@ -234,8 +292,7 @@ docs/              support boundaries, experiment methods, and technical records
 
 ### 1. Joint M1 kernel and dispatch optimization
 
-- Build reproducible `(batch, KV length, GQA, head_dim)` profiles to replace
-  the uncalibrated heuristic.
+- Build reproducible `(batch, KV length, GQA, head_dim)` profiles.
 - Improve KV staging, softmax / reduction, and split / combine overhead.
 - Require identical inputs, isolated processes, verified dispatch, repeated
   measurements, and a vendor control before adopting a change.
@@ -244,13 +301,12 @@ docs/              support boundaries, experiment methods, and technical records
 
 - Add BF16, long-KV, more real-model shapes, and numerical stress tests.
 - Resolve scratch lifetime and capture constraints under CUDA Graph.
-- Expand automatic dispatch only after stable end-to-end gains are measured in
-  real requests.
+- Expand automatic dispatch only after stable end-to-end gains are measured
+  in real requests.
 
 ### 3. Prefill and serving metrics
 
-- Research a fused C500-specific prefill kernel instead of treating the Python
-  reference prototype as a production implementation.
+- Research a fused C500-specific prefill kernel.
 - Establish attributable TTFT P50 / P95 / P99, throughput, and memory
   measurements.
 - Report prefill, decode, and scheduling overhead separately.
@@ -260,8 +316,8 @@ docs/              support boundaries, experiment methods, and technical records
 - Continue validating new vLLM / MACA combinations.
 - Evaluate FP8 KV cache, multi-card execution, and SGLang under the same
   evidence gates.
-- Turn reusable profiles, test protocols, and dispatch records into C500
-  attention optimization infrastructure.
+- Turn profiles, test protocols, and dispatch records into C500 Attention
+  optimization infrastructure.
 
 See the [research-to-experiment notes](docs/V1_5_RESEARCH_20261024.md).
 

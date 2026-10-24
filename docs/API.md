@@ -2,7 +2,7 @@
 
 ## 当前稳定接口
 
-以下接口来自 v1.3.0 基线，v1.4.0 不改变它们的默认行为：
+以下接口来自既有稳定 API，v1.5.0 不改变它们的默认行为：
 
 - `flash_attn_func(q, k, v, ...)`
 - `flash_attn_varlen_func(q, k, v, cu_seqlens_q, cu_seqlens_k, ...)`
@@ -13,7 +13,7 @@
 `GQ in {2, 4, 8}` 和 `head_dim in {64, 128}`；不满足边界的 vLLM 路径必须回退，
 公共 API 仍会明确拒绝不支持形状。
 
-## v1.4 研究接口
+## 研究与扩展接口
 
 ### `prefill_chunked_reference`
 
@@ -64,7 +64,7 @@ decision = policy.select(
 用于生成长上下文误差摘要，包括最大绝对误差、均值、P95、P99、最大相对误差
 以及是否出现 NaN/Inf。
 
-## v1.5 本地实验接口
+## v1.5 扩展接口
 
 ### `mxflashattn.metrics`
 
@@ -90,12 +90,13 @@ policy = AdaptiveDispatchPolicy(
 )
 ```
 
-本地阶段生成的 profile 必须保持 `calibrated=false`，不能直接作为生产配置。
+没有在目标 C500 软件栈完成 vendor 对照和数值校验的 profile 必须保持
+`calibrated=false`，不能直接作为运行时选择依据。
 
-### C500 MMA decode（v1.5 开发接口）
+### C500 MMA decode（v1.5 扩展接口）
 
-`dev/v1.5.0` 增加了 C500 MACA 张量核 decode 原型。它是实验接口，默认关闭，
-不改变 v1.4 稳定路径：
+v1.5.0 增加了 C500 MACA 张量核 decode 路径。它默认关闭，通过精确 profile
+控制是否进入运行时：
 
 ```bash
 export MXFA_MMA_DECODE=auto
@@ -152,17 +153,15 @@ Qwen3-4B 的 `kv_heads=8`，当前另有一个独立复核点：
 `batch=1, KV=128, GQA=4, head_dim=128, split=4`。该点的 C500 算子中位数为
 vendor `0.046592 ms`、MMA `0.043520 ms`；它只覆盖此精确 shape。
 
-复测数据和 profile 位于上层工作区 `02_evidence/`：
+Qwen3-4B `kv_heads=8` 精确复测数据和 profile 已脱敏后随仓库公开：
 
-```text
-c500_mma_hd64_recheck_20261024.json
-c500_mma_hd128_recheck_20261024.json
-c500_mma_profile_full_recheck_20261024.json
-c500_mma_profile_hd128_hkv8_qwen3_recheck_20261024.json
-```
+- [`results/c500-mma-qwen3-4b-hkv8-2026-10-24.json`](results/c500-mma-qwen3-4b-hkv8-2026-10-24.json)
+- [`results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json`](results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json)
 
-profile 通过环境变量显式指定时才会被读取；即便 `calibrated=true`，它仍是
-开发线实验配置，不能据此宣称跨硬件、全场景或默认路径加速。
+其他通用 sweep 的完整租用实例日志保留在项目归档中，不作为首页模型级结论。
+
+profile 通过环境变量显式指定时才会被读取；即便 `calibrated=true`，它仍然
+只覆盖记录中的 C500 shape，不能据此外推到未标定输入或其他设备。
 
 dispatch 事件会包含：
 
@@ -200,9 +199,9 @@ profile selection，才可把该请求记为 profile 命中。最新 Qwen3-4B �
 decode shape 不在该 profile 中，安全回退 vendor。旧的 `kv_heads=4` profile
 对 Qwen3-4B 的 KV=128/512 命中记录已作废，不应作为该模型的有效证据。
 
-### Autograd（开发预览）
+### Autograd（扩展能力）
 
-`dev/v1.5.0` 为 `flash_attn_func` 和 `flash_attn_varlen_func` 增加了实验性的
+v1.5.0 为 `flash_attn_func` 和 `flash_attn_varlen_func` 增加了扩展性的
 一阶梯度路径。C500 上验证过的路径调用 MetaX 提供的 FlashAttention backward，
 并非 MXFlashAttn 自研反向 kernel，也没有训练性能承诺。
 
@@ -228,5 +227,7 @@ export MXFLASHATTN_AUTOGRAD_BACKEND=metax
 ## 版本兼容
 
 - vLLM 0.17.0：当前已验证。
+- vLLM 0.28.0：已完成 EngineCore 注册、真实 M1 dispatch 和 Qwen3-8B
+  shape matrix 验证；使用独立的 MACA/PyTorch 软件栈。
 - vLLM 0.30.x：只做版本识别和 API probe，不宣称兼容。
 - 其他版本：未验证。

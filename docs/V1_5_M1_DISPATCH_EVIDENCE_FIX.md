@@ -1,7 +1,7 @@
 # V1.5.0 集成层修复：M1 内核一旦启用就会打死 EngineCore
 
 日期：2026-10-23
-实例：`140.207.205.81:32222`（vLLM 0.17.0 / MACA 3.5.3.20）
+环境：MetaX C500 / vLLM 0.17.0 / MACA 3.5.3.20
 模型：Qwen3-4B（32 q heads / 8 kv heads / head_dim 128 / GQ=4）
 
 ---

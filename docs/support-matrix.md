@@ -12,7 +12,7 @@ workload so implemented coverage can be distinguished from planned expansion.
 | M1 paged decode | FP16 / BF16 on C500; head dimensions 64 / 128; GQA ratios 2 / 4 / 8 | Other shapes do not enter M1 |
 | vLLM 0.17.0 | Real Qwen3-4B / 8B generation, M1 dispatch, fallback, and long-decode throughput evidence | Results are specific to MACA 3.5.3.20 and PyTorch `2.8.0+metax3.5.3.9` |
 | vLLM 0.28.0 | EngineCore registration, packed/strided KV integration, real M1 dispatch, and a Qwen3-8B shape matrix | Results are specific to MACA 3.8.2.6 and PyTorch 2.10.0 |
-| MMA Split-KV | FP16 single-token decode with exact-shape profile selection and real worker dispatch | The validated Qwen3-4B point is batch 1, KV 128, GQA 4, head dimension 128, split 4 |
+| MMA Split-KV | FP16 single-token decode with exact-shape profile selection and real worker dispatch | The validated Qwen3-4B point is batch 1, KV 128, 32 Q heads, 8 KV heads, GQA 4, head dimension 128, page size 16, split 4 |
 | Prefill | MetaX vendor path for production requests | `prefill_chunked_reference` is a correctness research prototype, not an optimized production kernel |
 | Backward | Explicit MetaX provider integration for validated dense / varlen cases | No in-house backward kernel or training-performance claim |
 | Reference fallback | Explicit opt-in through `MXFLASHATTN_ALLOW_FALLBACK=1` | Intended for correctness and debugging, not C500 performance |
@@ -63,15 +63,15 @@ See [V1_5_028_MATRIX.md](V1_5_028_MATRIX.md).
 ### Exact-shape MMA operator result
 
 On 2026-10-24, one Qwen3-4B shape was measured for 100 rounds: FP16,
-batch 1, KV 128, GQA 4, head dimension 128, split 4. MetaX vendor median
-latency was `0.046592 ms`; MMA median latency was `0.043520 ms`, about 6.6%
-lower for that exact shape.
+batch 1, KV 128, 32 Q heads, 8 KV heads, GQA 4, head dimension 128,
+page size 16, split 4. MetaX vendor median latency was `0.046592 ms`; MMA
+median latency was `0.043520 ms`, about 6.6% lower for that exact shape.
 
 A short real vLLM request recorded 36 `mma_split_decode` events out of 396
 attention events. This validates exact-profile dispatch, not a general or
 end-to-end speedup.
 
-See [V1_5_CLOSEOUT_20261024.md](V1_5_CLOSEOUT_20261024.md).
+See [V1_5_RELEASE_VALIDATION.md](V1_5_RELEASE_VALIDATION.md).
 
 ## Explicit Boundaries
 

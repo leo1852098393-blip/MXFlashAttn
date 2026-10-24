@@ -1,9 +1,9 @@
-# V1.5.0 张量核 decode 原型：KV 分片路径的缺陷定位、修复与实测
+# v1.5.0 MMA Split-KV：缺陷定位、修复与实测
 
 日期：2026-10-23
 设备：MetaX C500（104 SM，warp=64，64KB smem/block）
-实例：`140.207.205.81:32222`（vLLM 0.17.0 / MACA 3.5.3.20）
-证据目录：上层工作区 `02_evidence/c500_mma_split_20261023/`
+软件栈：vLLM 0.17.0 / MACA 3.5.3.20 / PyTorch `2.8.0+metax3.5.3.9`
+公开证据：`docs/results/`
 
 ---
 
@@ -289,12 +289,11 @@ fallback=false
 现有 `kv_heads=8` profile 在 KV=512 只有 vendor 点，没有 MMA 点。因此
 Qwen3-4B 的 KV=512 MMA 命中尚未验证，不应沿用旧结论。
 
-有效证据位于上层工作区：
+公开的精确 shape sweep 与 profile：
 
 ```text
-02_evidence/c500_mma_hd128_hkv8_qwen3_recheck_20261024.json
-02_evidence/c500_mma_profile_hd128_hkv8_qwen3_recheck_20261024.json
-02_evidence/c500_qwen3_4b_hkv8_kv128_multistep_20261024/
+docs/results/c500-mma-qwen3-4b-hkv8-2026-10-24.json
+docs/results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json
 ```
 
 ## 5.2 安全边界

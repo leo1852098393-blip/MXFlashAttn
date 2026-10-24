@@ -1,0 +1,88 @@
+{
+  "schema_version": 2,
+  "calibrated": true,
+  "environment": {
+    "device": "MetaX C500",
+    "torch": "2.8.0+metax3.5.3.9",
+    "source_kind": "mma_split_sweep_interleaved",
+    "source_rounds": "100",
+    "source_seed": "20261028",
+    "kv_heads": "8",
+    "page_size": "16",
+    "mma_so": "mxmmadec_w2.so",
+    "mma_variant": "nwarp2",
+    "mma_nwarp": "2"
+  },
+  "points": [
+    {
+      "phase": "decode",
+      "batch_size": 1,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "backend": "vendor",
+      "median_latency_ms": 0.046592000871896744,
+      "sample_count": 100,
+      "mma_splits": null,
+      "mma_variant": null,
+      "mma_so": null
+    },
+    {
+      "phase": "decode",
+      "batch_size": 1,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "backend": "mma_split_kv",
+      "median_latency_ms": 0.0435199998319149,
+      "sample_count": 100,
+      "mma_splits": 4,
+      "mma_variant": "nwarp2",
+      "mma_so": "mxmmadec_w2.so"
+    },
+    {
+      "phase": "decode",
+      "batch_size": 1,
+      "query_len": 1,
+      "kv_len": 512,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "backend": "vendor",
+      "median_latency_ms": 0.0578560009598732,
+      "sample_count": 100,
+      "mma_splits": null,
+      "mma_variant": null,
+      "mma_so": null
+    },
+    {
+      "phase": "decode",
+      "batch_size": 1,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 8,
+      "backend": "vendor",
+      "median_latency_ms": 0.04531199857592583,
+      "sample_count": 100,
+      "mma_splits": null,
+      "mma_variant": null,
+      "mma_so": null
+    },
+    {
+      "phase": "decode",
+      "batch_size": 1,
+      "query_len": 1,
+      "kv_len": 512,
+      "head_dim": 128,
+      "gqa_ratio": 8,
+      "backend": "vendor",
+      "median_latency_ms": 0.058368001133203506,
+      "sample_count": 100,
+      "mma_splits": null,
+      "mma_variant": null,
+      "mma_so": null
+    }
+  ]
+}
