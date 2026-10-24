@@ -1,5 +1,10 @@
 from integrations.vllm.compat import classify_vllm
-from integrations.vllm.smoke_generate import candidate_dispatch_verified, mma_dispatch_verified
+from integrations.vllm.smoke_generate import (
+    _exact_prompt,
+    candidate_dispatch_verified,
+    mma_dispatch_verified,
+    mma_profile_dispatch_verified,
+)
 
 
 def test_vllm_017_is_the_only_currently_supported_contract():
@@ -53,3 +58,32 @@ def test_mma_dispatch_verdict_requires_a_successful_mma_event():
     assert not mma_dispatch_verified([{
         "dispatch_events": [{"path": "mma_split_decode", "fallback": "true"}],
     }])
+
+
+def test_mma_profile_verdict_requires_exact_profile_selection():
+    exact = [{
+        "dispatch_events": [{
+            "path": "mma_split_decode",
+            "fallback": "false",
+            "selection": "profile_exact_shape_match",
+        }],
+    }]
+    forced = [{
+        "dispatch_events": [{
+            "path": "mma_split_decode",
+            "fallback": "false",
+            "selection": "forced",
+        }],
+    }]
+    assert mma_profile_dispatch_verified(exact)
+    assert not mma_profile_dispatch_verified(forced)
+
+
+def test_exact_prompt_repeats_seed_tokens_to_requested_length():
+    class Tokenizer:
+        def encode(self, _text, add_special_tokens=False):
+            assert add_special_tokens is False
+            return [11, 22, 33]
+
+    prompt = _exact_prompt(Tokenizer(), 8, case=2)
+    assert prompt["prompt_token_ids"] == [11, 22, 33, 11, 22, 33, 11, 22]

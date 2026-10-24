@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -16,47 +16,21 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from mxflashattn.profile import PerformanceProfile, ProfilePoint, save_profile
-
-
-def _mma_build_metadata(settings: dict) -> dict[str, str]:
-    """Record the compiled MMA variant so profiles cannot cross-contaminate.
-
-    ``mxmmadec.so`` is the repository's default two-warp build.  Explicit
-    ``*_wN.so`` names are used by the C500 research builds.  Older sweep
-    payloads do not carry this metadata; those remain loadable, but new
-    profiles always identify the build variant.
-    """
-    raw_so = str(settings.get("mma_so", "unknown"))
-    so_name = Path(raw_so).name
-    raw_nwarp = settings.get("mma_nwarp")
-    if raw_nwarp is not None:
-        try:
-            nwarp = int(raw_nwarp)
-        except (TypeError, ValueError):
-            nwarp = None
-    else:
-        match = re.search(r"(?:^|[_-])w([1-9][0-9]*)\.so$", so_name)
-        if match:
-            nwarp = int(match.group(1))
-        elif so_name == "mxmmadec.so":
-            nwarp = 2
-        else:
-            nwarp = None
-
-    metadata = {"mma_so": so_name}
-    if nwarp is not None:
-        metadata["mma_nwarp"] = str(nwarp)
-        metadata["mma_variant"] = f"nwarp{nwarp}"
-    else:
-        metadata["mma_variant"] = "unknown"
-    return metadata
+from mxflashattn.mma_metadata import infer_mma_metadata
 
 
 def build_profile(
     payload: dict,
     *,
     minimum_improvement_pct: float = 5.0,
+    variant: str | None = None,
 ) -> PerformanceProfile:
+    if payload.get("kind") == "mma_warp_variant_ab_same_process":
+        return _build_warp_variant_profile(
+            payload,
+            minimum_improvement_pct=minimum_improvement_pct,
+            variant=variant,
+        )
     if payload.get("kind") != "mma_split_sweep_interleaved":
         raise ValueError("input is not an interleaved MMA split sweep")
     if payload.get("status") != "ok":
@@ -74,7 +48,19 @@ def build_profile(
         "kv_heads": str(settings.get("kv_heads", "unknown")),
         "page_size": str(settings.get("page_size", "unknown")),
     }
-    environment.update(_mma_build_metadata(settings))
+    environment.update(
+        infer_mma_metadata(
+            settings.get("mma_so", "unknown"),
+            nwarp=settings.get("mma_nwarp"),
+            variant=settings.get("mma_variant"),
+        )
+    )
+    mma_metadata = {
+        key: value
+        for key, value in environment.items()
+        if key in {"mma_variant", "mma_so"}
+        and value not in {"", "unknown"}
+    }
     points: list[ProfilePoint] = []
     required_ratio = 1.0 - minimum_improvement_pct / 100.0
 
@@ -142,6 +128,144 @@ def build_profile(
                 median_latency_ms=float(best["mma_ms"]),
                 sample_count=int(best.get("sample_count", sample_count or 1)),
                 mma_splits=int(best["splits"]),
+                **mma_metadata,
+            )
+        )
+
+    return PerformanceProfile(
+        calibrated=True,
+        environment=environment,
+        points=points,
+    )
+
+
+def _build_warp_variant_profile(
+    payload: dict,
+    *,
+    minimum_improvement_pct: float,
+    variant: str | None,
+) -> PerformanceProfile:
+    """Build one exact-shape profile from the multi-variant warp benchmark.
+
+    The benchmark emits one row per split count, so vendor measurements repeat
+    for the same logical shape.  Aggregate those rows before constructing
+    ``ProfilePoint`` values; otherwise the profile would contain duplicate
+    vendor identities and could not be loaded by ``PerformanceProfile``.
+    """
+
+    if payload.get("status") != "ok":
+        raise ValueError("input warp benchmark did not finish successfully")
+    if not variant:
+        raise ValueError(
+            "warp-variant profiles require --variant so the compiled build is explicit"
+        )
+
+    variants = payload.get("variants", [])
+    if variant not in variants:
+        raise ValueError(f"unknown warp benchmark variant: {variant}")
+    metadata = payload.get("variant_metadata", {}).get(variant)
+    if not isinstance(metadata, dict):
+        raise ValueError(f"missing metadata for warp benchmark variant: {variant}")
+
+    settings = payload.get("settings", {})
+    environment = {
+        "device": str(payload.get("device", "unknown")),
+        "torch": str(payload.get("torch", "unknown")),
+        "source_kind": str(payload.get("kind")),
+        "source_rounds": str(settings.get("rounds", "unknown")),
+        "source_seed": str(settings.get("seed", "unknown")),
+        "kv_heads": str(settings.get("kv_heads", "unknown")),
+        "page_size": str(settings.get("page_size", "unknown")),
+        "mma_so": str(metadata.get("mma_so", variant)),
+        "mma_variant": str(metadata.get("mma_variant", "unknown")),
+    }
+    if metadata.get("mma_nwarp") is not None:
+        environment["mma_nwarp"] = str(metadata["mma_nwarp"])
+
+    shape_rows: dict[
+        tuple[int, int, int, int, int, int], dict[str, list[object]]
+    ] = {}
+    for case in payload.get("cases", []):
+        case_variants = case.get("variants", {})
+        quality = case.get("quality", {})
+        vendor = case_variants.get("vendor")
+        selected = case_variants.get(variant)
+        selected_quality = quality.get(variant, {})
+        if not isinstance(vendor, dict) or not isinstance(selected, dict):
+            raise ValueError(f"missing vendor or selected variant data: {case}")
+        vendor_ms = vendor.get("median_ms")
+        selected_ms = selected.get("median_ms")
+        if not isinstance(vendor_ms, (int, float)) or vendor_ms <= 0:
+            raise ValueError(f"missing vendor latency for case: {case}")
+        if not isinstance(selected_ms, (int, float)) or selected_ms <= 0:
+            raise ValueError(f"missing selected variant latency for case: {case}")
+
+        shape = (
+            1,
+            int(case["batch"]),
+            int(case["seqlen"]),
+            int(case["head_dim"]),
+            int(case["gq"]),
+            int(case["splits"]),
+        )
+        row = shape_rows.setdefault(
+            shape[:-1], {"vendor": [], "vendor_samples": [], "candidates": []}
+        )
+        row["vendor"].append(vendor_ms)
+        row["vendor_samples"].append(
+            int(vendor.get("sample_count", settings.get("rounds", 1)))
+        )
+        row["candidates"].append(
+            {
+                "median_ms": float(selected_ms),
+                "splits": int(case["splits"]),
+                "sample_count": int(
+                    selected.get("sample_count", settings.get("rounds", 1))
+                ),
+                "all_finite": bool(selected_quality.get("all_finite", False)),
+            }
+        )
+
+    points: list[ProfilePoint] = []
+    required_ratio = 1.0 - minimum_improvement_pct / 100.0
+    for (query_len, batch, seqlen, head_dim, gq), row in sorted(shape_rows.items()):
+        vendor_ms = float(statistics.median(row["vendor"]))
+        points.append(
+            ProfilePoint(
+                phase="decode",
+                batch_size=batch,
+                query_len=query_len,
+                kv_len=seqlen,
+                head_dim=head_dim,
+                gqa_ratio=gq,
+                backend="vendor",
+                median_latency_ms=vendor_ms,
+                sample_count=max(1, max(row["vendor_samples"])),
+            )
+        )
+        candidates = [
+            candidate
+            for candidate in row["candidates"]
+            if candidate["all_finite"]
+            and candidate["median_ms"] <= vendor_ms * required_ratio
+        ]
+        if not candidates:
+            continue
+        best = min(candidates, key=lambda candidate: candidate["median_ms"])
+        points.append(
+            ProfilePoint(
+                phase="decode",
+                batch_size=batch,
+                query_len=query_len,
+                kv_len=seqlen,
+                head_dim=head_dim,
+                gqa_ratio=gq,
+                backend="mma_split_kv",
+                median_latency_ms=float(best["median_ms"]),
+                sample_count=int(best["sample_count"]),
+                mma_splits=int(best["splits"]),
+                mma_variant=environment["mma_variant"],
+                mma_so=environment["mma_so"],
             )
         )
 
@@ -157,12 +281,18 @@ def main() -> None:
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--minimum-improvement-pct", type=float, default=5.0)
+    parser.add_argument(
+        "--variant",
+        default=None,
+        help="selected shared-object label for mma_warp_variant_ab_same_process",
+    )
     args = parser.parse_args()
 
     payload = json.loads(args.input.read_text(encoding="utf-8"))
     profile = build_profile(
         payload,
         minimum_improvement_pct=args.minimum_improvement_pct,
+        variant=args.variant,
     )
     save_profile(profile, args.output)
     print(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -17,11 +18,12 @@ from integrations.vllm.config import QUICK_MODEL, validate_vllm_version
 
 
 def candidate_dispatch_verified(records: list[dict]) -> bool:
-    """Return whether candidate records prove the bridge produced dispatch evidence.
+    """Return whether the candidate bridge produced any dispatch evidence.
 
-    This is intentionally broader than a kernel-specific verdict: a vendor
-    event still proves that the candidate wrapper handled the request and
-    preserved its fallback contract.
+    This is intentionally broader than a kernel-specific verdict. A vendor
+    event proves that the candidate wrapper handled the request and preserved
+    its fallback contract, but it does not prove that MXFlashAttn's MMA
+    kernel ran.
     """
     verified_paths = {
         "vendor_direct",
@@ -45,6 +47,52 @@ def mma_dispatch_verified(records: list[dict]) -> bool:
         for record in records
         for event in record.get("dispatch_events", [])
     )
+
+
+def mma_profile_dispatch_verified(records: list[dict]) -> bool:
+    """Return whether MMA ran after an exact calibrated-profile selection."""
+    return any(
+        event.get("path") == "mma_split_decode"
+        and event.get("fallback") in (False, "false", None)
+        and event.get("selection") == "profile_exact_shape_match"
+        for record in records
+        for event in record.get("dispatch_events", [])
+    )
+
+
+def _exact_prompt(tokenizer, length: int, *, case: int = 0) -> dict[str, list[int]]:
+    """Build a vLLM token prompt with an exact tokenizer-aligned length."""
+    if length <= 0:
+        raise ValueError("prompt token length must be positive")
+    seed_ids = tokenizer.encode(
+        f"MXFlashAttn C500 decode validation case {case}. ",
+        add_special_tokens=False,
+    )
+    if not seed_ids:
+        raise ValueError("tokenizer produced an empty prompt")
+    prompt_ids = (seed_ids * ((length + len(seed_ids) - 1) // len(seed_ids)))[:length]
+    return {"prompt_token_ids": prompt_ids}
+
+
+def _prompt_label(prompt: str | dict[str, list[int]]) -> str:
+    """Keep result JSON compact when the request uses explicit token IDs."""
+    if isinstance(prompt, dict):
+        return f"<prompt_token_ids:{len(prompt['prompt_token_ids'])}>"
+    return prompt
+
+
+def _sha256_file(path_value: str | None) -> str | None:
+    """Return a file digest when an opt-in runtime artifact exists."""
+    if not path_value:
+        return None
+    path = Path(path_value).expanduser()
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _accelerator_module():
@@ -79,8 +127,15 @@ def main() -> None:
         help="Run a fixed set of prompts in one loaded model instance.",
     )
     parser.add_argument("--prompt-count", type=int, default=4, help="Number of deterministic suite prompts.")
+    parser.add_argument(
+        "--prompt-tokens",
+        type=int,
+        default=None,
+        help="Use tokenizer-aligned prompt_token_ids with this exact length.",
+    )
     parser.add_argument("--output", type=Path, default=Path("artifacts/vllm-baseline.json"))
     parser.add_argument("--max-tokens", type=int, default=32)
+    parser.add_argument("--max-model-len", type=int, default=2048)
     parser.add_argument(
         "--dtype",
         default="auto",
@@ -92,6 +147,15 @@ def main() -> None:
     args = parser.parse_args()
     if args.baseline_only and args.candidate:
         raise SystemExit("choose only one of --baseline-only or --candidate")
+    if args.prompt_tokens is not None and args.prompt_tokens <= 0:
+        raise SystemExit("--prompt-tokens must be positive")
+    if args.max_model_len <= 0:
+        raise SystemExit("--max-model-len must be positive")
+    if (
+        args.prompt_tokens is not None
+        and args.prompt_tokens + args.max_tokens > args.max_model_len
+    ):
+        raise SystemExit("--prompt-tokens plus --max-tokens exceeds --max-model-len")
     if not args.baseline_only and not args.candidate:
         raise SystemExit(
             "choose --baseline-only for vendor baseline or --candidate for MXFlashAttn dispatch"
@@ -132,7 +196,7 @@ def main() -> None:
     engine = LLM(
         model=args.model,
         enforce_eager=_eager,
-        max_model_len=2048,
+        max_model_len=args.max_model_len,
         dtype=args.dtype,
     )
     prompt_templates = [
@@ -149,7 +213,21 @@ def main() -> None:
         "Explain why a vendor baseline must be measured separately.",
         "List the metadata needed by a decoder attention adapter.",
     ]
-    prompts = [f"{prompt_templates[i % len(prompt_templates)]} Case {i:02d}." for i in range(args.prompt_count)] if args.suite else [args.prompt]
+    if args.prompt_tokens is not None:
+        tokenizer = engine.get_tokenizer()
+        prompts = [
+            _exact_prompt(tokenizer, args.prompt_tokens, case=i)
+            for i in range(args.prompt_count if args.suite else 1)
+        ]
+    else:
+        prompts = (
+            [
+                f"{prompt_templates[i % len(prompt_templates)]} Case {i:02d}."
+                for i in range(args.prompt_count)
+            ]
+            if args.suite
+            else [args.prompt]
+        )
     records = []
     dispatch_offset = 0
     for index, prompt in enumerate(prompts):
@@ -181,7 +259,7 @@ def main() -> None:
             dispatch_offset = len(lines)
         record = {
             "index": index,
-            "prompt": prompt,
+            "prompt": _prompt_label(prompt),
             "prompt_tokens": len(prompt_tokens) if prompt_tokens is not None else None,
             "generated_tokens": generated_tokens,
             "generated_text": request.outputs[0].text,
@@ -202,6 +280,7 @@ def main() -> None:
     # hit.
     dispatch_verified = candidate_dispatch_verified(records)
     mma_verified = mma_dispatch_verified(records)
+    mma_profile_verified = mma_profile_dispatch_verified(records)
     result = {
         "schema_version": 2,
         "kind": "vllm_mxflashattn_candidate" if args.candidate else "vllm_baseline_only",
@@ -210,14 +289,25 @@ def main() -> None:
         "torch": torch.__version__,
         "dtype": args.dtype,
         "device": device,
+        "runtime_config": {
+            "mxfa_mma_decode": os.getenv("MXFA_MMA_DECODE", "0"),
+            "mxfa_mma_profile": os.getenv("MXFA_MMA_PROFILE") or None,
+            "mxfa_mma_profile_sha256": _sha256_file(os.getenv("MXFA_MMA_PROFILE")),
+            "mxfa_mma_so": os.getenv("MXFA_MMA_SO") or None,
+            "mxfa_mma_so_sha256": _sha256_file(os.getenv("MXFA_MMA_SO")),
+        },
         "max_tokens": args.max_tokens,
+        "max_model_len": args.max_model_len,
         "suite": args.suite,
         "registration": registration,
         "candidate_requires_mxflashattn_decode": args.candidate,
         "candidate_dispatch_verified": dispatch_verified,
         "mma_dispatch_verified": mma_verified if args.candidate else False,
+        "mma_profile_dispatch_verified": mma_profile_verified if args.candidate else False,
         "status": (
-            "mma_dispatch_verified"
+            "mma_profile_dispatch_verified"
+            if mma_profile_verified
+            else "mma_dispatch_verified"
             if mma_verified
             else "candidate_dispatch_verified"
             if dispatch_verified

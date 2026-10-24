@@ -302,6 +302,8 @@ def test_mma_auto_uses_exact_profile_split_count(tmp_path, monkeypatch):
                     median_latency_ms=0.08,
                     sample_count=5,
                     mma_splits=4,
+                    mma_variant="nwarp2",
+                    mma_so="mxmmadec.so",
                 ),
             ],
         ),
@@ -394,6 +396,149 @@ def test_mma_auto_rejects_profile_from_other_warp_variant(tmp_path, monkeypatch)
         softmax_scale=128**-0.5,
     ) is None
     assert extension.decode_splits == []
+
+
+def test_mma_auto_rejects_profile_with_wrong_kv_head_count(tmp_path, monkeypatch):
+    profile_path = tmp_path / "qwen3-kv8-profile.json"
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    save_profile(
+        PerformanceProfile(
+            calibrated=True,
+            environment={
+                "mma_variant": "nwarp2",
+                "mma_so": "mxmmadec_w2.so",
+                "kv_heads": "8",
+                "page_size": "16",
+            },
+            points=[
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="vendor",
+                    median_latency_ms=0.10,
+                    sample_count=100,
+                ),
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="mma_split_kv",
+                    median_latency_ms=0.08,
+                    sample_count=100,
+                    mma_splits=4,
+                    mma_variant="nwarp2",
+                    mma_so="mxmmadec_w2.so",
+                ),
+            ],
+        ),
+        profile_path,
+    )
+    load_calls = []
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setenv("MXFA_MMA_PROFILE", str(profile_path))
+    monkeypatch.delenv("MXFA_MMA_SO", raising=False)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
+    monkeypatch.setattr(decoder_adapter, "_runtime_mma_variant", lambda: "nwarp2")
+    monkeypatch.setattr(
+        decoder_adapter, "_runtime_mma_so", lambda: "mxmmadec_w2.so"
+    )
+    monkeypatch.setattr(
+        decoder_adapter,
+        "_load_mma_extension",
+        lambda: load_calls.append(True),
+    )
+
+    assert key.shape[2] == value.shape[2] == 4
+    assert decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens,
+        softmax_scale=128**-0.5,
+    ) is None
+    assert load_calls == []
+
+
+def test_mma_auto_selects_only_runtime_variant_from_mixed_profile(tmp_path, monkeypatch):
+    profile_path = tmp_path / "mixed-mma-profile.json"
+    save_profile(
+        PerformanceProfile(
+            calibrated=True,
+            environment={"kv_heads": "4", "page_size": "16", "mma_variant": "mixed"},
+            points=[
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="vendor",
+                    median_latency_ms=0.20,
+                    sample_count=100,
+                ),
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="mma_split_kv",
+                    median_latency_ms=0.10,
+                    sample_count=100,
+                    mma_splits=4,
+                    mma_variant="nwarp4",
+                    mma_so="mxmmadec_w4.so",
+                ),
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="mma_split_kv",
+                    median_latency_ms=0.05,
+                    sample_count=100,
+                    mma_splits=4,
+                    mma_variant="nwarp2",
+                    mma_so="mxmmadec.so",
+                ),
+            ],
+        ),
+        profile_path,
+    )
+    extension = FakeMmaExtension()
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setenv("MXFA_MMA_PROFILE", str(profile_path))
+    monkeypatch.delenv("MXFA_MMA_SO", raising=False)
+    monkeypatch.delenv("MXFA_MMA_VARIANT", raising=False)
+    monkeypatch.delenv("MXFA_MMA_NWARP", raising=False)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+    from integrations.vllm import backend
+
+    events = []
+    monkeypatch.setattr(backend, "_record_event", events.append)
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens,
+        softmax_scale=128**-0.5,
+    )
+
+    assert result.shape == (1, 16, 128)
+    assert extension.decode_splits == [4]
 
 
 def test_mma_auto_rejects_mixed_kv_lengths(tmp_path, monkeypatch):

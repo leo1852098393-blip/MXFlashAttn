@@ -9,15 +9,27 @@ it does not alter runtime dispatch or publish a profile.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
+import os
 import random
 import statistics
+import sys
 import time
 from pathlib import Path
+
+os.environ.setdefault("MACA_PATH", "/opt/maca")
 
 import torch
 
 from bench_mma_combine_ab import MmaLibrary, percentile, write_payload
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mxflashattn.mma_metadata import infer_mma_metadata
 
 
 def _normalise_vendor(value: torch.Tensor) -> torch.Tensor:
@@ -25,6 +37,14 @@ def _normalise_vendor(value: torch.Tensor) -> torch.Tensor:
     if value.ndim == 4 and value.shape[1] == 1:
         return value.squeeze(1)
     return value
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main() -> None:
@@ -98,6 +118,15 @@ def main() -> None:
             "sos": {label: str(path) for label, path in zip(libraries, args.sos)},
         },
         "variants": list(libraries),
+        "variant_metadata": {
+            label: infer_mma_metadata(
+                path.name,
+                nwarp=None,
+                variant=None,
+            )
+            | {"so_sha256": _sha256_file(path)}
+            for label, path in zip(libraries, args.sos)
+        },
         "cases": [],
         "status": "running",
         "started_unix": time.time(),
@@ -227,6 +256,7 @@ def main() -> None:
                                 "median_ms": medians[label],
                                 "p95_ms": percentile(samples[label], 0.95),
                                 "sample_count": len(samples[label]),
+                                "timing_samples_ms": list(samples[label]),
                                 "ratio_vs_vendor": (
                                     medians[label] / medians["vendor"]
                                 ),

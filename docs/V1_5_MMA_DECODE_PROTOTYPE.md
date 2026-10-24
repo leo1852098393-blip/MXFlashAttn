@@ -4,6 +4,11 @@
 设备：MetaX C500（104 SM，warp=64，64KB smem/block，HBM 实测 1.05 TB/s）
 实例：`140.207.205.81:32222`（vLLM 0.17.0 / MACA 3.5.3.20）
 
+> **证据状态（2026-10-24）：**本文是张量核原型和早期强制接线实验的历史
+> 记录。文中端到端 dispatch 数字不等同于当前 `auto` profile 的模型级证据；
+> 最新严格的 Qwen3-4B `kv_heads=8` 复核以
+> `docs/V1_5_CLOSEOUT_20261024.md` 和 `docs/V1_5_MMA_KV_SPLIT.md` 为准。
+
 ---
 
 ## 0. 结论先行

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import importlib.util
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from typing import Any
 import torch
 
 from mxflashattn import flash_attn_with_kvcache
+from mxflashattn.mma_metadata import infer_mma_metadata
 from mxflashattn.policy import WorkloadShape
 from mxflashattn.profile import load_profile
 from integrations.vllm.m1_config import choose_m1_launch, select_m1_split_function
@@ -58,13 +58,7 @@ def _mma_extension_path() -> Path:
 
 
 def _mma_variant_from_name(name: str) -> str:
-    basename = Path(name).name
-    match = re.search(r"(?:^|[_-])w([1-9][0-9]*)\.so$", basename)
-    if match:
-        return f"nwarp{int(match.group(1))}"
-    if basename == "mxmmadec.so":
-        return "nwarp2"
-    return "unknown"
+    return infer_mma_metadata(name)["mma_variant"]
 
 
 def _runtime_mma_variant() -> str:
@@ -75,6 +69,10 @@ def _runtime_mma_variant() -> str:
     if explicit_nwarp.isdigit() and int(explicit_nwarp) > 0:
         return f"nwarp{int(explicit_nwarp)}"
     return _mma_variant_from_name(_mma_extension_path().name)
+
+
+def _runtime_mma_so() -> str:
+    return _mma_extension_path().name
 
 
 def _load_mma_extension():
@@ -151,7 +149,7 @@ def _profile_mma_compatibility_reason(profile, query, key_cache) -> str | None:
     """Reject calibrated data from a different compiled/runtime variant."""
     environment = profile.environment
     profile_variant = environment.get("mma_variant", "").strip().casefold()
-    if profile_variant and profile_variant != "unknown":
+    if profile_variant and profile_variant not in {"unknown", "mixed"}:
         runtime_variant = _runtime_mma_variant()
         if profile_variant != runtime_variant:
             return (
@@ -202,7 +200,12 @@ def _profile_mma_selection(query, key_cache, cache_seqlens):
         head_dim=int(query.shape[3]),
         gqa_ratio=gqa,
     )
-    point = profile.best_point(shape, minimum_improvement_pct=5.0)
+    point = profile.best_point(
+        shape,
+        minimum_improvement_pct=5.0,
+        mma_variant=_runtime_mma_variant(),
+        mma_so=_runtime_mma_so(),
+    )
     if point is None:
         return None, "profile_no_exact_match"
     if point.backend != "mma_split_kv" or point.mma_splits is None:

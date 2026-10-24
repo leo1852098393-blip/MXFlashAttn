@@ -145,12 +145,20 @@ export MXFA_MMA_VARIANT=nwarp4
 - HD=64 当前没有匹配的真实模型 checkpoint，不能写成 vLLM 模型级
   E2E 加速；HD=128 也不能把算子级收益外推到未标定的 serving shape。
 
+上述通用 HD=64/128 sweep profile 是用 `kv_heads=4` 的算子矩阵建立的，
+不能直接用于 `kv_heads=8` 的 Qwen3-4B。运行时会同时核对 profile 的
+`kv_heads`、page size、MMA 变体和 `.so` 身份；不匹配时回退 vendor。针对
+Qwen3-4B 的 `kv_heads=8`，当前另有一个独立复核点：
+`batch=1, KV=128, GQA=4, head_dim=128, split=4`。该点的 C500 算子中位数为
+vendor `0.046592 ms`、MMA `0.043520 ms`；它只覆盖此精确 shape。
+
 复测数据和 profile 位于上层工作区 `02_evidence/`：
 
 ```text
 c500_mma_hd64_recheck_20261024.json
 c500_mma_hd128_recheck_20261024.json
 c500_mma_profile_full_recheck_20261024.json
+c500_mma_profile_hd128_hkv8_qwen3_recheck_20261024.json
 ```
 
 profile 通过环境变量显式指定时才会被读取；即便 `calibrated=true`，它仍是
@@ -170,7 +178,27 @@ dispatch 事件会包含：
 
 `integrations/vllm/smoke_generate.py` 中的 `mma_dispatch_verified` 才表示
 日志中确实出现了成功的 MMA decode 事件；`candidate_dispatch_verified`
-本身不能证明 MMA 命中。生成文本也不能替代内核级数值对照。
+本身不能证明 MMA 命中。`mma_profile_dispatch_verified` 还要求事件带有
+`selection=profile_exact_shape_match`，用于区分强制模式或其他非标定路径。
+生成文本也不能替代内核级数值对照。
+
+真实 vLLM 复核时可以使用：
+
+```bash
+python integrations/vllm/smoke_generate.py \
+  --model /mnt/moark-models/Qwen3-4B \
+  --prompt-tokens 127 --max-tokens 2 --dtype float16 --candidate \
+  --output artifacts/qwen3-4b-mma.json
+```
+
+`--prompt-tokens` 会通过模型 tokenizer 构造精确长度的
+`prompt_token_ids`，适合把首个 decode 的 KV 长度对齐到已标定 profile。
+候选结果还会保存 `runtime_config`，包括 MMA 模式、profile/.so 路径及
+SHA256。只有同时看到 `mma_split_decode`、`fallback=false` 和精确
+profile selection，才可把该请求记为 profile 命中。最新 Qwen3-4B 复核中，
+127-token prompt 的首个 decode shape 精确命中 `KV=128 / split=4`；之后
+decode shape 不在该 profile 中，安全回退 vendor。旧的 `kv_heads=4` profile
+对 Qwen3-4B 的 KV=128/512 命中记录已作废，不应作为该模型的有效证据。
 
 ### Autograd（开发预览）
 

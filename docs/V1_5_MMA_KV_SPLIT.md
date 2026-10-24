@@ -155,9 +155,11 @@
 | 8 | 16 | 512 | 0.171 (2.32x) | 0.189 (2.56x) | **0.169 (2.30x)** | 0.179 (2.42x) |
 | 8 | 16 | 2048 | 0.559 (5.17x) | 0.567 (5.25x) | 0.460 (4.26x) | **0.428 (3.95x)** |
 
-**结论**：`NWARP=2 + splits=8` 在所有形状上都不劣于其它组合，
-并且在 `batch=1` 时**与 vendor 持平**（1.00x / 1.04x）。
-`batch=16` 时分片的收益变小（CTA 数本来就多），但长上下文仍有 2.3x/3.9x 的收益。
+**结论**：`NWARP=2` 的 KV 分片显著缩小了原型与 vendor 的差距；在
+`batch=1, S=512` 时 `splits=8` 可达到 1.00x--1.04x vendor（持平量级），
+在 `batch=1, S=2048` 时仍约慢 1.28x--1.31x。`batch=16` 的短 KV
+有时以 `splits=4` 更优，长 KV 的 `splits=8` 仍约慢 3.84x--3.95x。
+因此固定 `splits=8` 不是全场景最优，后续必须使用精确 shape profile。
 
 **并行度就是原型的瓶颈**：分片把"每 CTA 一条序列"变成"每 CTA 一段 key"，
 CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率。
@@ -178,6 +180,7 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
     调 `decode(...)` 后再调 `combine(...)` 合并。
   - dispatch 事件新增 `kv_splits` 字段，便于事后核对实际生效的切分数。
 - 端到端（vLLM 0.17.0，Qwen3-4B，`smoke_generate.py --suite`）：
+  这是早期 force-mode wiring smoke，不是当前严格 auto-profile 证据；
   - `MXFA_MMA_DECODE=1 MXFA_MMA_SPLITS=8` → 2160 次 `mma_split_decode` 事件，
     `kv_splits` 字段为 1 或 2（该 smoke 的 prompt 只有几十 token，
     所以按长度夹到了 2），`candidate_dispatch_verified = true`。
@@ -188,6 +191,9 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
 
 本轮先完成了 5 轮初筛，随后对 HD=64 和 HD=128 分别做了 100 轮复测。
 初筛只用于发现候选点，高轮数结果才用于当前 provisional profile。
+本节的通用 HD=64/128 矩阵使用 `kv_heads=4`，属于算子级研究；不能直接
+当作实际 `kv_heads=8` 的 Qwen3-4B 模型证据。Qwen3-4B 的严格复核见
+下方 5.1.2。
 
 初筛在同一台 C500 上完成了交错基准和精确 shape profile：
 
@@ -214,7 +220,7 @@ CTA 数乘以 splits，恰好补上了原型相对官方缺的那部分占用率
 vendor，不做邻近点外推。`MXFA_MMA_SPLITS` 只影响 force 模式，auto 模式以
 profile 中的 `mma_splits` 为准。
 
-### 5.1.2 高轮数复测结果
+### 5.1.1 高轮数复测结果
 
 #### HD=64
 
@@ -239,12 +245,33 @@ profile 中的 `mma_splits` 为准。
 短 KV、低 batch 是主要交叉区，`KV>=2048` 的 HD=128 结果没有一个跨过
 5% 门槛。未标定 shape 仍必须回退 vendor。
 
-### 5.1.1 vLLM 0.17 真实 FP16 命中
+### 5.1.2 vLLM 0.17 真实 FP16 命中：按实际 KV heads 复核
 
-在 C500 / PyTorch `2.8.0+metax3.5.3.9` / vLLM `0.17.0` 上，Qwen3-4B
-使用 `--dtype float16`、127 个 prompt token、`max_tokens=2` 完成真实生成。
-vLLM 的 decode metadata 在这次请求中对应 profile 的 `KV=128`；dispatch
-JSONL 记录了 36 次：
+早期 HD=128 profile 是用 `kv_heads=4` 构造的通用算子矩阵。它曾在
+Qwen3-4B smoke 中被报告为 `KV=128/512`、`split=8` 命中，但 Qwen3-4B
+实际是 `32` 个 Q heads / `8` 个 KV heads（GQA=4）。该 profile 的
+`kv_heads` 元数据与模型不符，因此这些旧的模型级命中记录已被 supersede，
+仅保留为历史调试材料。
+
+最新复核专门按 Qwen3-4B 的实际 `kv_heads=8` 建立 profile，环境为 C500 /
+PyTorch `2.8.0+metax3.5.3.9` / vLLM `0.17.0`。算子 sweep 中唯一达到
+5% 门槛的点为 `batch=1, KV=128, GQA=4, head_dim=128, split=4`：
+
+| 后端 | 中位延迟 | 轮数 |
+|---|---:|---:|
+| MetaX vendor | 0.046592 ms | 100 |
+| MMA split-KV | 0.043520 ms | 100 |
+
+MMA 中位延迟低约 6.6%。同一请求下，Qwen3-4B 使用 `--dtype float16`、
+127 个 prompt token，生成 6 个 token。dispatch 共 396 条：
+
+| dispatch | 次数 | 含义 |
+|---|---:|---|
+| `vendor_prefill_or_blocked` | 72 | Prefill 由 vendor 处理 |
+| `mma_split_decode` | 36 | 首个精确 decode shape 命中 profile |
+| `vendor_direct` | 288 | 其他未标定 decode shape 回退 vendor |
+
+每个 MMA 事件均符合：
 
 ```text
 path=mma_split_decode
@@ -253,8 +280,22 @@ kv_splits=4
 fallback=false
 ```
 
-同一请求的 prefill 仍按设计回到 vendor；这次证据只证明 decode 阶段的
-auto profile 命中和真实 vLLM 接线，不把生成文本当成逐位正确性证明。
+原始 profile 的环境绑定 `kv_heads=8`、page size 16、`nwarp2` 和
+`mxmmadec_w2.so`；candidate JSON 记录 profile 与 `.so` 的 SHA256。
+这证明一个精确 shape 的真实 vLLM 接线和 dispatch 命中，不证明整个生成过程
+都使用 MMA，也不证明端到端吞吐提升。生成文本不是内核数值正确性的判据。
+
+旧的 `KV=512 / split=8` Qwen3-4B 命中记录也来自 `kv_heads=4` profile，
+现有 `kv_heads=8` profile 在 KV=512 只有 vendor 点，没有 MMA 点。因此
+Qwen3-4B 的 KV=512 MMA 命中尚未验证，不应沿用旧结论。
+
+有效证据位于上层工作区：
+
+```text
+02_evidence/c500_mma_hd128_hkv8_qwen3_recheck_20261024.json
+02_evidence/c500_mma_profile_hd128_hkv8_qwen3_recheck_20261024.json
+02_evidence/c500_qwen3_4b_hkv8_kv128_multistep_20261024/
+```
 
 ## 5.2 安全边界
 
@@ -278,7 +319,8 @@ auto profile 命中和真实 vLLM 接线，不把生成文本当成逐位正确�
 2. **MMA 仍是 FP16-only 原型**。BF16 不会进入 MMA 扩展，而是由 adapter
    回退 vendor；因此 BF16 已有安全行为，但没有 MMA 性能结论。
 3. **分片策略是 shape-dependent 的**。第 4 节和高轮数复测都说明最优
-   `splits` 依赖 batch、KV 长度、GQA 和 head_dim；当前 auto profile 只接受
-   155 个精确标定点，不能外推到全矩阵。
+   `splits` 依赖 batch、KV 长度、GQA 和 head_dim；通用 `kv_heads=4` auto
+   profile 只接受 155 个精确标定点，不能外推到全矩阵；Qwen3-4B 使用独立
+   的 `kv_heads=8` profile。
 4. **prefill 仍由 vendor 处理**。MMA 只接管单 token decode，不能据此宣称
    Prefill 加速。

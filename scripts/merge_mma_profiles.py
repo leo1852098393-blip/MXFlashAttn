@@ -18,8 +18,6 @@ _COMPATIBLE_ENVIRONMENT_KEYS = (
     "device",
     "torch",
     "source_kind",
-    "mma_variant",
-    "mma_nwarp",
     "kv_heads",
     "page_size",
 )
@@ -47,6 +45,33 @@ def merge_profiles(profiles: list[PerformanceProfile]) -> PerformanceProfile:
                 f"incompatible profile environment for {key}: {sorted(values)}"
             )
 
+    # Different compiled variants may share one merged profile, but only when
+    # every MMA point carries its own identity.  Legacy profiles that only
+    # identify the variant globally remain deliberately incompatible.
+    for key, point_field in (
+        ("mma_variant", "mma_variant"),
+        ("mma_so", "mma_so"),
+        ("mma_nwarp", "mma_variant"),
+    ):
+        values = {
+            profile.environment.get(key, "unknown")
+            for profile in profiles
+        }
+        if len(values) <= 1:
+            continue
+        mma_points = [
+            point
+            for profile in profiles
+            for point in profile.points
+            if point.backend == "mma_split_kv"
+        ]
+        if not mma_points or any(
+            getattr(point, point_field) is None for point in mma_points
+        ):
+            raise ValueError(
+                f"incompatible profile environment for {key}: {sorted(values)}"
+            )
+
     points: list[ProfilePoint] = []
     identities: set[tuple[object, ...]] = set()
     input_descriptions: list[str] = []
@@ -63,6 +88,8 @@ def merge_profiles(profiles: list[PerformanceProfile]) -> PerformanceProfile:
                 point.head_dim,
                 point.gqa_ratio,
                 point.backend,
+                point.mma_variant,
+                point.mma_so,
             )
             if identity in identities:
                 raise ValueError(
@@ -76,6 +103,15 @@ def merge_profiles(profiles: list[PerformanceProfile]) -> PerformanceProfile:
         key: profiles[0].environment.get(key, "unknown")
         for key in _COMPATIBLE_ENVIRONMENT_KEYS
     }
+    for key in ("mma_variant", "mma_so", "mma_nwarp"):
+        values = {
+            profile.environment.get(key, "unknown")
+            for profile in profiles
+        }
+        if len(values) == 1:
+            environment[key] = next(iter(values))
+        else:
+            environment[key] = "mixed"
     environment.update(
         {
             "source_kind": "mma_split_sweep_interleaved_merged",

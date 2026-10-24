@@ -24,6 +24,8 @@ class ProfilePoint:
     median_latency_ms: float
     sample_count: int
     mma_splits: int | None = None
+    mma_variant: str | None = None
+    mma_so: str | None = None
 
     def __post_init__(self) -> None:
         if self.phase not in ("prefill", "decode"):
@@ -42,8 +44,21 @@ class ProfilePoint:
                 or self.mma_splits <= 0
             ):
                 raise ValueError("mma_split_kv profile points require positive mma_splits")
-        elif self.mma_splits is not None:
-            raise ValueError("mma_splits is only valid for mma_split_kv profile points")
+            for name, value in (
+                ("mma_variant", self.mma_variant),
+                ("mma_so", self.mma_so),
+            ):
+                if value is not None and (
+                    not isinstance(value, str) or not value.strip()
+                ):
+                    raise ValueError(
+                        f"{name} must be a non-empty string when provided"
+                    )
+        elif self.mma_splits is not None or self.mma_variant is not None or self.mma_so is not None:
+            raise ValueError(
+                "mma_splits/mma_variant/mma_so are only valid for mma_split_kv "
+                "profile points"
+            )
         if min(self.batch_size, self.query_len, self.kv_len, self.head_dim, self.gqa_ratio) <= 0:
             raise ValueError("profile shape values must be positive")
         if not math.isfinite(self.median_latency_ms) or self.median_latency_ms <= 0:
@@ -99,6 +114,8 @@ class PerformanceProfile:
                 point.head_dim,
                 point.gqa_ratio,
                 point.backend,
+            point.mma_variant,
+            point.mma_so,
             )
             for point in self.points
         ]
@@ -113,17 +130,39 @@ class PerformanceProfile:
         shape: WorkloadShape,
         *,
         minimum_improvement_pct: float = 5.0,
+        mma_variant: str | None = None,
+        mma_so: str | None = None,
     ) -> ProfilePoint | None:
         if not self.calibrated:
             return None
         if minimum_improvement_pct < 0:
             raise ValueError("minimum_improvement_pct must be non-negative")
         candidates = self.candidates(shape)
-        by_backend = {point.backend: point for point in candidates}
-        vendor = by_backend.get("vendor")
+        compatible: list[ProfilePoint] = []
+        for point in candidates:
+            if point.backend != "mma_split_kv":
+                compatible.append(point)
+                continue
+            if (
+                point.mma_variant is not None
+                and mma_variant is not None
+                and point.mma_variant.casefold() != mma_variant.casefold()
+            ):
+                continue
+            if (
+                point.mma_so is not None
+                and mma_so is not None
+                and Path(point.mma_so).name.casefold() != Path(mma_so).name.casefold()
+            ):
+                continue
+            compatible.append(point)
+        vendor = next(
+            (point for point in compatible if point.backend == "vendor"),
+            None,
+        )
         if vendor is None:
             return None
-        fastest = min(candidates, key=lambda point: point.median_latency_ms)
+        fastest = min(compatible, key=lambda point: point.median_latency_ms)
         required = vendor.median_latency_ms * (1.0 - minimum_improvement_pct / 100.0)
         if fastest.backend == "vendor" or fastest.median_latency_ms > required:
             return vendor
@@ -134,11 +173,15 @@ class PerformanceProfile:
         shape: WorkloadShape,
         *,
         minimum_improvement_pct: float = 5.0,
+        mma_variant: str | None = None,
+        mma_so: str | None = None,
     ) -> tuple[Backend, str] | None:
         """Return the selected backend while preserving the v1.4 API."""
         point = self.best_point(
             shape,
             minimum_improvement_pct=minimum_improvement_pct,
+            mma_variant=mma_variant,
+            mma_so=mma_so,
         )
         if point is None:
             return None

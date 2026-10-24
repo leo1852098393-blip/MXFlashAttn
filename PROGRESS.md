@@ -1,9 +1,10 @@
-# MXFlashAttn v1.4.0 Progress
+# MXFlashAttn Progress: v1.4 Stable / v1.5 Local Development
 
-更新时间：2026-10-17
+更新时间：2026-10-24
 
 ## 当前状态
 
+- v1.4.0 是当前稳定发布线；本分支 `dev/v1.5.0` 只保存尚未发布的本地开发与实验。
 - 本开发线从已冻结的 `v1.3.0` public candidate 创建。
 - v1.3.0 的 M1 split-KV decode 能力、C500/vLLM 0.17.0 证据和回退边界保持不变。
 - v1.4.0 已完成本轮新实例上的 C500 验证，但尚未宣称 Prefill 生产加速、
@@ -388,13 +389,17 @@ backend 选择耦合导致的问题，需单独定位。
 修复后：8 个 slot 的 per-split (m, l) 全部精确，合并输出对 fp32 参考的误差
 从 **2.99e-2 降到 6.81e-5**（与不分片路径的 6.10e-5 同量级）。
 
-性能（`NWARP=2 + splits=8`）：batch=1/S=512 **1.00x vendor（持平）**，
-batch=1/S=2048 1.28x，batch=16/S=2048 3.84x。原型首次在 C500 上追平官方内核。
+性能（`NWARP=2 + splits=8`）：batch=1/S=512 **1.00x vendor（持平）**；
+batch=1/S=2048 仍慢约 1.28x，batch=16/S=2048 仍慢约 3.84x。
+原型首次在 C500 上于该短 KV shape 追平官方内核。
 接线：`MXFA_MMA_SPLITS` 环境变量（默认关闭），`MXFA_NWARP` 默认 2。
 细节见 `docs/V1_5_MMA_KV_SPLIT.md`，证据见上层工作区
 `02_evidence/c500_mma_split_20261023/`。
 
-### 张量核 HD=64/128 扩展与高轮数 profile（2026-10-24）
+### 张量核 HD=64/128 扩展与高轮数 profile（2026-10-24，算子级）
+
+本节的 HD=64/128 通用 sweep 使用 `kv_heads=4`，用于算子级研究和
+profile 工具验证；它不能直接代表实际 `kv_heads=8` 的 Qwen3-4B。
 
 - ✅ HD=64 完成 C500 真实扫参：`GQ={1,2,4,8}`、`batch={1,2,4}`、
   `KV={128,512,2048,4096}`、`splits={1,2,4,8}`，共 48 个 shape，
@@ -415,7 +420,9 @@ batch=1/S=2048 1.28x，batch=16/S=2048 3.84x。原型首次在 C500 上追平官
   不做邻近 shape 外推。
 - ⚠️ 这些 profile 是 C500 算子级实验配置，不是默认发布配置。HD=64
   没有匹配的真实模型 checkpoint，因此不能称为 vLLM 模型级 E2E 加速；
-  HD=128 也只有 `GQ=4/8` 的真实 vLLM auto-profile 命中证据。
+  旧 HD=128 profile 的 `kv_heads=4` 与 Qwen3-4B 不匹配，不能继续作为
+  该模型的有效 auto-profile 证据。正确 `kv_heads=8` 的 Qwen3-4B 复核只
+  保留在下方的精确 KV=128 点。
 
 复现工具：
 
@@ -432,12 +439,15 @@ python scripts/merge_mma_profiles.py \
   --input ../02_evidence/c500_mma_profile_hd64_recheck_20261024.json \
          ../02_evidence/c500_mma_profile_hd128_recheck_20261024.json \
   --output ../02_evidence/c500_mma_profile_full_recheck_20261024.json
+
+python scripts/build_mma_profile.py \
+  --input ../02_evidence/c500_mma_hd128_hkv8_qwen3_recheck_20261024.json \
+  --output ../02_evidence/c500_mma_profile_hd128_hkv8_qwen3_recheck_20261024.json
 ```
 
-研究到实验的映射见 `docs/V1_5_RESEARCH_20261024.md`。下一轮优先测量
-split/combine 的独立成本、`NWARP=1/2` 的短 KV 交叉点、双缓冲预取深度
-以及 HD=64 的专用 dispatch；任何变体都必须同时通过 finite、误差、重复性
-和 vendor 对照门槛后，才能进入 profile。
+研究到实验的映射见 `docs/V1_5_RESEARCH_20261024.md`。split/combine 独立成本、
+更深预取、HD=64 专用 dispatch 等工作保留为后续研究，不属于本轮收尾，也
+没有进入稳定发布承诺。
 
 ### NWARP=3 combine 实验（2026-10-24）
 
@@ -453,3 +463,54 @@ split/combine 的独立成本、`NWARP=1/2` 的短 KV 交叉点、双缓冲预�
 - ⚠️ `NWARP=3` 在长 KV 上比 `NWARP=2` 的 MMA 自身耗时约低 15%--20%，
   但已测 HD=128 长 KV 仍未超过 MetaX vendor；它是研究变体，不替换默认
   `NWARP=2`，不进入当前 auto profile。
+
+### 双缓冲 W2-W6 对照与 W6 精确 profile（2026-10-24）
+
+- ✅ 在同一进程中交错对比 `NWARP=2/3/4/5/6` 双缓冲变体，HD=64
+  初筛覆盖 135 个 shape，所有输出 finite；达到至少 5% 相对 vendor
+  收益的 shape 数为 `W2=9、W3=15、W4=19、W5=20、W6=23`。
+- ✅ W5/W6 各完成 90 个 shape、每个 shape 100 轮复测；W6 有 20 个
+  shape 达到 5% 门槛，最大绝对误差为 `1.2207e-4`。
+- ✅ 只把 11 个逐点完成重复性检查的 HD=64 W6 shape 写入开发 profile，
+  每个 MMA 点都绑定 `nwarp6` 和 `mxmmadec_w6db.so`，adapter 不匹配时
+  回退 vendor。
+- ⚠️ HD=128、NWARP=4、双缓冲的静态 shared-memory 需求为
+  `78,336 B`，超过 C500 的 `65,536 B` 上限；该配置不能 launch。
+- ⚠️ W6 仍是开发候选，不替换默认 kernel，不做邻近 shape 外推，也不进入
+  发布版本。详见 `docs/V1_5_WARP_PROFILE_20261024.md`。
+
+### HD=128 真实 vLLM profile 复核（2026-10-24）
+
+- ✅ `integrations/vllm/smoke_generate.py` 新增 `--prompt-tokens`，通过
+  tokenizer 生成精确长度的 `prompt_token_ids`；新增
+  `mma_profile_dispatch_verified`，将“候选桥接有事件”“MMA 实际派发”
+  和“profile 精确命中”分成三个 verdict。
+- ✅ harness 输出保存 `MXFA_MMA_DECODE`、profile 路径及 SHA256、实际 `.so`
+  路径及 SHA256，避免只凭启动参数推断二进制身份。
+- ✅ C500 / PyTorch `2.8.0+metax3.5.3.9` / vLLM `0.17.0` / Qwen3-4B /
+  FP16 / 精确 127-token prompt / 生成 6 token 的真实请求成功。当前 profile
+  与实际 Qwen3-4B 的 `kv_heads=8`、page size 16、NWARP=2 一致；精确
+  `KV=128, GQA=4, head_dim=128, batch=1` 算子点为 vendor `0.046592 ms`、
+  MMA `0.043520 ms`、split=4，MMA 延迟低约 6.6%。
+- ✅ 该真实请求共记录 396 个 dispatch 事件：72 个
+  `vendor_prefill_or_blocked`、36 个精确 profile 命中的 `mma_split_decode`
+  （全部 `fallback=false`、`kv_splits=4`），以及 288 个未命中精确 profile
+  后回退的 `vendor_direct`。这证明首个对应 decode shape 在真实
+  Qwen3-4B/vLLM 0.17 路径执行 MMA；不代表所有生成步都由 MMA 执行，也不
+  代表端到端吞吐提升。
+- ⚠️ 先前记录的 Qwen3-4B `KV=128/512, split=8` auto-profile 命中，使用了
+  `kv_heads=4` 的通用算子 profile，与 Qwen3-4B 实际 `kv_heads=8` 不符。
+  这些旧模型级命中结论已被最新严格复核取代；相关原始记录保留为历史调试
+  数据，不作为 Qwen3-4B 模型级证据。
+- ⚠️ 目前没有经正确 `kv_heads=8` profile 标定的 Qwen3-4B `KV=512` MMA
+  点；该长度不得宣称已命中 MMA。候选/基线短请求文本也不替代内核级数值
+  对拍。
+- ⚠️ 先前 Qwen3-0.6B 的 512-token 请求没有命中 W6，不是接线失败：
+  Qwen3-0.6B 是 `head_dim=128、GQA=2`，而 W6 开发 profile 只包含
+  `head_dim=64`，该形状不可能精确匹配。该请求的 dispatch 已核实为
+  prefill vendor + decode vendor。
+- ⚠️ 当前实例可用的 Qwen3-0.6B、4B、8B 以及 PaddleOCR-VL checkpoint
+  都是 `head_dim=128`；没有合适的 HD=64 因果语言模型，因此 W6 仍只有
+  算子级证据，暂不宣称真实 vLLM 模型级 W6 命中。
+
+收尾时的权威边界和证据索引见 `docs/V1_5_CLOSEOUT_20261024.md`。

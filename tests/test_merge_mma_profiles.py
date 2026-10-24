@@ -65,3 +65,63 @@ def test_merge_profiles_rejects_incompatible_mma_variant():
     second.environment["mma_variant"] = "nwarp4"
     with pytest.raises(ValueError, match="mma_variant"):
         merge_profiles([first, second])
+
+
+def test_merge_profiles_allows_tagged_mma_variants():
+    first = profile()
+    first.points.append(
+        ProfilePoint(
+            phase="decode",
+            batch_size=1,
+            query_len=1,
+            kv_len=128,
+            head_dim=64,
+            gqa_ratio=4,
+            backend="mma_split_kv",
+            median_latency_ms=0.08,
+            sample_count=100,
+            mma_splits=4,
+            mma_variant="nwarp2",
+            mma_so="mxmmadec_w2.so",
+        )
+    )
+    second = profile(seed="b")
+    second.points[0] = ProfilePoint(
+        phase="decode",
+        batch_size=1,
+        query_len=1,
+        kv_len=128,
+        head_dim=128,
+        gqa_ratio=4,
+        backend="vendor",
+        median_latency_ms=0.1,
+        sample_count=100,
+    )
+    second.points.append(
+        ProfilePoint(
+            phase="decode",
+            batch_size=1,
+            query_len=1,
+            kv_len=128,
+            head_dim=128,
+            gqa_ratio=4,
+            backend="mma_split_kv",
+            median_latency_ms=0.07,
+            sample_count=100,
+            mma_splits=4,
+            mma_variant="nwarp4",
+            mma_so="mxmmadec_w4.so",
+        )
+    )
+    second.environment["mma_variant"] = "nwarp4"
+    second.environment["mma_so"] = "mxmmadec_w4.so"
+    first.environment["mma_variant"] = "nwarp2"
+    first.environment["mma_so"] = "mxmmadec_w2.so"
+
+    merged = merge_profiles([first, second])
+
+    assert merged.environment["mma_variant"] == "mixed"
+    assert {point.mma_variant for point in merged.points if point.backend == "mma_split_kv"} == {
+        "nwarp2",
+        "nwarp4",
+    }
