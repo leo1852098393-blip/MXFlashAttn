@@ -16,9 +16,10 @@
 自研 M1 Split-KV decode 内核、精确 shape 标定的 MMA Split-KV 路径，以及
 vLLM 0.17 / 0.28 适配。
 
-项目专注于 C500 / MXMACA 生态，不把自己描述为跨硬件 FlashAttention 替代品。
-目标是在真实推理系统中建立一条**可运行、可测量、可审计、可继续优化**的国产
-decode 路径。
+围绕 MetaX C500 / MXMACA 推理生态，MXFlashAttn 已把自研 Attention 优化从
+独立算子推进到真实 vLLM 执行链路：内核进入 worker、请求按 shape 路由、
+不支持场景回退到 vendor、每次候选派发留下证据。由此形成一套**可运行、
+可测量、可审计、可持续演进**的 C500 Decode 加速方案。
 
 ## 核心贡献
 
@@ -80,7 +81,8 @@ head_dim=128、split=4，100 轮算子计时中：
 
 ![MXFlashAttn vLLM C500 dispatch and fallback path](docs/results/readme-runtime-routing.png)
 
-MXFlashAttn 不无条件替换 MetaX vendor：
+MXFlashAttn 采用带守卫的按需路由，在适合的 shape 选择自研路径，其余请求
+保留 MetaX vendor：
 
 1. vLLM worker 将 attention 请求交给 MXFlashAttn adapter。
 2. Adapter 检查 phase、dtype、layout、shape 和 profile。

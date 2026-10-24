@@ -1,8 +1,8 @@
 # Support Matrix
 
-This matrix describes capabilities verified in the current repository. A
-"verified" entry is scoped to the recorded device, software stack, shape, and
-workload. It is not a cross-platform or all-workload support statement.
+This matrix describes capabilities verified in the current repository. Each
+"verified" entry is tied to its recorded device, software stack, shape, and
+workload so implemented coverage can be distinguished from planned expansion.
 
 ## Runtime Capabilities
 

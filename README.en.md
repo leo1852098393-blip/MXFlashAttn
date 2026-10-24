@@ -17,10 +17,12 @@ safe fallback. MXFlashAttn addresses this full path with FlashAttention-style
 forward APIs, an in-house M1 Split-KV decode kernel, an exact-shape profiled
 MMA Split-KV path, and adapters for vLLM 0.17 and 0.28.
 
-The project is intentionally focused on the C500 / MXMACA ecosystem. It is not
-presented as a cross-platform FlashAttention replacement. Its goal is to build
-a **runnable, measurable, auditable, and extensible** in-house decode path in a
-real serving stack.
+Focused on the MetaX C500 / MXMACA inference ecosystem, MXFlashAttn advances
+in-house attention optimization from standalone kernels into a real vLLM
+execution path: kernels run inside the worker, requests are routed by shape,
+unsupported cases fall back to vendor, and every candidate dispatch leaves
+evidence. This provides a **runnable, measurable, auditable, and continuously
+evolving** C500 decode acceleration stack.
 
 ## Core Contributions
 
@@ -87,7 +89,8 @@ Data and method: [MMA Split-KV notes](docs/V1_5_MMA_KV_SPLIT.md) ·
 
 ![MXFlashAttn vLLM C500 dispatch and fallback path](docs/results/readme-runtime-routing.png)
 
-MXFlashAttn does not unconditionally replace MetaX vendor:
+MXFlashAttn uses guarded, shape-aware routing for its in-house paths while
+retaining MetaX vendor for the remaining requests:
 
 1. The vLLM worker sends an attention request to the MXFlashAttn adapter.
 2. The adapter checks phase, dtype, layout, shape, and profile metadata.
