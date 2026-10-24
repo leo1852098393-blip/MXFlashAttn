@@ -7,7 +7,7 @@ vendor 在同一组长 Decode workload 下的关系。
 环境：MetaX C500 64 GiB，MACA 3.5.3.20，驱动 3.8.30，vLLM 0.17.0，
 vllm-metax 0.17.0+gd10261.d20260409.maca3.5.3.20.torch2.8，
 torch 2.8.0+metax3.5.3.9，flash-attn 2.6.3，Python 3.10.10
-代码基线：commit `30084e2`
+代码基线：commit `8a2c063`
 工具：`csrc_native/bench_e2e.py`，arm = vendor / v7 / m1_um / m1_um2
 公开数据：`docs/results/readme-data-2026-10-24.json`
 

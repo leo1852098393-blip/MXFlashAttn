@@ -94,7 +94,7 @@ minimal `echo` probe. The GPU was idle in the last successful health check and
 no vLLM process was left running. This is an infrastructure/session blocker,
 not a code or compiler result.
 
-No v1.5.0 remote push was performed. Resume from local commit `2f06751` after
+No v1.5.0 remote push was performed. Resume from local commit `a1844f7` after
 the instance SSH service is available again, then rebuild the native extension
 and run the three fresh-process measurements described above.
 

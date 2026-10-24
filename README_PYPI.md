@@ -119,6 +119,11 @@ throughput of the project's historical v7 path and reached 79.2%-86.5% of
 MetaX vendor throughput. In one exact Qwen3-4B operator shape, MMA median
 latency was `43.520 us` versus `46.592 us` for vendor over 100 rounds.
 
+In the reported
+[vLLM 0.28.0 Qwen3-8B matrix](https://github.com/leo1852098393-blip/MXFlashAttn/blob/main/docs/V1_5_028_MATRIX.md),
+long-KV samples at batch 16 or larger remained 28%-46% below MetaX vendor. No
+general M1-over-vendor crossover is claimed.
+
 These results are bound to their recorded device, software stack, model,
 shape, and baseline. The MMA comparison is operator-level, not an end-to-end
 request-speedup claim.
@@ -133,6 +138,18 @@ request-speedup claim.
 - FP8 KV cache, multi-card execution, SGLang, GQ=7, and general TTFT gains are
   not v1.5.0 support claims.
 - Unsupported API options fail explicitly or follow a documented fallback.
+
+## Development and Audit
+
+The project's own kernel implementations under `csrc_native/` were written by
+AI coding agents. The project owner set the project goals, verification rules,
+and release boundary, and made the final accept-or-reject decisions for code
+changes and public claims.
+
+Favorable measurements do not automatically become performance claims. The
+short-KV `+15.2%` difference was the same order as repeated-run variance; the
+long-KV `+22.7%` result was a single observation and does not establish a
+general crossover. Neither is used for a general performance claim.
 
 ## Documentation
 

@@ -366,10 +366,11 @@ def render_routing_diagram(output: Path) -> None:
     arrow(2.25, 2.98, 2.85, 2.98)
     arrow(5.50, 2.98, 6.10, 2.98)
 
-    box(9.7, 4.25, 2.85, 1.05, "MMA Split-KV", "FP16 decode\nexact calibrated profile", COLORS["mma"])
-    box(9.7, 2.45, 2.85, 1.05, "M1 Split-KV", "FP16 / BF16\neligible paged decode", COLORS["m1"])
+    output_x = 9.95
+    box(output_x, 4.25, 2.85, 1.05, "MMA Split-KV", "FP16 decode\nexact calibrated profile", COLORS["mma"])
+    box(output_x, 2.45, 2.85, 1.05, "M1 Split-KV", "FP16 / BF16\neligible paged decode", COLORS["m1"])
     box(
-        9.7,
+        output_x,
         0.65,
         2.85,
         1.05,
@@ -378,24 +379,28 @@ def render_routing_diagram(output: Path) -> None:
         COLORS["vendor"],
     )
 
-    branch_x = 9.0
+    branch_x = 8.85
     axis.plot([8.25, branch_x], [2.98, 2.98], color="#59636E", linewidth=1.5)
     axis.plot([branch_x, branch_x], [1.18, 4.78], color="#59636E", linewidth=1.5)
-    arrow(branch_x, 4.78, 9.70, 4.78, COLORS["mma"])
-    arrow(branch_x, 2.98, 9.70, 2.98, COLORS["m1"])
-    arrow(branch_x, 1.18, 9.70, 1.18, COLORS["vendor"])
+    arrow(branch_x, 4.78, output_x, 4.78, COLORS["mma"])
+    arrow(branch_x, 2.98, output_x, 2.98, COLORS["m1"])
+    arrow(branch_x, 1.18, output_x, 1.18, COLORS["vendor"])
 
-    axis.text(9.35, 5.04, "exact profile", ha="center", va="bottom", fontsize=8.2, color=COLORS["mma"])
-    axis.text(9.35, 3.24, "eligible decode", ha="center", va="bottom", fontsize=8.2, color=COLORS["m1"])
-    axis.text(
-        9.35,
-        1.44,
-        "prefill / fallback",
-        ha="center",
-        va="bottom",
-        fontsize=8.2,
-        color=COLORS["vendor"],
-    )
+    label_x = (branch_x + output_x) / 2
+    for y, label, color in (
+        (4.78, "exact profile", COLORS["mma"]),
+        (2.98, "eligible decode", COLORS["m1"]),
+        (1.18, "prefill / fallback", COLORS["vendor"]),
+    ):
+        axis.text(
+            label_x,
+            y + 0.28,
+            label,
+            ha="center",
+            va="bottom",
+            fontsize=7.8,
+            color=color,
+        )
 
     add_footer(
         figure,

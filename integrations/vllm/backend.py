@@ -240,6 +240,3 @@ def register_vllm_v1_backend() -> dict[str, str]:
     if not ok:
         result["reason"] = "one or more registration steps failed"
     return result
-
-
-

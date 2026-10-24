@@ -31,8 +31,8 @@ stride-aware native API 已通过 C500 FP16/BF16 correctness，并在真实 vLLM
 
 分支最近提交：
 
-- `e3c22fd fix: disable unsafe C500 register decode path`
-- `903ff0a fix: adapt MetaX packed KV cache and record C500 validation`
+- `f01ff9a fix: disable unsafe C500 register decode path`
+- `228f4e8 fix: adapt MetaX packed KV cache and record C500 validation`
 
 中断时 `git status --short`：
 
