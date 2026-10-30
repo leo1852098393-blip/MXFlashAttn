@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "kind": "mxflashattn_mma_candidate_recheck",
+  "status": "ok",
+  "scope": "development_operator_validation",
+  "candidate": {
+    "file": "mxmmadec_w4sbwbnh.so",
+    "size_bytes": 1544856,
+    "sha256": "09434a00da1d2f7e42d595055a2c01f9b7548a2849cbd43129f5be0b941c47fa",
+    "variant": "nwarp4",
+    "nwarp": 4
+  },
+  "profile": {
+    "file": "c500-mma-profile-qwen3-4b-hkv8-v16-candidate-2026-10-31.json",
+    "sha256": "9be3779f36bf60bc4efe1910e14fa8ad57d283e7037b7c5be3e0d78bcfe732ec"
+  },
+  "environment": {
+    "device": "MetaX C500",
+    "device_memory_gib": 64,
+    "maca": "3.5.3.20",
+    "torch": "2.8.0+metax3.5.3.9",
+    "vllm_worker_validation": "0.17.0"
+  },
+  "measurement": {
+    "method": "same-process randomized interleaved CUDA-event timing",
+    "warmup_rounds": 20,
+    "measured_rounds_per_backend": 500,
+    "seed": 20261061
+  },
+  "common_shape": {
+    "phase": "decode",
+    "query_len": 1,
+    "head_dim": 128,
+    "gqa_ratio": 4,
+    "q_heads": 32,
+    "kv_heads": 8,
+    "page_size": 16,
+    "dtype": "fp16"
+  },
+  "thresholds": {
+    "minimum_samples_per_backend": 500,
+    "minimum_improvement_pct": 5.0,
+    "maximum_abs_error": 0.001
+  },
+  "rows": [
+    {
+      "batch_size": 1,
+      "kv_len": 128,
+      "mma_splits": 1,
+      "candidate_median_ms": 0.04415999911725521,
+      "vendor_median_ms": 0.048895999789237976,
+      "improvement_pct": 9.685865290405944,
+      "sample_count": 500,
+      "all_finite": true,
+      "max_abs_error_vs_vendor": 0.0001220703125
+    },
+    {
+      "batch_size": 2,
+      "kv_len": 128,
+      "mma_splits": 1,
+      "candidate_median_ms": 0.04505600035190582,
+      "vendor_median_ms": 0.04902400076389313,
+      "improvement_pct": 8.09399549232586,
+      "sample_count": 500,
+      "all_finite": true,
+      "max_abs_error_vs_vendor": 0.0001220703125
+    },
+    {
+      "batch_size": 4,
+      "kv_len": 128,
+      "mma_splits": 1,
+      "candidate_median_ms": 0.04556800052523613,
+      "vendor_median_ms": 0.04825600050389767,
+      "improvement_pct": 5.570291674803066,
+      "sample_count": 500,
+      "all_finite": true,
+      "max_abs_error_vs_vendor": 0.000244140625
+    },
+    {
+      "batch_size": 8,
+      "kv_len": 128,
+      "mma_splits": 1,
+      "candidate_median_ms": 0.04633599892258644,
+      "vendor_median_ms": 0.04940799996256828,
+      "improvement_pct": 6.217618689906905,
+      "sample_count": 500,
+      "all_finite": true,
+      "max_abs_error_vs_vendor": 0.000244140625
+    }
+  ],
+  "aggregates": {
+    "minimum_improvement_pct": 5.570291674803066,
+    "median_improvement_pct": 7.155807091116382,
+    "maximum_abs_error": 0.000244140625
+  },
+  "claims": {
+    "operator_level_only": true,
+    "end_to_end_speedup_measured": false,
+    "ttft_measured": false,
+    "throughput_measured": false,
+    "cuda_graph_validated": false
+  }
+}

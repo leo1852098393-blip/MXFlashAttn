@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "kind": "mxflashattn_mma_candidate_manifest",
+  "status": "development_candidate_not_released",
+  "publish_allowed": false,
+  "candidate": {
+    "file": "mxmmadec_w4sbwbnh.so",
+    "size_bytes": 1544856,
+    "sha256": "09434a00da1d2f7e42d595055a2c01f9b7548a2849cbd43129f5be0b941c47fa",
+    "variant": "nwarp4",
+    "nwarp": 4,
+    "build_configuration": {
+      "single_buffer": true,
+      "warp_barrier": true,
+      "native_fp16_conversion": true,
+      "v_transpose": false
+    }
+  },
+  "profile": {
+    "file": "c500-mma-profile-qwen3-4b-hkv8-v16-candidate-2026-10-31.json",
+    "sha256": "9be3779f36bf60bc4efe1910e14fa8ad57d283e7037b7c5be3e0d78bcfe732ec",
+    "schema_version": 2,
+    "calibrated": true,
+    "kv_heads": 8,
+    "page_size": 16,
+    "expected_vendor_points": 12,
+    "expected_mma_points": 4
+  },
+  "validation": {
+    "file": "c500-mma-v16-candidate-recheck-2026-10-31.json",
+    "sha256": "bb0993684831fad2f4e4ae428302d34cb6dbbc7672299f46b1e3fd1ea8730789",
+    "minimum_samples_per_backend": 500,
+    "minimum_improvement_pct": 5.0,
+    "maximum_abs_error": 0.001
+  },
+  "expected_mma_shapes": [
+    {
+      "phase": "decode",
+      "batch_size": 1,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "mma_splits": 1
+    },
+    {
+      "phase": "decode",
+      "batch_size": 2,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "mma_splits": 1
+    },
+    {
+      "phase": "decode",
+      "batch_size": 4,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "mma_splits": 1
+    },
+    {
+      "phase": "decode",
+      "batch_size": 8,
+      "query_len": 1,
+      "kv_len": 128,
+      "head_dim": 128,
+      "gqa_ratio": 4,
+      "mma_splits": 1
+    }
+  ],
+  "source_files": [
+    {
+      "path": "csrc_native/mma_decode_kernel.cpp",
+      "sha256": "f7c51de1612c48a64f61dd1e27834ee7cb0aa344f2f8663b64d41105d39d0277"
+    },
+    {
+      "path": "csrc_native/mma_decode_binding.cpp",
+      "sha256": "b1f0d348e031afa1dde5627545218f78a473daac2902befc872a8e7f482ba05b"
+    },
+    {
+      "path": "csrc_native/build_mma_decode.sh",
+      "sha256": "1bb95a3fef0d737d9828f6734658a34fbeb1fe307e72d8ad492e9694cc34f5ea"
+    },
+    {
+      "path": "csrc_native/build_mma_v16_candidate.sh",
+      "sha256": "6c0d853d253192033d325b18a51cea9627b59903495120cbd344968219a503f5"
+    }
+  ],
+  "reproducibility": {
+    "candidate_binary_available_in_local_repository": false,
+    "same_size_observed_in_two_c500_builds": true,
+    "byte_for_byte_rebuild_sha256_verified": false,
+    "required_follow_up": "Rebuild once on C500 and compare the resulting SHA-256 before any release decision."
+  },
+  "claim_scope": {
+    "operator_level_only": true,
+    "end_to_end_speedup_claimed": false,
+    "covered_device": "MetaX C500",
+    "covered_dtype": "fp16",
+    "covered_kv_lengths": [
+      128
+    ]
+  }
+}

@@ -27,6 +27,9 @@ split 选择有完整、可复现的测量依据。实验结论必须区分算�
   验收标准。
 - profile 记录逻辑 shape 数、split 配置数、矩阵摘要 SHA-256 和误差门槛。
 - 使用已公开的 Qwen3-4B C500 sweep 做回归，确保已发布的精确 shape 结论不变。
+- 使用 `scripts/audit_mma_candidate.py` 核对候选 manifest、profile、500 轮复测
+  摘要、候选 `.so` 身份和 native 源码哈希。manifest 必须保持
+  `publish_allowed=false`，直到用户明确批准发布。
 
 这里的 `calibrated=true` 仅表示输入 sweep 通过结构与数据校验，并且 profile
 只保留有实测依据的精确 shape；它不表示已覆盖整个 workload，也不表示策略可
@@ -85,6 +88,9 @@ split 选择有完整、可复现的测量依据。实验结论必须区分算�
 - 已完成目标 vLLM 版本的真实请求验证；若涉及端到端性能宣传，仍必须有
   独立的端到端对照数据。本轮没有端到端性能宣传。
 - 更新测试、英文与中文技术文档、证据索引和变更记录；本地完整测试通过。
+- 在 C500 上按 `build_mma_v16_candidate.sh` 重新构建一次，实际提供 `.so` 给
+  候选审计，并核对文件大小与 SHA-256。当前只记录到两次构建大小一致，尚未
+  完成 byte-for-byte 哈希复现。
 - 用户审阅并明确同意后，才允许创建发布 tag、推送或发布包。
 
 ## 当前不作出的承诺
