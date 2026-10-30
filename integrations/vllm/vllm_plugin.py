@@ -491,7 +491,6 @@ class MXFlashAttnImpl(FlashAttentionImpl):
                     pass
             event = {"path": "vendor_prefill_or_blocked", "reason": str(exc)}
             _record_event(event)
-            _record_worker_event(event)
             if "single_token_decode" in str(exc):
                 return super().forward(layer, query, key, value, kv_cache, attn_metadata, output, output_scale, output_block_scale)
             raise
@@ -511,7 +510,6 @@ class MXFlashAttnImpl(FlashAttentionImpl):
             event = {"path": "reference", "operation": dispatch_info.operation, "fallback": "true", "fallback_reason": dispatch_info.fallback_reason or "unspecified"}
         if event is not None:
             _record_event(event)
-            _record_worker_event(event)
         if output is None:
             raise ValueError("vLLM must provide an output buffer")
         target = output[: result.shape[0]]
