@@ -235,7 +235,17 @@ def main():
                     "variants": split_results,
                 }
                 payload["cases"].append(case)
-                print(json.dumps(case), flush=True)
+                best = min(split_results, key=lambda item: item["mma_over_vendor"])
+                print(
+                    "CASE "
+                    f"GQ={gq} B={batch} S={seqlen} "
+                    f"best_split={best['splits']} "
+                    f"mma={best['mma_ms']:.6f}ms "
+                    f"vendor={vendor_ms:.6f}ms "
+                    f"ratio={best['mma_over_vendor']:.4f} "
+                    f"max_abs_err={best['quality']['max_abs_err_vs_vendor']:.6g}",
+                    flush=True,
+                )
                 save()
 
     payload["status"] = "ok"
