@@ -20,6 +20,11 @@ def test_research_suffix_keeps_warp_count_for_runtime_guard():
         "mma_nwarp": "4",
         "mma_variant": "nwarp4",
     }
+    assert infer_mma_metadata("mxmmadec_w4sbwbnh.so") == {
+        "mma_so": "mxmmadec_w4sbwbnh.so",
+        "mma_nwarp": "4",
+        "mma_variant": "nwarp4",
+    }
 
 
 def test_explicit_metadata_wins_over_filename_inference():

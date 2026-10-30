@@ -465,6 +465,77 @@ def test_mma_auto_rejects_profile_with_wrong_kv_head_count(tmp_path, monkeypatch
     assert load_calls == []
 
 
+def test_mma_auto_rejects_profile_for_different_shared_object_digest(
+    tmp_path, monkeypatch
+):
+    profile_path = tmp_path / "mma-profile.json"
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    save_profile(
+        PerformanceProfile(
+            calibrated=True,
+            environment={
+                "mma_variant": "nwarp2",
+                "mma_so": "mxmmadec.so",
+                "mma_so_sha256": "a" * 64,
+                "kv_heads": "4",
+                "page_size": "16",
+            },
+            points=[
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="vendor",
+                    median_latency_ms=0.10,
+                    sample_count=100,
+                ),
+                ProfilePoint(
+                    phase="decode",
+                    batch_size=1,
+                    query_len=1,
+                    kv_len=128,
+                    head_dim=128,
+                    gqa_ratio=4,
+                    backend="mma_split_kv",
+                    median_latency_ms=0.08,
+                    sample_count=100,
+                    mma_splits=1,
+                    mma_variant="nwarp2",
+                    mma_so="mxmmadec.so",
+                ),
+            ],
+        ),
+        profile_path,
+    )
+    load_calls = []
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setenv("MXFA_MMA_PROFILE", str(profile_path))
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
+    monkeypatch.setattr(
+        decoder_adapter, "_runtime_mma_so_sha256", lambda: "b" * 64
+    )
+    monkeypatch.setattr(
+        decoder_adapter,
+        "_load_mma_extension",
+        lambda: load_calls.append(True),
+    )
+
+    assert decoder_adapter._try_mma_split_decode(
+        query,
+        key,
+        value,
+        block_table,
+        cache_seqlens,
+        softmax_scale=128**-0.5,
+    ) is None
+    assert load_calls == []
+
+
 def test_mma_auto_selects_only_runtime_variant_from_mixed_profile(tmp_path, monkeypatch):
     profile_path = tmp_path / "mixed-mma-profile.json"
     save_profile(

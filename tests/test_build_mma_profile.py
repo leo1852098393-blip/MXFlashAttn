@@ -266,6 +266,7 @@ def test_build_profile_aggregates_warp_variant_rows_by_shape():
                 "mma_so": "mxmmadec_w6db.so",
                 "mma_variant": "nwarp6",
                 "mma_nwarp": "6",
+                "so_sha256": "a" * 64,
             }
         },
         "cases": [
@@ -327,6 +328,71 @@ def test_build_profile_aggregates_warp_variant_rows_by_shape():
     assert mma.mma_variant == "nwarp6"
     assert mma.mma_so == "mxmmadec_w6db.so"
     assert mma.median_latency_ms == pytest.approx(0.70)
+    assert profile.environment["mma_so_sha256"] == "a" * 64
+
+
+def test_build_warp_profile_rejects_invalid_shared_object_digest():
+    payload = {
+        "kind": "mma_warp_variant_ab_same_process",
+        "status": "ok",
+        "device": "MetaX C500",
+        "torch": "2.8.0+metax3.5.3.9",
+        "settings": {
+            "batches": [1],
+            "seqlens": [128],
+            "gq": [4],
+            "splits": [1],
+            "rounds": 1,
+            "kv_heads": 4,
+            "head_dim": 64,
+            "page_size": 16,
+        },
+        "variants": ["candidate"],
+        "variant_metadata": {
+            "candidate": {
+                "mma_so": "candidate.so",
+                "mma_variant": "nwarp2",
+                "so_sha256": "not-a-digest",
+            }
+        },
+        "cases": [
+            {
+                "batch": 1,
+                "seqlen": 128,
+                "gq": 4,
+                "kv_heads": 4,
+                "q_heads": 16,
+                "head_dim": 64,
+                "page_size": 16,
+                "splits": 1,
+                "quality": {
+                    "candidate": {
+                        "all_finite": True,
+                        "max_abs_err_vs_vendor": 0.0,
+                    },
+                    "vendor": {
+                        "all_finite": True,
+                        "max_abs_err_vs_vendor": 0.0,
+                    },
+                },
+                "variants": {
+                    "candidate": {
+                        "median_ms": 0.8,
+                        "sample_count": 1,
+                        "timing_samples_ms": [0.8],
+                    },
+                    "vendor": {
+                        "median_ms": 1.0,
+                        "sample_count": 1,
+                        "timing_samples_ms": [1.0],
+                    },
+                },
+            }
+        ],
+    }
+
+    with pytest.raises(ValueError, match="64-character hexadecimal SHA-256"):
+        build_profile(payload, variant="candidate")
 
 
 def test_build_profile_requires_explicit_variant_for_warp_benchmark():

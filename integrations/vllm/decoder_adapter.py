@@ -8,9 +8,11 @@ scheduler-specific metadata are rejected until they have dedicated tests.
 
 from __future__ import annotations
 
-import os
+import hashlib
 import importlib.util
+import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +75,22 @@ def _runtime_mma_variant() -> str:
 
 def _runtime_mma_so() -> str:
     return _mma_extension_path().name
+
+
+@lru_cache(maxsize=8)
+def _sha256_file(path_value: str) -> str | None:
+    path = Path(path_value)
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _runtime_mma_so_sha256() -> str | None:
+    return _sha256_file(str(_mma_extension_path().resolve()))
 
 
 def _load_mma_extension():
@@ -155,6 +173,15 @@ def _profile_mma_compatibility_reason(profile, query, key_cache) -> str | None:
             return (
                 f"profile_variant_mismatch:profile={profile_variant},"
                 f"runtime={runtime_variant}"
+            )
+
+    expected_so_sha256 = environment.get("mma_so_sha256", "").strip().casefold()
+    if expected_so_sha256:
+        runtime_so_sha256 = _runtime_mma_so_sha256()
+        if expected_so_sha256 != runtime_so_sha256:
+            return (
+                f"profile_so_sha256_mismatch:profile={expected_so_sha256},"
+                f"runtime={runtime_so_sha256 or 'unavailable'}"
             )
 
     expected_kv_heads = environment.get("kv_heads", "").strip()

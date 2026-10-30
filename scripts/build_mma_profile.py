@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import statistics
 import sys
 from itertools import product
@@ -87,6 +88,14 @@ def _manifest_sha256(manifest: dict[str, object]) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _optional_sha256(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+        raise ValueError(f"{label} must be a 64-character hexadecimal SHA-256")
+    return value.casefold()
 
 
 def _positive_int_axis(settings: dict, key: str) -> list[int]:
@@ -655,6 +664,12 @@ def _build_warp_variant_profile(
         "mma_so": str(metadata.get("mma_so", variant)),
         "mma_variant": str(metadata.get("mma_variant", "unknown")),
     }
+    so_sha256 = _optional_sha256(
+        metadata.get("so_sha256"),
+        f"variant_metadata.{variant}.so_sha256",
+    )
+    if so_sha256 is not None:
+        environment["mma_so_sha256"] = so_sha256
     if metadata.get("mma_nwarp") is not None:
         environment["mma_nwarp"] = str(metadata["mma_nwarp"])
 
