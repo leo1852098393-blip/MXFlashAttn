@@ -38,6 +38,14 @@
 #include <string.h>
 #include <math.h>
 
+#ifndef MXFA_NATIVE_HALF_CONVERT
+#define MXFA_NATIVE_HALF_CONVERT 0
+#endif
+
+#if MXFA_NATIVE_HALF_CONVERT
+#include <common/maca_fp16.h>
+#endif
+
 using V2 = __NATIVE_VECTOR__(2, uint32_t);
 typedef __NATIVE_VECTOR__(4, int) V4;
 typedef __NATIVE_VECTOR__(2, unsigned int) V2U;
@@ -52,6 +60,10 @@ __device__ __forceinline__ float fast_h2f(unsigned short h) {
   float f; memcpy(&f, &bits, 4); return expv ? f : 0.f;
 }
 __device__ __forceinline__ unsigned short fast_f2h(float f) {
+#if MXFA_NATIVE_HALF_CONVERT
+  __half_raw raw = __float2half_rn(f);
+  return raw.x;
+#else
   unsigned int x; memcpy(&x, &f, 4);
   unsigned int sign = (x >> 16) & 0x8000u;
   int e = (int)((x >> 23) & 0xFFu) - 127 + 15;
@@ -74,6 +86,7 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
   if (rem > 0x1000u || (rem == 0x1000u && (man & 1u))) m++;
   if (m == 0x400u) { m = 0; e++; if (e >= 31) return (unsigned short)(sign | 0x7C00u); }
   return (unsigned short)(sign | ((unsigned int)e << 10) | m);
+#endif
 }
 
 #define FULL_MASK64 ((unsigned long long)-1)

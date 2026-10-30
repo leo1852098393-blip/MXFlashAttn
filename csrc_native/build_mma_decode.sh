@@ -29,6 +29,7 @@ compile_logged() {
 NWARP=${MXFA_NWARP:-2}
 SINGLE_BUFFER=${MXFA_SINGLE_BUFFER:-0}
 V_TRANSPOSE=${MXFA_V_TRANSPOSE:-0}
+NATIVE_HALF_CONVERT=${MXFA_NATIVE_HALF_CONVERT:-0}
 cd "$SRC" || exit 1
 OUT=mxmmadec$SUFFIX.so
 KERNEL_OBJ=mma_decode_kernel$SUFFIX.o
@@ -38,6 +39,7 @@ rm -f "$OUT" "$KERNEL_OBJ" "$BINDING_OBJ"
 compile_logged kernel "$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 \
   "${EXTRA_ARGS[@]}" -DMXFA_NWARP="$NWARP" -DMXFA_SINGLE_BUFFER="$SINGLE_BUFFER" \
   -DMXFA_V_TRANSPOSE="$V_TRANSPOSE" \
+  -DMXFA_NATIVE_HALF_CONVERT="$NATIVE_HALF_CONVERT" \
   -c mma_decode_kernel.cpp -o "$KERNEL_OBJ"
 compile_logged binding "$MXCC" -fPIC -O2 -std=c++17 -c mma_decode_binding.cpp \
   -I/opt/conda/lib/python3.10/site-packages/torch/include \
