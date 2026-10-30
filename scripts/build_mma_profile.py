@@ -124,6 +124,13 @@ def _validate_shape_metadata(
 
 
 def _validate_split_sweep(payload: dict) -> dict[str, object]:
+    schema_version = payload.get("schema_version", 1)
+    if (
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version < 1
+    ):
+        raise ValueError("schema_version must be a positive integer")
     settings = payload.get("settings")
     if not isinstance(settings, dict):
         raise ValueError("sweep settings must be an object")
@@ -135,6 +142,16 @@ def _validate_split_sweep(payload: dict) -> dict[str, object]:
     head_dim = _positive_int(settings.get("head_dim"), "settings.head_dim")
     page_size = _positive_int(settings.get("page_size"), "settings.page_size")
     rounds = _positive_int(settings.get("rounds"), "settings.rounds")
+    warmup_rounds = settings.get("warmup_rounds")
+    if schema_version >= 2:
+        if (
+            isinstance(warmup_rounds, bool)
+            or not isinstance(warmup_rounds, int)
+            or warmup_rounds < 0
+        ):
+            raise ValueError(
+                "settings.warmup_rounds must be a non-negative integer"
+            )
     expected_shapes = set(product(batches, seqlens, gqs))
 
     cases = payload.get("cases")
@@ -196,10 +213,34 @@ def _validate_split_sweep(payload: dict) -> dict[str, object]:
             f"vendor quality for shape {shape_key}",
             require_finite_output=True,
         )
+        timing_samples = case.get("timing_samples_ms")
+        if schema_version >= 2:
+            if (
+                not isinstance(timing_samples, dict)
+                or set(timing_samples) != expected_quality_keys
+            ):
+                raise ValueError(
+                    f"timing samples are incomplete for shape {shape_key}"
+                )
+            for label, values in timing_samples.items():
+                if not isinstance(values, list) or len(values) != rounds:
+                    raise ValueError(
+                        f"{label} timing samples are incomplete for shape {shape_key}"
+                    )
+                if any(
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    or value <= 0
+                    for value in values
+                ):
+                    raise ValueError(
+                        f"{label} has invalid timing samples for shape {shape_key}"
+                    )
 
         vendor_latencies = []
         for split, item in by_split.items():
-            _positive_float(item.get("mma_ms"), f"split={split}.mma_ms")
+            mma_ms = _positive_float(item.get("mma_ms"), f"split={split}.mma_ms")
             if item.get("vendor_ms") is not None:
                 vendor_latencies.append(
                     _positive_float(item["vendor_ms"], f"split={split}.vendor_ms")
@@ -212,6 +253,21 @@ def _validate_split_sweep(payload: dict) -> dict[str, object]:
                     f"split={split} sample_count={sample_count} does not match "
                     f"settings.rounds={rounds} for shape {shape_key}"
                 )
+            if schema_version >= 2:
+                measured_median = statistics.median(
+                    float(value)
+                    for value in timing_samples[f"mma_s{split}"]
+                )
+                if not math.isclose(
+                    mma_ms,
+                    measured_median,
+                    rel_tol=1e-9,
+                    abs_tol=1e-12,
+                ):
+                    raise ValueError(
+                        f"split={split} median does not match timing samples "
+                        f"for shape {shape_key}"
+                    )
             _quality_records_match(
                 case_quality[f"mma_s{split}"],
                 item.get("quality"),
@@ -241,6 +297,19 @@ def _validate_split_sweep(payload: dict) -> dict[str, object]:
             for value in vendor_latencies[1:]
         ):
             raise ValueError(f"vendor latency differs across splits for shape {shape_key}")
+        if schema_version >= 2:
+            measured_vendor_median = statistics.median(
+                float(value) for value in timing_samples["vendor"]
+            )
+            if not math.isclose(
+                vendor_latencies[0],
+                measured_vendor_median,
+                rel_tol=1e-9,
+                abs_tol=1e-12,
+            ):
+                raise ValueError(
+                    f"vendor median does not match timing samples for shape {shape_key}"
+                )
         vendor_ms_by_shape[shape_key] = vendor_latencies[0]
 
     if actual_shapes != expected_shapes:
@@ -257,8 +326,16 @@ def _validate_split_sweep(payload: dict) -> dict[str, object]:
         "page_size": page_size,
         "rounds": rounds,
     }
+    if schema_version >= 2:
+        manifest.update(
+            {
+                "schema_version": schema_version,
+                "warmup_rounds": warmup_rounds,
+            }
+        )
     return {
         "settings": settings,
+        "schema_version": schema_version,
         "logical_shape_count": len(expected_shapes),
         "split_configuration_count": len(expected_shapes) * len(splits),
         "rounds": rounds,

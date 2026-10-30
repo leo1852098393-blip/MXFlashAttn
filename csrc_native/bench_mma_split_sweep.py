@@ -1,6 +1,7 @@
 """Interleaved split-count sweep for the C500 MMA decode prototype."""
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -13,6 +14,14 @@ from pathlib import Path
 import torch
 
 from local_paths import NATIVE_DIR
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def load_extension(so_name):
@@ -35,14 +44,25 @@ def main():
     parser.add_argument("--kv-heads", type=int, default=4)
     parser.add_argument("--head-dim", type=int, default=128)
     parser.add_argument("--page-size", type=int, default=16)
+    parser.add_argument("--warmup-rounds", type=int, default=10)
     parser.add_argument("--rounds", type=int, default=15)
     parser.add_argument("--seed", type=int, default=20261024)
     parser.add_argument("--mma-so", default="mxmmadec_w2.so")
+    parser.add_argument("--mma-nwarp", type=int, default=2)
+    parser.add_argument("--source-commit", default="unknown")
     args = parser.parse_args()
 
     if any(split < 1 for split in args.splits):
         parser.error("--splits values must be positive")
+    if args.warmup_rounds < 0:
+        parser.error("--warmup-rounds must be non-negative")
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
+    if args.mma_nwarp < 1:
+        parser.error("--mma-nwarp must be positive")
 
+    benchmark_path = Path(__file__).resolve()
+    mma_path = (NATIVE_DIR / args.mma_so).resolve()
     mma = load_extension(args.mma_so)
     from vllm_metax.v1.attention.backends.fa_utils import flash_attn_with_kvcache
 
@@ -50,9 +70,17 @@ def main():
     stream = torch.cuda.current_stream().cuda_stream
     rng = random.Random(args.seed)
     payload = {
+        "schema_version": 2,
         "kind": "mma_split_sweep_interleaved",
         "device": torch.cuda.get_device_name(0),
         "torch": torch.__version__,
+        "source": {
+            "commit": args.source_commit,
+            "benchmark_path": str(benchmark_path),
+            "benchmark_sha256": sha256_file(benchmark_path),
+            "mma_so_path": str(mma_path),
+            "mma_so_sha256": sha256_file(mma_path),
+        },
         "settings": {
             "batches": args.batches,
             "seqlens": args.seqlens,
@@ -61,12 +89,15 @@ def main():
             "kv_heads": args.kv_heads,
             "head_dim": d,
             "page_size": args.page_size,
+            "warmup_rounds": args.warmup_rounds,
             "rounds": args.rounds,
             "seed": args.seed,
             "mma_so": args.mma_so,
+            "mma_nwarp": args.mma_nwarp,
         },
         "cases": [],
         "status": "running",
+        "started_at_unix": time.time(),
     }
 
     def save():
@@ -156,7 +187,7 @@ def main():
                     }
 
                 samples = {name: [] for name in functions}
-                for _ in range(3):
+                for _ in range(args.warmup_rounds):
                     order = list(functions)
                     rng.shuffle(order)
                     for name in order:
@@ -198,6 +229,9 @@ def main():
                     "head_dim": d,
                     "page_size": args.page_size,
                     "quality": quality,
+                    "timing_samples_ms": {
+                        name: list(values) for name, values in samples.items()
+                    },
                     "variants": split_results,
                 }
                 payload["cases"].append(case)

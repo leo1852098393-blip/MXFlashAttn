@@ -420,6 +420,43 @@ def test_build_profile_rejects_sample_count_mismatch():
         build_profile(payload)
 
 
+def test_build_profile_accepts_schema_v2_raw_timing_samples():
+    payload = split_payload([sweep_case()], splits=[4])
+    payload["schema_version"] = 2
+    payload["settings"]["warmup_rounds"] = 3
+    payload["cases"][0]["timing_samples_ms"] = {
+        "mma_s4": [0.78, 0.79, 0.8, 0.81, 0.82],
+        "vendor": [0.98, 0.99, 1.0, 1.01, 1.02],
+    }
+
+    profile = build_profile(payload)
+
+    assert profile.calibrated
+    assert profile.points[1].median_latency_ms == pytest.approx(0.8)
+
+
+def test_build_profile_rejects_schema_v2_missing_timing_samples():
+    payload = split_payload([sweep_case()], splits=[4])
+    payload["schema_version"] = 2
+    payload["settings"]["warmup_rounds"] = 3
+
+    with pytest.raises(ValueError, match="timing samples are incomplete"):
+        build_profile(payload)
+
+
+def test_build_profile_rejects_schema_v2_median_mismatch():
+    payload = split_payload([sweep_case()], splits=[4])
+    payload["schema_version"] = 2
+    payload["settings"]["warmup_rounds"] = 3
+    payload["cases"][0]["timing_samples_ms"] = {
+        "mma_s4": [0.7] * 5,
+        "vendor": [1.0] * 5,
+    }
+
+    with pytest.raises(ValueError, match="split=4 median does not match"):
+        build_profile(payload)
+
+
 def test_build_profile_rejects_candidate_above_error_threshold():
     payload = split_payload(
         [
