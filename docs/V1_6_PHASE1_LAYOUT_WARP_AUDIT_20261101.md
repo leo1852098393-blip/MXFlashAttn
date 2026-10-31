@@ -91,7 +91,7 @@ Primary evidence:
 
 ```text
 artifacts/v16_phase1_20261101/layout_components_v2_reduction_safe_b1b16_s128s2048_20261101.json
-SHA-256 3f965c7d3789e21aa14d6ac591b9a31917b44517b6b0902d6529633843baddf3c
+SHA-256 3f965c7d3789e21aa14d6ac591b9a31917b44517b6b0902d652963843baddf3c
 ```
 
 The diagnostic matrix contains 16 cases:
@@ -133,7 +133,7 @@ Primary evidence:
 
 ```text
 artifacts/v16_phase1_20261101/warp_components_w1_w2_w3_w4_b1b16_s128s2048_20261101.json
-SHA-256 19ee975fd562741ae11176ff25642e8ef458fe310866bfee67019dd74051acc7a
+SHA-256 19ee975fd562741ae11176ff25642e8ef458fe310866bfee67019d74051acc7a
 ```
 
 The matrix and timing contract match the corrected 16-case layout experiment.
@@ -194,6 +194,19 @@ SHA-256:       6af2d6fb9cfd3e39a8b15162e7ad6e949037edeb05601e39d7c2909af395b736
 NWARP:         3
 source commit: 9d5fef6db78862c45422746fa7fff6f69a5911ed
 ```
+
+Pre-flight check performed without a C500, on 2026-11-01:
+
+- `scripts/prepare_mma_v16_manifest.py` with the frozen W3 identity produces
+  `logical_shape_count = 70` and `split_configuration_count = 280`, and
+  `publish_allowed = false`.
+- `scripts/run_mma_v16_sweep.py --dry-run` produces a plan with
+  `expected_logical_shape_count = 70` and 70 planned commands, and carries the
+  manifest SHA-256 and the candidate binary SHA-256 through unchanged.
+- The two primary evidence hashes quoted in this report were re-verified
+  against `SHA256SUMS.remote`; the two strings originally transcribed into
+  this report had two digits transposed and are corrected here.  The archive
+  and the local evidence files were never affected.
 
 Decision rule:
 
