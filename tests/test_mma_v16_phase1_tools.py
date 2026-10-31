@@ -13,6 +13,7 @@ from scripts.run_mma_v16_sweep import (
     new_aggregate,
     run as run_sweep,
     shape_key,
+    validate_child_identity,
 )
 
 
@@ -127,6 +128,29 @@ def test_child_merge_is_idempotent_and_shape_checked():
             {"status": "ok", "cases": [child_case(2, 128)]},
             {"batch": 1, "seqlen": 128, "gq": 4},
         )
+
+
+def test_child_identity_matches_single_shape_projection_of_manifest():
+    plan = manifest()
+    shape = {"batch": 1, "seqlen": 128, "gq": 4}
+    child_settings = copy.deepcopy(plan["settings"])
+    child_settings["batches"] = [shape["batch"]]
+    child_settings["seqlens"] = [shape["seqlen"]]
+    child_settings["gq"] = [shape["gq"]]
+    child = {
+        "experiment_manifest_sha256": plan["manifest_sha256"],
+        "settings": child_settings,
+        "source": {
+            "mma_so_path": "/tmp/mxmmadec_w4sbwbnh.so",
+            "mma_so_sha256": plan["candidate"]["sha256"],
+        },
+    }
+
+    validate_child_identity(child, plan, shape)
+
+    child["settings"]["seqlens"] = [256]
+    with pytest.raises(ValueError, match="settings"):
+        validate_child_identity(child, plan, shape)
 
 
 def test_command_is_single_shape_and_carries_candidate_identity():

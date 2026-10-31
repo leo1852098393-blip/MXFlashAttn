@@ -175,10 +175,15 @@ def _case_from_child(
 def validate_child_identity(
     child: dict[str, Any],
     manifest: dict[str, Any],
+    shape: dict[str, int],
 ) -> None:
     if child.get("experiment_manifest_sha256") != manifest["manifest_sha256"]:
         raise ValueError("existing child result belongs to a different manifest")
-    if child.get("settings") != manifest["settings"]:
+    expected_settings = dict(manifest["settings"])
+    expected_settings["batches"] = [shape["batch"]]
+    expected_settings["seqlens"] = [shape["seqlen"]]
+    expected_settings["gq"] = [shape["gq"]]
+    if child.get("settings") != expected_settings:
         raise ValueError("existing child settings do not match the manifest")
     source = child.get("source")
     candidate = manifest["candidate"]
@@ -271,7 +276,7 @@ def run(
             except json.JSONDecodeError:
                 child = None
             if isinstance(child, dict) and child.get("status") == "ok":
-                validate_child_identity(child, manifest)
+                validate_child_identity(child, manifest, shape)
                 for field in ("device", "torch"):
                     if child.get(field):
                         aggregate[field] = child[field]
@@ -314,7 +319,7 @@ def run(
                     f"child sweep failed with return code {completed_process.returncode}"
                 )
             child = json.loads(child_output.read_text(encoding="utf-8"))
-            validate_child_identity(child, manifest)
+            validate_child_identity(child, manifest, shape)
             for key in ("device", "torch"):
                 if child.get(key):
                     aggregate[key] = child[key]
