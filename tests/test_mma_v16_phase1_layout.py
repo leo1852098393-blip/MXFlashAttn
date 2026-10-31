@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "csrc_native" / "mma_decode_kernel.cpp"
 PROBE = ROOT / "csrc_native" / "mma_resource_probe.cpp"
 BUILD = ROOT / "csrc_native" / "build_mma_v16_phase1_layouts.sh"
+WARP_BUILD = ROOT / "csrc_native" / "build_mma_v16_phase1_warps.sh"
 
 
 def test_layout_switches_default_to_frozen_candidate_behavior():
@@ -49,3 +50,12 @@ def test_phase1_builds_are_uniquely_named_and_do_not_replace_frozen_so():
     assert "build_decode _w4sbwbnh_stride0" in source
     assert "build_decode _w4sbwbnh_qreuse_stride0" in source
     assert "build_decode _w4sbwbnh " not in source
+
+
+def test_phase1_warp_controls_do_not_rebuild_frozen_w4_candidate():
+    source = WARP_BUILD.read_text(encoding="utf-8")
+
+    assert "for nwarp in 1 2 3" in source
+    assert 'suffix="_w${nwarp}sbwbnh"' in source
+    assert "for nwarp in 1 2 3 4" not in source
+    assert "build_mma_v16_candidate.sh" not in source
