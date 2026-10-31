@@ -98,6 +98,38 @@ def _source_provenance() -> dict[str, str]:
     return {key: _sha256_file(path) for key, path in source_paths.items()}
 
 
+def _load_candidate_manifest(
+    path: Path,
+    library_paths: list[Path],
+) -> dict:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload.get("kind") != "mxflashattn_mma_candidate_manifest":
+        raise ValueError("unexpected candidate manifest kind")
+    candidate = payload.get("candidate")
+    if not isinstance(candidate, dict):
+        raise ValueError("candidate manifest has no candidate object")
+    matches = [
+        library_path
+        for library_path in library_paths
+        if library_path.name == candidate.get("file")
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            "candidate manifest must identify exactly one input shared object"
+        )
+    actual_sha256 = _sha256_file(matches[0])
+    if candidate.get("sha256") != actual_sha256:
+        raise ValueError("candidate shared-object SHA-256 does not match manifest")
+    return {
+        "path": str(path),
+        "sha256": _sha256_file(path),
+        "status": payload.get("status"),
+        "publish_allowed": payload.get("publish_allowed"),
+        "candidate": candidate,
+        "source_files": payload.get("source_files", []),
+    }
+
+
 def _run_total(decode, combine, splits: int) -> None:
     """Run the full path without applying split-only fix-up to split=1."""
     decode()
@@ -164,7 +196,13 @@ def _time_cuda_paired_components(
     rounds: int,
     rng: random.Random,
 ) -> tuple[dict[str, dict[str, list[float]]], list[list[str]]]:
-    """Interleave every variant and vendor once per randomized timing round."""
+    """Interleave independent component, total, and vendor timing arms.
+
+    The component arm uses the middle CUDA event needed to split decode from
+    combine.  The total arm is timed separately with only start/end events, so
+    its latency is directly comparable with the vendor arm instead of carrying
+    an extra event-recording cost.
+    """
     samples = {
         label: {
             "decode_us": [],
@@ -177,15 +215,34 @@ def _time_cuda_paired_components(
     order_log: list[list[str]] = []
 
     for _ in range(rounds):
-        order = [*arms, "vendor"]
+        order = [
+            operation
+            for label in arms
+            for operation in (f"{label}:components", f"{label}:total")
+        ]
+        order.append("vendor")
         rng.shuffle(order)
         order_log.append(order)
-        for label in order:
-            if label == "vendor":
+        for operation in order:
+            if operation == "vendor":
                 start = torch.cuda.Event(enable_timing=True)
                 end = torch.cuda.Event(enable_timing=True)
                 start.record()
                 vendor()
+                end.record()
+                end.synchronize()
+                samples["vendor"]["total_us"].append(
+                    float(start.elapsed_time(end) * 1000.0)
+                )
+                continue
+
+            label, timing_kind = operation.rsplit(":", 1)
+            decode, combine = arms[label]
+            if timing_kind == "total":
+                start = torch.cuda.Event(enable_timing=True)
+                end = torch.cuda.Event(enable_timing=True)
+                start.record()
+                _run_total(decode, combine, splits)
                 end.record()
                 end.synchronize()
                 samples[label]["total_us"].append(
@@ -193,24 +250,25 @@ def _time_cuda_paired_components(
                 )
                 continue
 
-            decode, combine = arms[label]
             start = torch.cuda.Event(enable_timing=True)
-            middle = torch.cuda.Event(enable_timing=True)
             end = torch.cuda.Event(enable_timing=True)
             start.record()
             decode()
-            middle.record()
-            if splits > 1:
+            if splits == 1:
+                end.record()
+                end.synchronize()
+                samples[label]["decode_us"].append(
+                    float(start.elapsed_time(end) * 1000.0)
+                )
+            else:
+                middle = torch.cuda.Event(enable_timing=True)
+                middle.record()
                 combine()
-            end.record()
-            end.synchronize()
-            samples[label]["decode_us"].append(
-                float(start.elapsed_time(middle) * 1000.0)
-            )
-            samples[label]["total_us"].append(
-                float(start.elapsed_time(end) * 1000.0)
-            )
-            if splits > 1:
+                end.record()
+                end.synchronize()
+                samples[label]["decode_us"].append(
+                    float(start.elapsed_time(middle) * 1000.0)
+                )
                 samples[label]["combine_us"].append(
                     float(middle.elapsed_time(end) * 1000.0)
                 )
@@ -221,6 +279,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sos", type=Path, nargs="+", required=True)
+    parser.add_argument("--candidate-manifest", type=Path)
     parser.add_argument("--batches", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--seqlens", type=int, nargs="+", default=[512, 2048, 4096])
     parser.add_argument("--gq", type=int, nargs="+", default=[4, 8])
@@ -257,11 +316,17 @@ def main() -> None:
     if "C500" not in torch.cuda.get_device_name(0):
         raise RuntimeError(f"expected C500, got {torch.cuda.get_device_name(0)}")
 
-    libraries = {
-        path.stem: MmaLibrary(path.expanduser().resolve()) for path in args.sos
-    }
+    library_paths = [path.expanduser().resolve() for path in args.sos]
+    libraries = {path.stem: MmaLibrary(path) for path in library_paths}
     if len(libraries) != len(args.sos):
         raise ValueError("shared-object stems must be unique")
+    candidate_manifest = None
+    if args.candidate_manifest is not None:
+        candidate_manifest_path = args.candidate_manifest.expanduser().resolve()
+        candidate_manifest = _load_candidate_manifest(
+            candidate_manifest_path,
+            library_paths,
+        )
     from vllm_metax.v1.attention.backends.fa_utils import flash_attn_with_kvcache
 
     stream = torch.cuda.current_stream().cuda_stream
@@ -272,20 +337,37 @@ def main() -> None:
         "device": torch.cuda.get_device_name(0),
         "torch": torch.__version__,
         "measurement": (
-            "same-process CUDA-event timings for decode-only, combine-only, "
-            "decode+combine, and MetaX vendor"
+            "same-process randomized interleaving of independent CUDA-event "
+            "arms for decode/combine components, decode+combine total, and "
+            "MetaX vendor"
         ),
         "settings": {
             key: value
             for key, value in vars(args).items()
-            if key not in {"output", "sos"}
+            if key not in {"output", "sos", "candidate_manifest"}
         }
         | {
             "output": str(args.output),
-            "sos": {label: str(path) for label, path in zip(libraries, args.sos)},
+            "sos": {
+                label: str(path)
+                for label, path in zip(libraries, library_paths)
+            },
+            "candidate_manifest": (
+                str(args.candidate_manifest.expanduser().resolve())
+                if args.candidate_manifest is not None
+                else None
+            ),
         },
         "variants": list(libraries),
-        "source_provenance": _source_provenance(),
+        "candidate_manifest": candidate_manifest,
+        "benchmark_provenance": {
+            "benchmark_sha256": _sha256_file(Path(__file__).resolve()),
+            "current_tree_sources": _source_provenance(),
+            "scope": (
+                "current benchmark tree only; frozen candidate source hashes "
+                "are bound by candidate_manifest"
+            ),
+        },
         "variant_metadata": {
             label: infer_mma_metadata(
                 path.name,
@@ -293,7 +375,7 @@ def main() -> None:
                 variant=None,
             )
             | {"so_sha256": _sha256_file(path)}
-            for label, path in zip(libraries, args.sos)
+            for label, path in zip(libraries, library_paths)
         },
         "cases": [],
         "status": "running",
@@ -593,9 +675,8 @@ def main() -> None:
                         "splits": split,
                         "combine_launched": split > 1,
                         "timing_method": (
-                            "randomized_interleaved_cuda_events_same_stream"
-                            if split > 1
-                            else "randomized_interleaved_decode_only_cuda_events"
+                            "randomized_interleaved_independent_component_"
+                            "total_vendor_cuda_event_arms_same_stream"
                         ),
                         "quality": quality,
                         "repeatability": repeatability,

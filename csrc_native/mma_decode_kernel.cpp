@@ -99,6 +99,10 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 #define MXFA_V_TRANSPOSE 0
 #endif
 
+#ifndef MXFA_STRIP_COMPUTE
+#define MXFA_STRIP_COMPUTE 0
+#endif
+
 /* Element offset of one (key, dim) pair inside a K or V cache.
  * The paged layout is [page, slot, kv_heads, head_dim] addressed through
  * a per-sequence block table, which is what vLLM hands to the backend;
@@ -222,6 +226,11 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 
   /* ---- per warp prefetch registers ---- */
   V2U kreg[NLD], vreg[NLD];
+#if MXFA_STRIP_COMPUTE
+  uint32_t strip_checksum =
+      0x9e3779b9u ^ (uint32_t)tid ^ ((uint32_t)bid << 8)
+      ^ ((uint32_t)kvh << 16) ^ ((uint32_t)sp << 24);
+#endif
 
   for (int it = 0; it < ngroups; ++it) {
     const int tb = tile_lo + it * NWARP + warp;  /* this warp's tile          */
@@ -267,6 +276,51 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       __syncwarp();
 #else
       __syncthreads();
+#endif
+#if MXFA_STRIP_COMPUTE
+      /*
+       * Research-only load/staging diagnostic.  Keep the real paged K/V loads,
+       * register staging, shared-memory stores, and synchronization.
+       * Read the staged values back through volatile shared-memory pointers
+       * so the compiler cannot remove either the global loads or the shared
+       * staging.  This deliberately excludes QK MMA, softmax, and PV MMA
+       * work.  The host benchmark supplies a private sink allocation; this
+       * branch is never used by a release candidate.
+       */
+      if (tb < tile_hi) {
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          const int i = lane + j * 64;
+          const int row = i / VPT;
+          const int col = (i - row * VPT) * VPR;
+          const volatile uint32_t *k_words =
+              reinterpret_cast<const volatile uint32_t *>(
+                  cK + (size_t)row * STRIDE + col);
+          uint32_t v_word0;
+          uint32_t v_word1;
+          if constexpr (MXFA_V_TRANSPOSE) {
+            const volatile uint16_t *staged_v = cV;
+            v_word0 =
+                (uint32_t)staged_v[(size_t)(col + 0) * V_STRIDE + row]
+                | ((uint32_t)staged_v[(size_t)(col + 1) * V_STRIDE + row]
+                   << 16);
+            v_word1 =
+                (uint32_t)staged_v[(size_t)(col + 2) * V_STRIDE + row]
+                | ((uint32_t)staged_v[(size_t)(col + 3) * V_STRIDE + row]
+                   << 16);
+          } else {
+            const volatile uint32_t *v_words =
+                reinterpret_cast<const volatile uint32_t *>(
+                    cV + (size_t)row * V_STRIDE + col);
+            v_word0 = v_words[0];
+            v_word1 = v_words[1];
+          }
+          strip_checksum ^=
+              k_words[0] ^ k_words[1] ^ v_word0 ^ v_word1
+              ^ (0x7f4a7c15u + (uint32_t)j);
+        }
+      }
+      continue;
 #endif
       /* Double buffering overlaps the next global load with the current
        * MMA/softmax work. The compact single-buffer build deliberately skips
@@ -389,6 +443,19 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       }
     }
   }
+
+#if MXFA_STRIP_COMPUTE
+  if (o_scratch != nullptr) {
+    volatile uint32_t *sink =
+        reinterpret_cast<volatile uint32_t *>(o_scratch);
+    const size_t sink_index =
+        (((size_t)blockIdx.z * gridDim.y + kvh) * gridDim.x + bid) *
+            (size_t)(64 * NWARP) +
+        (size_t)tid;
+    sink[sink_index] = strip_checksum;
+  }
+  return;
+#endif
 
   /* ---- reconcile the four threads that share a query head (once) ---- */
   float l_g = l_prev;

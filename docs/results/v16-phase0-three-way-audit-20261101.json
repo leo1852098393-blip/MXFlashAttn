@@ -1,0 +1,259 @@
+{
+  "schema_version": 1,
+  "kind": "mxflashattn_v16_three_way_matrix_audit",
+  "status": "pass",
+  "thresholds": {
+    "minimum_improvement_pct": 5.0,
+    "maximum_abs_error": 0.001
+  },
+  "checks": {
+    "kind": true,
+    "status": true,
+    "no_failures": true,
+    "shape_count": true,
+    "candidate_identity": true,
+    "m1_binary_identity": true,
+    "shape_identity": true,
+    "configuration_count": true,
+    "error_threshold": true
+  },
+  "errors": [],
+  "matrix": {
+    "logical_shape_count": 70,
+    "split_configuration_count": 280,
+    "raw_samples_per_arm": 100
+  },
+  "w4": {
+    "configurations_faster_than_vendor": 22,
+    "accepted_configuration_count": 18,
+    "accepted_logical_shape_count": 9,
+    "logical_shapes_faster_than_vendor": 10,
+    "best_improvement_pct": 20.388349651728866,
+    "worst_best_split_improvement_pct": -238.2577720325044,
+    "accepted_points": [
+      {
+        "gq": 4,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 43.007999658584595,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 18.44660139308454,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 4,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 2,
+        "w4_us": 42.24000126123428,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 19.902909055049467,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "gq": 4,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 4,
+        "w4_us": 41.98399931192398,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 20.388349651728866,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "gq": 4,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 8,
+        "w4_us": 45.43999955058098,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 13.834951044813405,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "gq": 4,
+        "batch": 1,
+        "seqlen": 512,
+        "splits": 8,
+        "w4_us": 48.895999789237976,
+        "vendor_us": 53.50400134921074,
+        "improvement_pct": 8.612442889826477,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "gq": 4,
+        "batch": 2,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 43.2640016078949,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 17.96116079640514,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 4,
+        "batch": 2,
+        "seqlen": 128,
+        "splits": 2,
+        "w4_us": 45.823998749256134,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 13.106797213830934,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "gq": 4,
+        "batch": 2,
+        "seqlen": 128,
+        "splits": 4,
+        "w4_us": 46.46399989724159,
+        "vendor_us": 52.73599922657013,
+        "improvement_pct": 11.893202786169066,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "gq": 4,
+        "batch": 4,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 44.03200000524521,
+        "vendor_us": 52.22399905323982,
+        "improvement_pct": 15.68627297125077,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 4,
+        "batch": 8,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 44.79999840259552,
+        "vendor_us": 53.50400134921074,
+        "improvement_pct": 16.267947680783344,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 8,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 43.5199998319149,
+        "vendor_us": 50.6879985332489,
+        "improvement_pct": 14.141411988544261,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 8,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 2,
+        "w4_us": 44.544000178575516,
+        "vendor_us": 50.6879985332489,
+        "improvement_pct": 12.121209225973317,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "gq": 8,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 4,
+        "w4_us": 44.03200000524521,
+        "vendor_us": 50.6879985332489,
+        "improvement_pct": 13.131310607258795,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "gq": 8,
+        "batch": 1,
+        "seqlen": 128,
+        "splits": 8,
+        "w4_us": 47.61600121855736,
+        "vendor_us": 50.6879985332489,
+        "improvement_pct": 6.060600938260485,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "gq": 8,
+        "batch": 2,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 43.776001781225204,
+        "vendor_us": 51.96800082921982,
+        "improvement_pct": 15.763544714593936,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 8,
+        "batch": 2,
+        "seqlen": 128,
+        "splits": 2,
+        "w4_us": 49.15200173854828,
+        "vendor_us": 51.96800082921982,
+        "improvement_pct": 5.418717375574323,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "gq": 8,
+        "batch": 4,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 45.823998749256134,
+        "vendor_us": 54.52800169587135,
+        "improvement_pct": 15.962446221964255,
+        "max_abs_err_vs_vendor": 0.000244140625
+      },
+      {
+        "gq": 8,
+        "batch": 8,
+        "seqlen": 128,
+        "splits": 1,
+        "w4_us": 45.56800052523613,
+        "vendor_us": 54.016001522541046,
+        "improvement_pct": 15.639811832017115,
+        "max_abs_err_vs_vendor": 0.000244140625
+      }
+    ]
+  },
+  "m1_v15_default": {
+    "logical_shapes_faster_than_vendor": 1,
+    "logical_shapes_meeting_gate": 0,
+    "best_improvement_pct": 0.9708741293221634,
+    "worst_improvement_pct": -1546.1422577414278
+  },
+  "maximum_errors": {
+    "w4_vs_vendor": 0.000244140625,
+    "w4_vs_fp32": 0.00021898746490478516,
+    "m1_vs_vendor": 0.000244140625,
+    "m1_vs_fp32": 0.00018212199211120605,
+    "vendor_vs_fp32": 0.00021898746490478516
+  },
+  "stability_against_prior_sweep": {
+    "prior_configuration_count": 18,
+    "prior_logical_shape_count": 10,
+    "current_configuration_count": 18,
+    "current_logical_shape_count": 9,
+    "robust_intersection_configuration_count": 17,
+    "robust_intersection_logical_shape_count": 9,
+    "prior_only": [
+      [
+        8,
+        1,
+        512,
+        8
+      ]
+    ],
+    "current_only": [
+      [
+        8,
+        2,
+        128,
+        2
+      ]
+    ],
+    "profile_policy": "Only the intersection of independently measured accepted points is recommended for a future exact-shape profile."
+  },
+  "claim_scope": {
+    "operator_level_only": true,
+    "end_to_end_speedup_claimed": false,
+    "publish_allowed": false
+  }
+}
