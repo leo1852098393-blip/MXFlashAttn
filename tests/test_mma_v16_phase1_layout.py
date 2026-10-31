@@ -16,6 +16,7 @@ def test_layout_switches_default_to_frozen_candidate_behavior():
     assert "#define MXFA_STRIDE_PAD 16" in source
     assert "constexpr int STRIDE = D + MXFA_STRIDE_PAD;" in source
     assert "constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;" in source
+    assert "STAGING_SMEM > REDUCTION_SMEM" in source
 
 
 def test_q_reuse_has_a_block_barrier_before_k_overwrites_storage():
@@ -36,6 +37,7 @@ def test_resource_probe_uses_the_same_layout_formula():
 
     assert "constexpr int STRIDE = D + MXFA_STRIDE_PAD;" in source
     assert "constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;" in source
+    assert "STAGING_SHARED_BYTES > REDUCTION_SHARED_BYTES" in source
     assert "values[kQInKBuffer]" in source
     assert "values[kStridePad]" in source
 

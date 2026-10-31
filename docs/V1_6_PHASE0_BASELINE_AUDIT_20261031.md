@@ -301,10 +301,13 @@ Expected W4 dynamic shared-memory allocations from the source layout are:
 | Frozen baseline | 41,472 B |
 | Q reuse only | 36,864 B |
 | `STRIDE=D` only | 36,864 B |
-| Q reuse + `STRIDE=D` | 32,768 B |
+| Q reuse + `STRIDE=D` | 33,280 B |
 
-These are expected launch allocations, not measured occupancy improvements.
-The runtime probe remains authoritative.
+The combined layout's K/V staging area is 32,768 B, but the W4 cross-warp
+reduction needs 33,280 B. The launch allocation must use the larger value;
+otherwise the reduction scratch writes 512 B past the allocation. These are
+expected launch allocations, not measured occupancy improvements. The runtime
+probe remains authoritative.
 
 ## Release boundary
 

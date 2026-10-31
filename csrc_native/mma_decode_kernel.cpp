@@ -892,9 +892,18 @@ static void launch_mma_decode(const void *Q, const void *K, const void *V, void 
   constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : 16;
   constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
   constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;
-  constexpr int SMEM = (BUFFER_COUNT * NWARP * 16 * STRIDE
-                        + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE
-                        + Q_ROWS * STRIDE) * (int)sizeof(uint16_t);
+  constexpr int DT = D / 16;
+  constexpr int STAGING_SMEM =
+      (BUFFER_COUNT * NWARP * 16 * STRIDE
+       + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE
+       + Q_ROWS * STRIDE)
+      * (int)sizeof(uint16_t);
+  constexpr int REDUCTION_SMEM =
+      NWARP > 1
+      ? (64 * NWARP * DT * 4 + NWARP * 16 * 2) * (int)sizeof(float)
+      : 0;
+  constexpr int SMEM =
+      STAGING_SMEM > REDUCTION_SMEM ? STAGING_SMEM : REDUCTION_SMEM;
   dim3 grid(B, Hkv, num_splits);
   mma_decode_kernel<D, GQ, STAGE, NWARP><<<grid, 64 * NWARP, SMEM, (mcStream_t)stream>>>(
       (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,

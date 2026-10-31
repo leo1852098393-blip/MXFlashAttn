@@ -60,12 +60,21 @@ static int query_candidate_resources(long long *values, size_t count) {
   constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : 16;
   constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
   constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;
+  constexpr int DT = D / 16;
   constexpr int BLOCK_THREADS = 64 * MXFA_NWARP;
-  constexpr size_t DYNAMIC_SHARED_BYTES =
+  constexpr size_t STAGING_SHARED_BYTES =
       (BUFFER_COUNT * MXFA_NWARP * 16 * STRIDE
        + BUFFER_COUNT * MXFA_NWARP * V_ROWS * V_STRIDE
        + Q_ROWS * STRIDE)
       * sizeof(uint16_t);
+  constexpr size_t REDUCTION_SHARED_BYTES =
+      MXFA_NWARP > 1
+      ? (64 * MXFA_NWARP * DT * 4 + MXFA_NWARP * 16 * 2) * sizeof(float)
+      : 0;
+  constexpr size_t DYNAMIC_SHARED_BYTES =
+      STAGING_SHARED_BYTES > REDUCTION_SHARED_BYTES
+      ? STAGING_SHARED_BYTES
+      : REDUCTION_SHARED_BYTES;
 
   mcFuncAttributes attributes{};
   const void *kernel = reinterpret_cast<const void *>(
