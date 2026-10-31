@@ -1,0 +1,43 @@
+{
+  "plan_id": "v1.6.0-mma-phase1",
+  "status": "local_plan_only",
+  "publish_allowed": false,
+  "common": {
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "seed": 20261031,
+    "mma_so": "mxmmadec_w4sbwbnh.so",
+    "mma_nwarp": 4,
+    "minimum_improvement_pct": 5.0,
+    "maximum_abs_error": 0.001
+  },
+  "stages": {
+    "coarse": {
+      "batches": [1, 2, 4, 8, 16],
+      "kv_lengths": [128, 256, 512, 1024, 2048, 4096, 8192],
+      "gq": [4],
+      "splits": [1, 2, 4, 8],
+      "warmup_rounds": 20,
+      "rounds": 100
+    },
+    "dense": {
+      "batches": [1],
+      "kv_start": 128,
+      "kv_stop": 512,
+      "kv_step": 16,
+      "gq": [4],
+      "splits": [1, 2, 4, 8],
+      "warmup_rounds": 20,
+      "rounds": 200
+    },
+    "recheck": {
+      "batches": [1, 2, 4, 8],
+      "kv_lengths": [128],
+      "gq": [4],
+      "splits": [1],
+      "warmup_rounds": 50,
+      "rounds": 500
+    }
+  }
+}

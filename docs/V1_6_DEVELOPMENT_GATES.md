@@ -17,6 +17,13 @@ split 选择有完整、可复现的测量依据。实验结论必须区分算�
 
 本阶段不依赖 C500：
 
+- 实验配置与执行手册见
+  [`V1_6_PHASE1_LOCAL_RUNBOOK.md`](V1_6_PHASE1_LOCAL_RUNBOOK.md)；
+- 使用 `benchmarks/configs/v16_mma_phase1.json` 和
+  `scripts/prepare_mma_v16_manifest.py` 冻结每一轮实验矩阵；
+- 使用 `scripts/run_mma_v16_sweep.py` 按逻辑 shape 增量保存并支持实例中断
+  后续跑；
+- 使用 `scripts/audit_mma_v16_sweep.py` 在 profile 生成前独立审计原始 sweep。
 - profile 生成前验证 sweep 状态、声明的 shape 轴、每个 shape 的 split 组合、
   shape 元数据、轮数和数值记录。
 - 拒绝重复 shape、重复配置、漏测配置、超出声明矩阵的配置，以及互相矛盾的

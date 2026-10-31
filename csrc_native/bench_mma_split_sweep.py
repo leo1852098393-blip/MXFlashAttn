@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--mma-so", default="mxmmadec_w2.so")
     parser.add_argument("--mma-nwarp", type=int, default=2)
     parser.add_argument("--source-commit", default="unknown")
+    parser.add_argument("--experiment-manifest-sha256", default=None)
     args = parser.parse_args()
 
     if any(split < 1 for split in args.splits):
@@ -81,6 +82,7 @@ def main():
             "mma_so_path": str(mma_path),
             "mma_so_sha256": sha256_file(mma_path),
         },
+        "experiment_manifest_sha256": args.experiment_manifest_sha256,
         "settings": {
             "batches": args.batches,
             "seqlens": args.seqlens,

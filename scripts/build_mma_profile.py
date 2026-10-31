@@ -525,6 +525,15 @@ def build_profile(
         "kv_heads": str(settings.get("kv_heads", "unknown")),
         "page_size": str(settings.get("page_size", "unknown")),
     }
+    source = payload.get("source")
+    if isinstance(source, dict):
+        for key in ("mma_so_sha256", "benchmark_sha256"):
+            value = source.get(key)
+            if isinstance(value, str) and value:
+                environment[key] = value
+    manifest_sha256 = payload.get("experiment_manifest_sha256")
+    if isinstance(manifest_sha256, str) and manifest_sha256:
+        environment["experiment_manifest_sha256"] = manifest_sha256
     environment.update(
         infer_mma_metadata(
             settings.get("mma_so", "unknown"),
