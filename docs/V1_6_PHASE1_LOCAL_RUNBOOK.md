@@ -4,6 +4,12 @@
 基线：v1.5.0。
 本阶段不改版本号、不创建 tag、不合并 `main`、不推送远端、不上传 PyPI。
 
+> 本手册中的 `benchmarks/configs/v16_mma_phase1.json` 是后续筛选模板，不是
+> Phase 0 的主分母。Phase 0 已冻结的主矩阵是
+> `docs/results/v16-phase0-hd128-hkv8-matrix70-manifest-20261031.json`：
+> 70 个逻辑 shape、280 个 split 配置、GQ `{4,8}`。不得用下面 35-shape、
+> GQ=4 的模板替代它，也不得把两者结果合并成同一分母。
+
 ## 1. 阶段目标
 
 阶段一要解决的是实验过程的可复核性和可恢复性，不在没有 C500 的情况下
@@ -22,7 +28,30 @@
 这里的“逻辑 shape”是 `(batch, KV length, GQA)`；每个逻辑 shape 下还有多个
 `split` 配置。报告必须同时写出逻辑 shape 数和 split 配置数。
 
-## 2. 本地生成冻结 manifest
+## 2. Phase 0 主矩阵与后续筛选 manifest
+
+Phase 0 主矩阵已经冻结。先核对它，不重新生成：
+
+```bash
+python -c "import json; p=json.load(open('docs/results/v16-phase0-hd128-hkv8-matrix70-manifest-20261031.json')); print(p['manifest_sha256'], p['expected'], p['candidate'])"
+```
+
+期望值：
+
+```text
+manifest SHA-256:
+1fedc94e364cf114f2448953620906de20fc487aad1a8a080db3e47d561fb0cc
+logical shapes: 70
+split configurations: 280
+candidate SHA-256:
+09434a00da1d2f7e42d595055a2c01f9b7548a2849cbd43129f5be0b941c47fa
+```
+
+在 C500 重建 W4 后，只有实际 `.so` SHA-256 与上面候选值完全相同，才能直接
+运行该 manifest。若不同，保留原 manifest，使用实际 SHA-256 生成新的独立
+manifest，并使用新的 aggregate 和 work 目录。
+
+以下 35-shape 配置只用于 Phase 0 主矩阵之后的 GQ=4 筛选或密扫准备：
 
 先在仓库根目录执行：
 
@@ -33,8 +62,8 @@ python scripts/prepare_mma_v16_manifest.py \
   --output artifacts/v16_phase1/coarse_manifest.json
 ```
 
-本地配置中的粗扫计划是 35 个逻辑 shape、140 个 split 配置。它只生成 JSON，
-不会导入 PyTorch，也不会访问 GPU。
+本地配置中的后续粗扫计划是 35 个逻辑 shape、140 个 split 配置。它只生成
+JSON，不会导入 PyTorch，也不会访问 GPU。它不是 70-shape 发布门槛的替代物。
 
 本地计划初始会把候选 `.so` 的 SHA-256 标为 `unknown`，因此只能 dry run。
 在 C500 上完成构建后，先取 hash，再用同一配置重新生成一个绑定后的 manifest：
@@ -96,7 +125,30 @@ Python 进程能使用设备；PyTorch 可见性和设备名称都必须核对�
 
 ## 4. 可恢复运行
 
-先做一次 dry run，确认命令矩阵，不启动模型：
+Phase 0 主矩阵先做一次 dry run，确认 70 条单-shape 命令，不启动 benchmark：
+
+```bash
+python scripts/run_mma_v16_sweep.py \
+  --manifest docs/results/v16-phase0-hd128-hkv8-matrix70-manifest-20261031.json \
+  --output artifacts/v16_phase0/matrix70_dry_run.json \
+  --work-dir artifacts/v16_phase0/matrix70_cases \
+  --dry-run
+```
+
+确认候选 SHA-256 与重建结果一致后，真实主矩阵使用另一个输出文件：
+
+```bash
+python scripts/run_mma_v16_sweep.py \
+  --manifest docs/results/v16-phase0-hd128-hkv8-matrix70-manifest-20261031.json \
+  --output artifacts/v16_phase0/matrix70_sweep.json \
+  --work-dir artifacts/v16_phase0/matrix70_cases \
+  --timeout 1800
+```
+
+实例中断时，对同一 manifest、output 和 work-dir 加 `--resume`。如果重建 hash
+不同，禁止使用上述真实运行命令，必须先生成新 manifest 并更换两个输出路径。
+
+后续 35-shape 筛选同样先做 dry run：
 
 ```bash
 python scripts/run_mma_v16_sweep.py \
@@ -125,7 +177,7 @@ dry-run 的 JSON 当作真实 sweep 的输出文件。
 
 ```bash
 python scripts/run_mma_v16_sweep.py \
-  --manifest artifacts/v16_phase1/coarse_manifest.json \
+  --manifest artifacts/v16_phase1/coarse_manifest_bound.json \
   --output artifacts/v16_phase1/coarse_sweep.json \
   --work-dir artifacts/v16_phase1/coarse_cases \
   --resume \
@@ -135,6 +187,10 @@ python scripts/run_mma_v16_sweep.py \
 不要删除 aggregate JSON 或已经完成的子 JSON；它们就是续跑依据。若候选
 `.so`、源码 commit、settings 或 manifest 发生变化，必须新建输出目录，不能
 在旧结果上续跑。
+
+若在 C500 重建得到的候选 SHA-256 与绑定 manifest 中的值不同，不要运行该
+manifest。用新 SHA-256 重新生成独立的绑定 manifest，并为它使用全新的
+aggregate 输出和 work 目录；旧 manifest 与旧结果保留不动。
 
 ## 5. 结果审计与 profile
 
