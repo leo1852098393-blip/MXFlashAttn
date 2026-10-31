@@ -35,4 +35,6 @@ def test_runtime_resource_field_contract_is_stable():
         "ptx_version",
         "static_shared_bytes",
         "nwarp",
+        "q_in_k_buffer",
+        "stride_pad",
     )

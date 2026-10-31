@@ -28,6 +28,8 @@ FIELD_NAMES = (
     "ptx_version",
     "static_shared_bytes",
     "nwarp",
+    "q_in_k_buffer",
+    "stride_pad",
 )
 
 
@@ -69,6 +71,8 @@ def main() -> None:
     parser.add_argument("--so", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gq", type=int, nargs="+", default=[4, 8])
+    parser.add_argument("--variant-label", default="")
+    parser.add_argument("--compile-define", action="append", default=[])
     args = parser.parse_args()
 
     path = args.so.expanduser().resolve()
@@ -105,6 +109,8 @@ def main() -> None:
         "probe": {
             "path": str(path),
             "sha256": _sha256_file(path),
+            "variant_label": args.variant_label,
+            "compile_defines": list(args.compile_define),
         },
         "source": {
             "probe_cpp_sha256": _sha256_file(

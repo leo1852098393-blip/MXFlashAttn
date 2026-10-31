@@ -5,11 +5,27 @@
  * compile-time settings, then exposes MACA Runtime function attributes and
  * occupancy through a small C ABI. It is not linked into MXFlashAttn runtime.
  */
+#ifndef MXFA_NWARP
 #define MXFA_NWARP 4
+#endif
+#ifndef MXFA_SINGLE_BUFFER
 #define MXFA_SINGLE_BUFFER 1
+#endif
+#ifndef MXFA_V_TRANSPOSE
 #define MXFA_V_TRANSPOSE 0
+#endif
+#ifndef MXFA_NATIVE_HALF_CONVERT
 #define MXFA_NATIVE_HALF_CONVERT 1
+#endif
+#ifndef MXFA_WARP_BARRIER
 #define MXFA_WARP_BARRIER 1
+#endif
+#ifndef MXFA_Q_IN_K_BUFFER
+#define MXFA_Q_IN_K_BUFFER 0
+#endif
+#ifndef MXFA_STRIDE_PAD
+#define MXFA_STRIDE_PAD 16
+#endif
 
 #include "mma_decode_kernel.cpp"
 
@@ -29,6 +45,8 @@ enum ResourceField {
   kPtxVersion,
   kStaticSharedBytes,
   kNwarp,
+  kQInKBuffer,
+  kStridePad,
   kResourceFieldCount,
 };
 
@@ -37,15 +55,16 @@ static int query_candidate_resources(long long *values, size_t count) {
   if (values == nullptr || count < kResourceFieldCount) return -2;
 
   constexpr int D = 128;
-  constexpr int STRIDE = D + 16;
-  constexpr int V_STRIDE = STRIDE;
-  constexpr int V_ROWS = 16;
-  constexpr int BUFFER_COUNT = 1;
+  constexpr int STRIDE = D + MXFA_STRIDE_PAD;
+  constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (16 + 16) : STRIDE;
+  constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : 16;
+  constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+  constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;
   constexpr int BLOCK_THREADS = 64 * MXFA_NWARP;
   constexpr size_t DYNAMIC_SHARED_BYTES =
       (BUFFER_COUNT * MXFA_NWARP * 16 * STRIDE
        + BUFFER_COUNT * MXFA_NWARP * V_ROWS * V_STRIDE
-       + 16 * STRIDE)
+       + Q_ROWS * STRIDE)
       * sizeof(uint16_t);
 
   mcFuncAttributes attributes{};
@@ -78,6 +97,8 @@ static int query_candidate_resources(long long *values, size_t count) {
   values[kPtxVersion] = (long long)attributes.ptxVersion;
   values[kStaticSharedBytes] = (long long)attributes.sharedSizeBytes;
   values[kNwarp] = (long long)MXFA_NWARP;
+  values[kQInKBuffer] = (long long)MXFA_Q_IN_K_BUFFER;
+  values[kStridePad] = (long long)MXFA_STRIDE_PAD;
 
   return (attribute_status == mcSuccess && occupancy_status == mcSuccess)
       ? 0

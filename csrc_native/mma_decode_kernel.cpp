@@ -103,6 +103,18 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 #define MXFA_STRIP_COMPUTE 0
 #endif
 
+#ifndef MXFA_Q_IN_K_BUFFER
+#define MXFA_Q_IN_K_BUFFER 0
+#endif
+
+#ifndef MXFA_STRIDE_PAD
+#define MXFA_STRIDE_PAD 16
+#endif
+
+#if MXFA_Q_IN_K_BUFFER && defined(MXFA_QFRAG_SMEM)
+#error "MXFA_Q_IN_K_BUFFER requires register-resident Q fragments"
+#endif
+
 /* Element offset of one (key, dim) pair inside a K or V cache.
  * The paged layout is [page, slot, kv_heads, head_dim] addressed through
  * a per-sequence block table, which is what vLLM hands to the backend;
@@ -142,13 +154,17 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
     int split_id, int num_splits, float scale) {
   constexpr int KT = 16;             /* key tile                                 */
   constexpr int DT = D / 16;         /* dim tiles                                */
-  constexpr int STRIDE = D + 16;     /* smem row stride (16B aligned, no clash)  */
+  constexpr int STRIDE = D + MXFA_STRIDE_PAD;
   constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (KT + 16) : STRIDE;
   constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : KT;
   constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
   constexpr int VPR = 4;             /* halves per 8B staging load              */
   constexpr int VPT = D / VPR;       /* load chunks per key row                   */
   constexpr int NLD = KT * VPT / 64; /* loads per thread per tile                 */
+  static_assert(STRIDE >= D, "shared-memory stride cannot truncate a row");
+  static_assert(
+      STRIDE % VPR == 0,
+      "shared-memory rows must preserve 8-byte vector alignment");
 #ifndef MXFA_QK_TILES
 #define MXFA_QK_TILES DT
 #endif
@@ -168,7 +184,9 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   extern __shared__ uint16_t smem[];
   uint16_t *sK = smem;                                  /* [BUFFER_COUNT*NWARP][KT][STRIDE] */
   uint16_t *sV = sK + BUFFER_COUNT * NWARP * KT * STRIDE;
-  uint16_t *sQ = sV + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE;
+  uint16_t *sQ = MXFA_Q_IN_K_BUFFER
+      ? sK
+      : sV + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE;
 
   /* ---- load Q (once, shared by every warp) ---- */
   if constexpr (STAGE >= 1) {
@@ -213,6 +231,14 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
     for (int v = 0; v < 4; ++v) yv[v] = sQ[cq * STRIDE + dt * 16 + 4 * q4 + v];
     qfrag[dt] = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
   }
+#endif
+#if MXFA_Q_IN_K_BUFFER
+  /*
+   * Every warp reads the shared Q tile before any warp may reuse the same
+   * storage for its first K tile. This is a one-time block barrier, not a
+   * claim that shared memory is released dynamically.
+   */
+  __syncthreads();
 #endif
 
   float acc_o[DT][4];
@@ -861,13 +887,14 @@ static void launch_mma_decode(const void *Q, const void *K, const void *V, void 
                               int bt_stride, int split_id, int num_splits,
                               void *o_scratch, void *lse_scratch,
                               float scale, void *stream) {
-  constexpr int STRIDE = D + 16;
+  constexpr int STRIDE = D + MXFA_STRIDE_PAD;
   constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (16 + 16) : STRIDE;
   constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : 16;
   constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+  constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;
   constexpr int SMEM = (BUFFER_COUNT * NWARP * 16 * STRIDE
                         + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE
-                        + 16 * STRIDE) * (int)sizeof(uint16_t);
+                        + Q_ROWS * STRIDE) * (int)sizeof(uint16_t);
   dim3 grid(B, Hkv, num_splits);
   mma_decode_kernel<D, GQ, STAGE, NWARP><<<grid, 64 * NWARP, SMEM, (mcStream_t)stream>>>(
       (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,
