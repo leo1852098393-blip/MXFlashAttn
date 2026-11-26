@@ -24,6 +24,17 @@ ART="$WORKDIR/artifacts/v16_ceiling_20261126"
 REPO="$WORKDIR/repo"
 TIMEOUT="${TIMEOUT:-1800}"
 
+# How many logical shapes one child process owns.
+#
+# Phase 0 measured a fixed ~22 s per child process for the torch + vllm_metax
+# import and the CUDA initialisation, independent of the shape size, while the
+# measured GPU time of all 70 shapes together was only ~21 s.  Splitting the
+# sweep into one shape per child therefore spends nearly all of the rented
+# instance time on process startup.  "gq" measures exactly the same 70 shapes
+# with two child processes per variant.  Set GROUP_MODE=shape to reproduce the
+# Phase 0 process layout instead.
+GROUP_MODE="${GROUP_MODE:-gq}"
+
 # Frozen candidate identities.  A mismatch is a hard stop: the sweep must not
 # run against a binary whose bytes we cannot account for.
 declare -A FROZEN_SHA=(
@@ -166,6 +177,7 @@ run_variant() {
     --output "$sweep" \
     --work-dir "$work" \
     --timeout "$TIMEOUT" \
+    --group-mode "$GROUP_MODE" \
     --resume >> "$LOGDIR/${v}_sweep.log" 2>&1
   local rc=$?
   if [ "$rc" -eq 0 ]; then

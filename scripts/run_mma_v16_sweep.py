@@ -77,6 +77,66 @@ def command_for_shape(
     shape: dict[str, int],
     output: Path,
 ) -> list[str]:
+    """Build the command for a child process that owns exactly one shape."""
+    group = {
+        "label": shape_key(shape["batch"], shape["seqlen"], shape["gq"]),
+        "batches": [shape["batch"]],
+        "seqlens": [shape["seqlen"]],
+        "gq": [shape["gq"]],
+    }
+    return command_for_group(manifest, group, output)
+
+
+def group_shapes(manifest: dict[str, Any], mode: str) -> list[dict[str, Any]]:
+    """Partition the logical shapes into child processes.
+
+    The benchmark itself accepts whole lists of batches, seqlens and GQ values
+    and covers their cross product.  Grouping only changes how many shapes one
+    child process owns, never which shapes are measured.
+
+    ``shape`` keeps one shape per child, which isolates a crash to a single
+    logical shape at the cost of one interpreter start per shape.  ``gq`` puts
+    every shape of one GQ value into one child, which is the same cross
+    product the benchmark would have covered anyway.
+    """
+    settings = manifest["settings"]
+    if mode == "shape":
+        return [
+            {
+                "label": shape_key(shape["batch"], shape["seqlen"], shape["gq"]),
+                "batches": [shape["batch"]],
+                "seqlens": [shape["seqlen"]],
+                "gq": [shape["gq"]],
+            }
+            for shape in expected_shapes(manifest)
+        ]
+    if mode == "gq":
+        return [
+            {
+                "label": "gq%d" % gq,
+                "batches": list(settings["batches"]),
+                "seqlens": list(settings["seqlens"]),
+                "gq": [gq],
+            }
+            for gq in settings["gq"]
+        ]
+    raise ValueError("unknown group mode %r" % mode)
+
+
+def group_keys(group: dict[str, Any]) -> list[tuple[int, int, int]]:
+    return [
+        (batch, seqlen, gq)
+        for gq in group["gq"]
+        for batch in group["batches"]
+        for seqlen in group["seqlens"]
+    ]
+
+
+def command_for_group(
+    manifest: dict[str, Any],
+    group: dict[str, Any],
+    output: Path,
+) -> list[str]:
     settings = manifest["settings"]
     candidate = manifest["candidate"]
     return [
@@ -85,11 +145,11 @@ def command_for_shape(
         "--output",
         str(output),
         "--batches",
-        str(shape["batch"]),
+        *[str(value) for value in group["batches"]],
         "--seqlens",
-        str(shape["seqlen"]),
+        *[str(value) for value in group["seqlens"]],
         "--gq",
-        str(shape["gq"]),
+        *[str(value) for value in group["gq"]],
         "--splits",
         *[str(value) for value in settings["splits"]],
         "--kv-heads",
@@ -161,28 +221,63 @@ def _case_from_child(
     child: dict[str, Any],
     shape: dict[str, int],
 ) -> dict[str, Any]:
+    """Return the single logical shape a one-shape child process measured.
+
+    Kept for the single-shape callers and tests.  A group child holds several
+    shapes; use :func:`_cases_from_child` for those.
+    """
+    group = {
+        "label": shape_key(shape["batch"], shape["seqlen"], shape["gq"]),
+        "batches": [shape["batch"]],
+        "seqlens": [shape["seqlen"]],
+        "gq": [shape["gq"]],
+    }
+    cases = _cases_from_child(child, group)
+    if len(cases) != 1:
+        raise ValueError("child sweep must contain exactly one logical shape")
+    return cases[0]
+
+
+def _cases_from_child(
+    child: dict[str, Any],
+    group: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Return the logical shapes a child process actually measured."""
     if child.get("status") != "ok":
         raise ValueError("child sweep did not finish successfully")
     cases = child.get("cases")
-    if not isinstance(cases, list) or len(cases) != 1:
-        raise ValueError("child sweep must contain exactly one logical shape")
-    case = cases[0]
-    if any(case.get(key) != value for key, value in shape.items()):
-        raise ValueError("child sweep shape does not match the manifest")
-    return case
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("child sweep must contain at least one logical shape")
+    wanted = set(group_keys(group))
+    measured: dict[tuple[int, int, int], dict[str, Any]] = {}
+    for case in cases:
+        key = (case.get("batch"), case.get("seqlen"), case.get("gq"))
+        if key not in wanted:
+            raise ValueError("child sweep contains a shape outside its group")
+        measured[key] = case
+    return [measured[key] for key in group_keys(group) if key in measured]
 
 
 def validate_child_identity(
     child: dict[str, Any],
     manifest: dict[str, Any],
-    shape: dict[str, int],
+    group: dict[str, Any],
 ) -> None:
+    if "batches" not in group:
+        # a single logical shape was given; treat it as a one-shape group
+        shape = group
+        group = {
+            "label": shape_key(shape["batch"], shape["seqlen"], shape["gq"]),
+            "batches": [shape["batch"]],
+            "seqlens": [shape["seqlen"]],
+            "gq": [shape["gq"]],
+        }
     if child.get("experiment_manifest_sha256") != manifest["manifest_sha256"]:
         raise ValueError("existing child result belongs to a different manifest")
     expected_settings = dict(manifest["settings"])
-    expected_settings["batches"] = [shape["batch"]]
-    expected_settings["seqlens"] = [shape["seqlen"]]
-    expected_settings["gq"] = [shape["gq"]]
+    expected_settings["batches"] = list(group["batches"])
+    expected_settings["seqlens"] = list(group["seqlens"])
+    expected_settings["gq"] = list(group["gq"])
     if child.get("settings") != expected_settings:
         raise ValueError("existing child settings do not match the manifest")
     source = child.get("source")
@@ -247,6 +342,7 @@ def run(
     resume: bool = False,
     dry_run: bool = False,
     timeout: int = 1800,
+    group_mode: str = "shape",
 ) -> int:
     manifest_path = manifest_path.resolve()
     manifest = load_manifest(manifest_path)
@@ -264,19 +360,19 @@ def run(
         (case["batch"], case["seqlen"], case["gq"])
         for case in aggregate.get("cases", [])
     }
-    for shape in expected_shapes(manifest):
-        key = (shape["batch"], shape["seqlen"], shape["gq"])
-        case_id = shape_key(*key)
-        child_output = work_dir / f"{case_id}.json"
-        if key in completed:
+    for group in group_shapes(manifest, group_mode):
+        group_id = group["label"]
+        keys = group_keys(group)
+        if all(key in completed for key in keys):
             continue
+        child_output = work_dir / f"{group_id}.json"
         if resume and child_output.exists():
             try:
                 child = json.loads(child_output.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 child = None
             if isinstance(child, dict) and child.get("status") == "ok":
-                validate_child_identity(child, manifest, shape)
+                validate_child_identity(child, manifest, group)
                 for field in ("device", "torch"):
                     if child.get(field):
                         aggregate[field] = child[field]
@@ -289,15 +385,16 @@ def run(
                     ):
                         if child_source.get(field):
                             aggregate["source"][field] = child_source[field]
-                merge_case(aggregate, _case_from_child(child, shape))
+                for case in _cases_from_child(child, group):
+                    merge_case(aggregate, case)
                 _write_json(output, aggregate)
                 continue
-        command = command_for_shape(manifest, shape, child_output)
+        command = command_for_group(manifest, group, child_output)
         if dry_run:
             aggregate["run_state"].setdefault("planned_commands", []).append(command)
             continue
 
-        aggregate["run_state"]["current_shape"] = case_id
+        aggregate["run_state"]["current_shape"] = group_id
         aggregate["run_state"]["failed_shape"] = None
         _write_json(output, aggregate)
         log_path = child_output.with_suffix(".log")
@@ -319,7 +416,7 @@ def run(
                     f"child sweep failed with return code {completed_process.returncode}"
                 )
             child = json.loads(child_output.read_text(encoding="utf-8"))
-            validate_child_identity(child, manifest, shape)
+            validate_child_identity(child, manifest, group)
             for key in ("device", "torch"):
                 if child.get(key):
                     aggregate[key] = child[key]
@@ -328,11 +425,12 @@ def run(
                 for key in ("benchmark_sha256", "mma_so_path", "mma_so_sha256"):
                     if child_source.get(key):
                         aggregate["source"][key] = child_source[key]
-            merge_case(aggregate, _case_from_child(child, shape))
+            for case in _cases_from_child(child, group):
+                merge_case(aggregate, case)
             _write_json(output, aggregate)
         except (OSError, RuntimeError, TimeoutError, subprocess.TimeoutExpired, ValueError) as error:
             aggregate["run_state"]["failed_shape"] = {
-                "id": case_id,
+                "id": group_id,
                 "error": str(error),
                 "log": str(log_path),
             }
@@ -364,6 +462,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument(
+        "--group-mode",
+        choices=("shape", "gq"),
+        default="shape",
+        help=(
+            "how many logical shapes one child process owns. 'shape' keeps the "
+            "crash isolation of one shape per process at the cost of one "
+            "interpreter start per shape; 'gq' puts every shape of one GQ value "
+            "into a single child, which measures exactly the same shapes"
+        ),
+    )
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
@@ -374,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         resume=args.resume,
         dry_run=args.dry_run,
         timeout=args.timeout,
+        group_mode=args.group_mode,
     )
 
 

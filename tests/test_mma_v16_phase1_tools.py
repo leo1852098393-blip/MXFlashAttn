@@ -7,8 +7,11 @@ import pytest
 from scripts.audit_mma_v16_sweep import audit_sweep
 from scripts.prepare_mma_v16_manifest import build_manifest, write_manifest
 from scripts.run_mma_v16_sweep import (
+    _cases_from_child,
     _case_from_child,
     command_for_shape,
+    group_keys,
+    group_shapes,
     merge_case,
     new_aggregate,
     run as run_sweep,
@@ -192,6 +195,60 @@ def test_dry_run_writes_a_plan_without_launching_benchmark(tmp_path, monkeypatch
     assert len(result["run_state"]["planned_commands"]) == 4
     assert result["cases"] == []
     assert list(work_dir.iterdir()) == []
+
+
+def test_group_modes_cover_exactly_the_same_logical_shapes():
+    plan = manifest()
+    expected = {
+        (batch, seqlen, gq)
+        for gq in plan["settings"]["gq"]
+        for batch in plan["settings"]["batches"]
+        for seqlen in plan["settings"]["seqlens"]
+    }
+    for mode in ("shape", "gq"):
+        groups = group_shapes(plan, mode)
+        covered = [key for group in groups for key in group_keys(group)]
+        assert set(covered) == expected
+        assert len(covered) == len(expected), "a shape must not be measured twice"
+    assert len(group_shapes(plan, "shape")) == len(expected)
+    assert len(group_shapes(plan, "gq")) == len(plan["settings"]["gq"])
+
+
+def test_group_child_merges_every_shape_it_measured():
+    plan = manifest()
+    group = group_shapes(plan, "gq")[0]
+    child = {
+        "status": "ok",
+        "experiment_manifest_sha256": plan["manifest_sha256"],
+        "settings": dict(
+            plan["settings"],
+            batches=group["batches"],
+            seqlens=group["seqlens"],
+            gq=group["gq"],
+        ),
+        "source": {
+            "mma_so_path": "/tmp/mxmmadec_w4sbwbnh.so",
+            "mma_so_sha256": plan["candidate"]["sha256"],
+        },
+        "cases": [
+            child_case(batch, seqlen, group["gq"][0])
+            for batch in group["batches"]
+            for seqlen in group["seqlens"]
+        ],
+    }
+    validate_child_identity(child, plan, group)
+    cases = _cases_from_child(child, group)
+    assert len(cases) == len(group_keys(group))
+
+    aggregate = new_aggregate(plan, Path("manifest.json"))
+    for case in cases:
+        merge_case(aggregate, case)
+    assert aggregate["run_state"]["completed_logical_shape_count"] == len(cases)
+
+    foreign = copy.deepcopy(child)
+    foreign["cases"][0]["batch"] = 999
+    with pytest.raises(ValueError, match="outside its group"):
+        _cases_from_child(foreign, group)
 
 
 def test_audit_accepts_complete_sweep_and_reports_exact_candidates():
