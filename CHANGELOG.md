@@ -107,6 +107,63 @@ rechecked. Nothing was changed in the runtime, and no shape entered dispatch.
 
 Full report: [`V1_6_CEILING_PROBE_20261126.md`](docs/V1_6_CEILING_PROBE_20261126.md).
 
+### Technical ceiling, second and fourth session (2026-11-27)
+
+Two further C500 sessions measured the same 70-shape grid with two new kernel
+families and re-measured the ceiling over 12180 measurements in total (0
+failures, 0 non-finite results, maximum absolute error `2.441406e-04`).
+
+- **v2b — 16-byte staging load.** The frozen kernel staged a KV tile with
+  8-byte loads; with 16-byte loads the same row needs half the threads and
+  half the memory instructions (32 -> 8 per tile per thread at D=128).
+- **v4 — register-level software pipeline.** The loads of the *next* tile are
+  issued before the MMA of the current tile and published into the shared
+  buffer afterwards. The staging footprint stays at the single-buffer size,
+  because C500 offers 64 KiB of shared memory per AP and a double buffer was
+  measured at 0.507x / 0.684x.
+- **v4 with the scalar page table — implemented, measured, rejected.** Keeping
+  the page ids of a tile in two scalar registers removes the per-element
+  integer division and the dependent block-table load, but it keeps six
+  page-id scalars alive across the pipeline. `mxcc -resource-usage` shows the
+  cost: 6 extra vector registers, and the occupancy estimate of the head_dim
+  128 decode kernel drops from 7 to 6 warps per processing element. It is
+  5.9% slower on head_dim 128 and 13.4% slower on head_dim 64, measured in
+  one session by two independent methods (cross-process and same-process) and
+  confirmed by the full ceiling sweep. The switch is off by default and the
+  negative result is kept in the source.
+
+| kernel family | ORACLE ceiling | hd128 | hd64 | dispatch criterion |
+| --- | --- | --- | --- | --- |
+| frozen v1 family (first session) | 54/140 = 38.6% | 17/70 | 37/70 | 51/140 = 36.4% |
+| v2b (16-byte staging) | 69/140 = 49.3% | 23/70 | 46/70 | 65/140 = 46.4% |
+| v4 family (page table on and off) | **81/140 = 57.9%** | 28/70 | 53/70 | **72/140 = 51.4%** |
+| union of everything that was built | **81/140 = 57.9%** | 28/70 | 53/70 | **72/140 = 51.4%** |
+
+- The champion is **1.458x (head_dim 128)** and **1.592x (head_dim 64)** faster
+  than the frozen W3 reference on the 16 memory-bound shapes, at 48.7% and
+  59.5% of the 1.6 TB/s HBM roof. The gap to the MetaX vendor reference is
+  1.66x and 1.23x, down from 2.45x and 1.97x for the frozen kernel. The v4
+  family was measured twice from the same source in two sessions and the
+  factors reproduce to within 0.1%.
+- **The v4 family subsumes the older ones**: adding the frozen v1 family and
+  the v2b family to it adds no shape under either criterion. Two builds
+  (`v4_n6_sp0` for head_dim 128, `v4_n2_sp0` for head_dim 64) cover 76 of the
+  81 eligible shapes, i.e. 94% of the reachable ceiling with one kernel per
+  head dimension.
+- The dispatch profile is built **out of the ceiling sweeps themselves**, not
+  from a separate heuristic: 29 sweeps give 140 vendor points and 72 dispatch
+  points (head_dim 128 24/70, head_dim 64 48/70), with a geometric mean of
+  1.460x against vendor on the dispatched shapes and 10 distinct winning
+  builds. The profile compares absolute latency against the **median** vendor
+  latency over all sweeps, which is stricter than the per-sweep ratio the
+  ORACLE uses and drops 9 shapes whose win depended on a slow vendor sample.
+- `scripts/verify_dispatch_profile.py` replays a profile through
+  `AdaptiveDispatchPolicy` and asserts that the policy reproduces the profile
+  on every measured shape, that the uncovered and unmeasured shapes stay on
+  the vendor backend, and that the shipped defaults are fail-closed.
+
+Full report: [`V1_6_CEILING_V4_20261127.md`](docs/V1_6_CEILING_V4_20261127.md).
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -114,7 +171,10 @@ are kept because they bound the remaining search space.
 
 | Direction | Result | Decision |
 | --- | --- | --- |
-| V transpose | Median slowdown 53.96% (NWARP=3), 60.61% (NWARP=4) | Rejected, disabled in the candidate build |
+| Scalar page ids in two registers instead of the per-element page lookup | 5.9% slower on hd128, 13.4% slower on hd64; costs 6 vector registers and one warp of occupancy | Rejected, off by default, kept in the source as the negative record |
+| 64-bit shared-memory fragment load instead of four 16-bit loads (`v5`) | 7.5% / 10.2% slower than the same build without it | Rejected, kept as the negative record |
+| `cp.async` / `bsm128` staging, two-stage and single-stage (`v3`) | 0.693x / 0.499x and 1.156x / 1.010x, with non-finite output in 93/192 and 96/192 quality checks | Rejected on correctness and on speed |
+| V transpose in shared memory | Median slowdown 53.96% (NWARP=3), 60.61% (NWARP=4) | Rejected, disabled in the candidate build |
 | Q-buffer reuse in the K shared-memory region | Median -0.05% versus W4, no stable gain | Rejected, not integrated |
 | Removing shared-memory stride padding | Median -17.28% versus W4, slower in 16 of 16 cases | Rejected, not integrated |
 | Q reuse combined with unpadded stride | Median -17.26% versus W4, slower in 16 of 16 cases | Rejected, not integrated |
@@ -133,10 +193,16 @@ and a higher occupancy reading did not predict better latency.
 - No end-to-end vLLM throughput, TTFT or latency improvement is claimed for
   this development pass.
 - No model-level quality or performance improvement is claimed.
-- W3 was not run across the full 70-shape matrix, so it is not in dispatch and
-  is not a published result.
-- Byte-level rebuild reproducibility of the candidate shared object has not
-  been verified on a C500.
+- **The dispatch profile is not wired into the runtime.** The profile and the
+  policy agree on every measured shape and the policy is fail-closed, but no
+  shape has entered a production dispatch path.
+- The **head_dim 64 mechanism of the scalar-page regression is not explained**.
+  The register count drops by the same order as on head_dim 128, but the
+  occupancy estimate does not change there, so the 13.4% difference is still
+  unexplained; the dependency-structure hypothesis has not been measured.
+- The **ORACLE ceiling is the optimistic bound.** 9 of the 81 eligible shapes
+  win only against the vendor latency of their own sweep; against the median
+  vendor latency the reachable set is 72/140.
 - BF16, GQ=7, prefill, CUDA Graph capture and vLLM versions beyond the
   recorded ones remain outside the support claim.
 
