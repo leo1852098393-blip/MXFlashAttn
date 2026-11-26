@@ -233,17 +233,20 @@ run_variant() {
 archive() {
   log "ARCHIVE"
   cd "$WORKDIR" || return 1
-  find artifacts logs repo/csrc_native -maxdepth 3 -type f \
+  # Depth 5 reaches the per-shape child files that the sweep writes under
+  # artifacts/v16_ceiling_20261126/<variant>_cases/.  Those are the raw
+  # measurements; the aggregated sweep JSON is derived from them.
+  find artifacts logs repo/csrc_native -maxdepth 5 -type f \
     \( -name '*.json' -o -name '*.log' -o -name '*.so' -o -name '*.txt' \) \
     > "$LOGDIR/archive_files.txt" 2>/dev/null || true
   ( cd "$WORKDIR" && sha256sum $(cat "$LOGDIR/archive_files.txt" | tr '\n' ' ') \
       > "$LOGDIR/SHA256SUMS" 2>/dev/null ) || true
-  ( cd "$WORKDIR" && find . -maxdepth 4 -type f \
+  ( cd "$WORKDIR" && find . -maxdepth 6 -type f \
       \( -name '*.json' -o -name '*.log' -o -name '*.so' -o -name '*.txt' \) \
       -print0 | tar --null -czf "$WORKDIR/mxfa_ceiling_$(date -u +%Y%m%d).tar.gz" --files-from=- ) \
     || true
   ls -la "$WORKDIR"/*.tar.gz 2>/dev/null || true
-  log "archive written"
+  log "archive written ($(wc -l < "$LOGDIR/archive_files.txt" 2>/dev/null || echo 0) files)"
 }
 
 main() {

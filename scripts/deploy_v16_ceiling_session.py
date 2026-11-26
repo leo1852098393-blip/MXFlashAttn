@@ -142,6 +142,11 @@ def main() -> int:
     mkdirs(sftp, remote_repo)
     mkdirs(sftp, posixpath.join(remote_repo, "csrc_native"))
     mkdirs(sftp, posixpath.join(remote_repo, "artifacts", "v16_ceiling_20261126"))
+    # The session driver reads the manifests from $WORKDIR/artifacts/, not from
+    # inside the repository tree.  Both locations are needed: the driver looks
+    # them up under the work directory, while the sweep writes its results
+    # beside them there.
+    mkdirs(sftp, posixpath.join(remote_root, "artifacts", "v16_ceiling_20261126"))
 
     print("uploading repository tree ...")
     uploaded = upload_tree(sftp, repo, remote_repo)
@@ -164,10 +169,24 @@ def main() -> int:
     manifests_dir = repo / "artifacts" / "v16_ceiling_20261126"
     print("uploading frozen manifests ...")
     for src in sorted(manifests_dir.glob("*_manifest.json")):
-        dst = posixpath.join(remote_repo, "artifacts", "v16_ceiling_20261126",
-                             src.name)
-        sftp.put(str(src), dst)
+        for dst in (
+            posixpath.join(remote_root, "artifacts", "v16_ceiling_20261126",
+                           src.name),
+            posixpath.join(remote_repo, "artifacts", "v16_ceiling_20261126",
+                           src.name),
+        ):
+            sftp.put(str(src), dst)
         print("  %s" % src.name)
+
+    print("verifying the manifests reached the driver location ...")
+    cmd = "ls -1 %s/artifacts/v16_ceiling_20261126/*_manifest.json 2>/dev/null | wc -l" % remote_root
+    _, out, err = client.exec_command(cmd, timeout=120)
+    count = out.read().decode("utf-8", "replace").strip()
+    print("  %s manifests present where the driver looks for them" % count)
+    if count != str(len(list(manifests_dir.glob("*_manifest.json")))):
+        print("\nUPLOAD REJECTED: the driver would not find the manifests")
+        client.close()
+        return 4
 
     print("verifying remote digests of the frozen shared objects ...")
     cmd = "cd %s/csrc_native && sha256sum %s" % (
