@@ -353,7 +353,9 @@ def _validate_split_sweep(payload: dict) -> dict[str, object]:
     }
 
 
-def _validate_warp_sweep(payload: dict, *, variant: str) -> dict[str, object]:
+def _validate_warp_sweep(
+    payload: dict, *, variant: str, all_variants: bool = False
+) -> dict[str, object]:
     settings = payload.get("settings")
     if not isinstance(settings, dict):
         raise ValueError("sweep settings must be an object")
@@ -373,9 +375,9 @@ def _validate_warp_sweep(payload: dict, *, variant: str) -> dict[str, object]:
         for item in expected_variants
     ):
         raise ValueError("warp sweep variants are missing or duplicated")
-    if variant not in expected_variants or len(set(expected_variants)) != len(
-        expected_variants
-    ):
+    if not all_variants and variant not in expected_variants:
+        raise ValueError("warp sweep variants are missing or duplicated")
+    if len(set(expected_variants)) != len(expected_variants):
         raise ValueError("warp sweep variants are missing or duplicated")
     expected_configurations = set(product(batches, seqlens, gqs, splits))
     cases = payload.get("cases")
@@ -481,6 +483,7 @@ def build_profile(
     minimum_improvement_pct: float = 5.0,
     max_abs_error: float = 1e-2,
     variant: str | None = None,
+    all_variants: bool = False,
 ) -> PerformanceProfile:
     if (
         isinstance(minimum_improvement_pct, bool)
@@ -503,6 +506,7 @@ def build_profile(
             minimum_improvement_pct=minimum_improvement_pct,
             max_abs_error=float(max_abs_error),
             variant=variant,
+            all_variants=all_variants,
         )
     if payload.get("kind") != "mma_split_sweep_interleaved":
         raise ValueError("input is not an interleaved MMA split sweep")
@@ -631,6 +635,7 @@ def _build_warp_variant_profile(
     minimum_improvement_pct: float,
     max_abs_error: float,
     variant: str | None,
+    all_variants: bool = False,
 ) -> PerformanceProfile:
     """Build one exact-shape profile from the multi-variant warp benchmark.
 
@@ -642,18 +647,28 @@ def _build_warp_variant_profile(
 
     if payload.get("status") != "ok":
         raise ValueError("input warp benchmark did not finish successfully")
-    if not variant:
+    if not variant and not all_variants:
         raise ValueError(
             "warp-variant profiles require --variant so the compiled build is explicit"
         )
 
-    validation = _validate_warp_sweep(payload, variant=variant)
+    validation = _validate_warp_sweep(
+        payload, variant=variant, all_variants=all_variants
+    )
     variants = payload.get("variants", [])
-    if variant not in variants:
-        raise ValueError(f"unknown warp benchmark variant: {variant}")
-    metadata = payload.get("variant_metadata", {}).get(variant)
-    if not isinstance(metadata, dict):
-        raise ValueError(f"missing metadata for warp benchmark variant: {variant}")
+    variant_metadata = payload.get("variant_metadata", {})
+    if all_variants:
+        selected_labels = list(variants)
+        metadata = {}
+    else:
+        if variant not in variants:
+            raise ValueError(f"unknown warp benchmark variant: {variant}")
+        selected_labels = [variant]
+        metadata = variant_metadata.get(variant)
+        if not isinstance(metadata, dict):
+            raise ValueError(
+                f"missing metadata for warp benchmark variant: {variant}"
+            )
 
     settings = payload.get("settings", {})
     environment = {
@@ -673,14 +688,21 @@ def _build_warp_variant_profile(
         "mma_so": str(metadata.get("mma_so", variant)),
         "mma_variant": str(metadata.get("mma_variant", "unknown")),
     }
-    so_sha256 = _optional_sha256(
-        metadata.get("so_sha256"),
-        f"variant_metadata.{variant}.so_sha256",
-    )
-    if so_sha256 is not None:
-        environment["mma_so_sha256"] = so_sha256
-    if metadata.get("mma_nwarp") is not None:
-        environment["mma_nwarp"] = str(metadata["mma_nwarp"])
+    if all_variants:
+        # The profile dispatches to more than one compiled build, so the
+        # environment cannot name a single shared object.  Every point carries
+        # the identity of the build it selected.
+        environment["mma_so"] = "mixed"
+        environment["mma_variant"] = "mixed"
+    else:
+        so_sha256 = _optional_sha256(
+            metadata.get("so_sha256"),
+            f"variant_metadata.{variant}.so_sha256",
+        )
+        if so_sha256 is not None:
+            environment["mma_so_sha256"] = so_sha256
+        if metadata.get("mma_nwarp") is not None:
+            environment["mma_nwarp"] = str(metadata["mma_nwarp"])
 
     shape_rows: dict[
         tuple[int, int, int, int, int, int], dict[str, list[object]]
@@ -689,16 +711,11 @@ def _build_warp_variant_profile(
         case_variants = case.get("variants", {})
         quality = case.get("quality", {})
         vendor = case_variants.get("vendor")
-        selected = case_variants.get(variant)
-        selected_quality = quality.get(variant, {})
-        if not isinstance(vendor, dict) or not isinstance(selected, dict):
-            raise ValueError(f"missing vendor or selected variant data: {case}")
+        if not isinstance(vendor, dict):
+            raise ValueError(f"missing vendor data for case: {case}")
         vendor_ms = vendor.get("median_ms")
-        selected_ms = selected.get("median_ms")
         if not isinstance(vendor_ms, (int, float)) or vendor_ms <= 0:
             raise ValueError(f"missing vendor latency for case: {case}")
-        if not isinstance(selected_ms, (int, float)) or selected_ms <= 0:
-            raise ValueError(f"missing selected variant latency for case: {case}")
 
         shape = (
             1,
@@ -715,19 +732,28 @@ def _build_warp_variant_profile(
         row["vendor_samples"].append(
             int(vendor.get("sample_count", settings.get("rounds", 1)))
         )
-        row["candidates"].append(
-            {
-                "median_ms": float(selected_ms),
-                "splits": int(case["splits"]),
-                "sample_count": int(
-                    selected.get("sample_count", settings.get("rounds", 1))
-                ),
-                "all_finite": bool(selected_quality.get("all_finite", False)),
-                "max_abs_err_vs_vendor": float(
-                    selected_quality.get("max_abs_err_vs_vendor", math.inf)
-                ),
-            }
-        )
+        for label in selected_labels:
+            selected = case_variants.get(label)
+            selected_quality = quality.get(label, {})
+            if not isinstance(selected, dict):
+                raise ValueError(f"missing {label} data for case: {case}")
+            selected_ms = selected.get("median_ms")
+            if not isinstance(selected_ms, (int, float)) or selected_ms <= 0:
+                raise ValueError(f"missing {label} latency for case: {case}")
+            row["candidates"].append(
+                {
+                    "median_ms": float(selected_ms),
+                    "splits": int(case["splits"]),
+                    "sample_count": int(
+                        selected.get("sample_count", settings.get("rounds", 1))
+                    ),
+                    "all_finite": bool(selected_quality.get("all_finite", False)),
+                    "max_abs_err_vs_vendor": float(
+                        selected_quality.get("max_abs_err_vs_vendor", math.inf)
+                    ),
+                    "variant": label,
+                }
+            )
 
     points: list[ProfilePoint] = []
     required_ratio = 1.0 - minimum_improvement_pct / 100.0
@@ -756,6 +782,7 @@ def _build_warp_variant_profile(
         if not candidates:
             continue
         best = min(candidates, key=lambda candidate: candidate["median_ms"])
+        best_metadata = variant_metadata.get(best["variant"], {})
         points.append(
             ProfilePoint(
                 phase="decode",
@@ -768,8 +795,10 @@ def _build_warp_variant_profile(
                 median_latency_ms=float(best["median_ms"]),
                 sample_count=int(best["sample_count"]),
                 mma_splits=int(best["splits"]),
-                mma_variant=environment["mma_variant"],
-                mma_so=environment["mma_so"],
+                mma_variant=str(
+                    best_metadata.get("mma_variant", best["variant"])
+                ),
+                mma_so=str(best_metadata.get("mma_so", best["variant"])),
             )
         )
 
@@ -796,6 +825,14 @@ def main() -> None:
         default=None,
         help="selected shared-object label for mma_warp_variant_ab_same_process",
     )
+    parser.add_argument(
+        "--all-variants",
+        action="store_true",
+        help=(
+            "profile every measured variant and select the fastest candidate "
+            "per exact shape (mma_warp_variant_ab_same_process)"
+        ),
+    )
     args = parser.parse_args()
 
     payload = json.loads(args.input.read_text(encoding="utf-8"))
@@ -804,6 +841,7 @@ def main() -> None:
         minimum_improvement_pct=args.minimum_improvement_pct,
         max_abs_error=args.max_abs_error,
         variant=args.variant,
+        all_variants=args.all_variants,
     )
     save_profile(profile, args.output)
     print(

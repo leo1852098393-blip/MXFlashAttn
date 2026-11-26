@@ -1,0 +1,1270 @@
+/**
+ * mma_decode_kernel_v4.cpp — tensor-core (MACA 16x16x16) decode prototype, v4.
+ *
+ * v4 changes two things against the v2b kernel (16-byte staging loads, no
+ * page-table prefetch), and both of them attack the same thing: the exposed
+ * HBM latency of the staging step.
+ *
+ * 1. Scalar page-table handling.
+ *    The frozen v1 kernel resolved the page id of every staged element with
+ *    its own dependent `block_table[]` load and its own integer division by
+ *    the page size.  v2 hoisted the lookup out of the loop but kept the page
+ *    values in a small array that it indexed with a runtime value, so the
+ *    compiler had to put the array in local memory; that measured 0.882x /
+ *    0.891x on its own.
+ *    v4 keeps the page ids in two scalar registers per tile.  A tile of
+ *    KT=16 keys touches at most two pages when the page size is at least KT,
+ *    and the page index of a key inside the tile is then a compare
+ *    (`rem + row >= page_size`), not a division.  When the page size is
+ *    smaller than the tile the kernel falls back to the exact per-element
+ *    lookup of v1, so the numerical contract does not depend on the page
+ *    size.
+ *
+ * 2. A register-level software pipeline.
+ *    v2b staged a tile and immediately consumed it, so the global load
+ *    latency of every tile was exposed: the warp waited for the loads before
+ *    it could start the MMA.  v4 issues the loads of the *next* tile before
+ *    the MMA of the current tile and publishes them into the shared buffer
+ *    afterwards.  The shared-memory footprint stays at the single-buffer size
+ *    (the double-buffer build had to be rejected because it halves the CTA
+ *    count per AP on C500's 64 KiB budget), and the register cost stays the
+ *    same as v2b because the staging registers are reused.
+ *
+ * Contract (measured on C500 with mma1_probe):
+ *   builtin_mma(X, Y, C) -> D[m = 4*(tid>>4) + j][n = tid&15] += X[k][m] * Y[k][n]
+ *   where X and Y are row-major 16x16 matrices and thread tid loads
+ *   X[4*(tid>>4)+v][tid&15] (v = 0..3) into reg0={v0,v1}, reg1={v2,v3}.
+ *
+ * Algorithm (one CTA per (batch, kv_head), NWARP warps of 64 threads):
+ *   QK: D[key][query] = sum_d K[key][d] * Q[query][d]
+ *        -> X[d][key] = K[key][d] (X = K^T), Y[d][query] = Q[query][d] (Y = Q^T)
+ *   PV: D[dim][query] = sum_key V[key][dim] * P[query][key]
+ *        -> X[key][dim] = V[key][dim] (X = V), Y[key][query] = P[query][key] (Y = P^T)
+ *
+ * Properties that make this cheap on GQA:
+ *   * the accumulator holds 4 consecutive KEYS of one query head, so the
+ *     softmax reduction over keys is thread-local;
+ *   * the exponent reference (the running maximum) is shared by the four
+ *     threads that own those keys, because the PV MMA sums the 16 keys inside
+ *     the tensor core -- a per-thread maximum would scale different keys by
+ *     different factors;
+ *   * the next key tile's global loads are issued before the current tile's
+ *     math, so the HBM latency is hidden.
+ *
+ * NWARP: the warps of one CTA take different key tiles.  With one warp per
+ * CTA nothing hides the fragment load latency behind other work -- the
+ * measured cost of one MMA went from 22-30 cycles in isolation to about
+ * 100 cycles in situ -- and the staging stage is limited by how many bytes
+ * are in flight.  More warps per CTA fix both, and the warps are fully
+ * independent (each owns its own K/V tiles), so the tile loop needs no
+ * barrier at all.
+ *
+ * The GQA cost: a 16x16 MMA tile can only carry the query heads of one KV
+ * head, so only GQ/16 of the tile is useful.
+ */
+#include <mc_runtime.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+#ifndef MXFA_NATIVE_HALF_CONVERT
+#define MXFA_NATIVE_HALF_CONVERT 0
+#endif
+
+#if MXFA_NATIVE_HALF_CONVERT
+#include <common/maca_fp16.h>
+#endif
+
+using V2 = __NATIVE_VECTOR__(2, uint32_t);
+typedef __NATIVE_VECTOR__(4, int) V4;
+typedef __NATIVE_VECTOR__(2, unsigned int) V2U;
+
+/* v2: 16-byte staging load.
+ *
+ * The frozen kernel staged the KV tiles with 8-byte loads (four halves per
+ * thread), so a D=128 key row of 256 bytes needed 32 threads and eight load
+ * instructions per thread per tile.  With 16-byte loads the same row needs
+ * 16 threads and four instructions, which halves the memory instruction
+ * count and lets each request cover a full 128-byte sector pair.
+ */
+#ifndef MXFA_V2_LOAD16
+#define MXFA_V2_LOAD16 0
+#endif
+/* 1 = hoist the block-table lookup out of the staging loop, 0 = keep the
+ * frozen v1 lookup.  Measured: the hoist costs about 11 % on its own. */
+#ifndef MXFA_V2_PREFETCH
+#define MXFA_V2_PREFETCH 1
+#endif
+
+/* v4: scalar page ids instead of a runtime-indexed local array. */
+#ifndef MXFA_V4_SCALAR_PAGE
+#define MXFA_V4_SCALAR_PAGE 1
+#endif
+/* v4: issue the next tile's loads before the current tile's MMA. */
+#ifndef MXFA_V4_REGPREFETCH
+#define MXFA_V4_REGPREFETCH 1
+#endif
+
+#if MXFA_V2_LOAD16
+typedef __NATIVE_VECTOR__(4, unsigned int) V4U;
+#define MXFA_V2_LDTYPE V4U
+#define MXFA_V2_LDINIT {0u, 0u, 0u, 0u}
+#define MXFA_V2_LDBYTES 16
+#define MXFA_V2_LDHALVES 8
+#else
+#define MXFA_V2_LDTYPE V2U
+#define MXFA_V2_LDINIT {0u, 0u}
+#define MXFA_V2_LDBYTES 8
+#define MXFA_V2_LDHALVES 4
+#endif
+
+__device__ __forceinline__ uint32_t pk2(uint16_t lo, uint16_t hi) {
+  return (uint32_t)lo | ((uint32_t)hi << 16);
+}
+__device__ __forceinline__ float fast_h2f(unsigned short h) {
+  unsigned int bits = ((unsigned int)(h & 0x8000u)) << 16;
+  unsigned int expv = (h >> 10) & 0x1Fu;
+  bits |= ((expv + 112u) << 23) | ((unsigned int)(h & 0x3FFu) << 13);
+  float f; memcpy(&f, &bits, 4); return expv ? f : 0.f;
+}
+__device__ __forceinline__ unsigned short fast_f2h(float f) {
+#if MXFA_NATIVE_HALF_CONVERT
+  __half_raw raw = __float2half_rn(f);
+  return raw.x;
+#else
+  unsigned int x; memcpy(&x, &f, 4);
+  unsigned int sign = (x >> 16) & 0x8000u;
+  int e = (int)((x >> 23) & 0xFFu) - 127 + 15;
+  unsigned int man = x & 0x7FFFFFu;
+  if (((x >> 23) & 0xFFu) == 0xFF)
+    return (unsigned short)(sign | 0x7C00u | (man ? 0x200u : 0u));
+  if (e >= 31) return (unsigned short)(sign | 0x7C00u);
+  if (e <= 0) {
+    if (e < -10) return (unsigned short)sign;
+    man |= 0x800000u;
+    int sh = 14 - e;
+    unsigned int m = man >> sh;
+    unsigned int rem = man & ((1u << sh) - 1u);
+    unsigned int half = 1u << (sh - 1);
+    if (rem > half || (rem == half && (man & 1u))) m++;
+    return (unsigned short)(sign | m);
+  }
+  unsigned int m = man >> 13;
+  unsigned int rem = man & 0x1FFFu;
+  if (rem > 0x1000u || (rem == 0x1000u && (man & 1u))) m++;
+  if (m == 0x400u) { m = 0; e++; if (e >= 31) return (unsigned short)(sign | 0x7C00u); }
+  return (unsigned short)(sign | ((unsigned int)e << 10) | m);
+#endif
+}
+
+#define FULL_MASK64 ((unsigned long long)-1)
+
+#ifndef MXFA_SINGLE_BUFFER
+#define MXFA_SINGLE_BUFFER 0
+#endif
+
+#ifndef MXFA_V_TRANSPOSE
+#define MXFA_V_TRANSPOSE 0
+#endif
+
+#ifndef MXFA_STRIP_COMPUTE
+#define MXFA_STRIP_COMPUTE 0
+#endif
+
+#ifndef MXFA_Q_IN_K_BUFFER
+#define MXFA_Q_IN_K_BUFFER 0
+#endif
+
+#ifndef MXFA_STRIDE_PAD
+#define MXFA_STRIDE_PAD 16
+#endif
+
+#if MXFA_Q_IN_K_BUFFER && defined(MXFA_QFRAG_SMEM)
+#error "MXFA_Q_IN_K_BUFFER requires register-resident Q fragments"
+#endif
+
+/* Element offset of one (key, dim) pair inside a K or V cache.
+ * The paged layout is [page, slot, kv_heads, head_dim] addressed through
+ * a per-sequence block table, which is what vLLM hands to the backend;
+ * the dense layout is [batch, seq, kv_heads, head_dim].
+ *
+ * v2: the block-table lookup is separated from the data offset.  The frozen
+ * v1 kernel resolved the page inside this helper, so every staged element
+ * carried a dependent global load: the page index had to come back from
+ * memory before the K/V address was even known, and the K/V load could not
+ * issue until then.  Here the page values are fetched once per key tile and
+ * passed in, so the K/V loads no longer wait on a second memory round trip.
+ */
+static __device__ __forceinline__ size_t kv_offset_from_block(
+    int blk, int page_size, int key, int Hkv, int D, int col) {
+  const int slot = key - (key / page_size) * page_size;
+  return ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
+}
+
+static __device__ __forceinline__ size_t kv_offset(
+    const int *__restrict__ block_table, int bt_stride, bool paged,
+    int page_size, int bid, int key, int Hkv, int D, int col) {
+  if (paged) {
+    int blk = block_table[(size_t)bid * bt_stride + key / page_size];
+    return kv_offset_from_block(blk, page_size, key, Hkv, D, col);
+  }
+  return (size_t)key * Hkv * D + (size_t)col;
+}
+
+/* ---------------------------------------------------------------------------
+ * v4: page-table helpers.
+ *
+ * A key tile of KT keys spans at most two pages when the page size is at
+ * least KT, so the page ids of the tile fit into two scalar registers.  The
+ * page index of the key at row `row` inside the tile is then
+ *
+ *     p_lo + ((rem + row) >= page_size)
+ *
+ * where `rem` is the offset of the tile's first key inside its page.  That
+ * is a compare, not an integer division, and it needs no array, so the
+ * compiler can keep everything in registers.
+ * ------------------------------------------------------------------------- */
+static __device__ __forceinline__ void load_page_ids(
+    const int *__restrict__ block_table, int bt_base, int bt_stride, bool paged,
+    int page_size, int ps_shift, int k0, int &p_lo, int &blk0, int &blk1) {
+  p_lo = (ps_shift >= 0) ? (k0 >> ps_shift) : (k0 / page_size);
+  blk0 = 0;
+  blk1 = 0;
+  if (!paged) return;
+  if (p_lo >= 0 && p_lo < bt_stride) blk0 = block_table[bt_base + p_lo];
+  if (p_lo + 1 >= 0 && p_lo + 1 < bt_stride) blk1 = block_table[bt_base + p_lo + 1];
+}
+
+/* v4: stage one key tile into the register file.
+ *
+ * `rem` is the offset of the tile's first key inside its page, `blk0`/`blk1`
+ * are the page ids of the tile.  `two_page` says that the page size is at
+ * least the tile size, so two page ids are enough; otherwise the exact
+ * per-element lookup of the frozen kernel is used.
+ */
+template <typename LD, int D, int KT, int VPR, int VPT, int NLD>
+static __device__ __forceinline__ void load_kv_tile(
+    const uint16_t *__restrict__ kbase, const uint16_t *__restrict__ vbase,
+    const int *__restrict__ block_table, int bt_base, int bt_stride, bool paged,
+    int page_size, int ps_shift, int seq_len, int Hkv, int k0, int rem,
+    int blk0, int blk1, bool two_page, int lane, LD init, LD *kreg, LD *vreg) {
+#pragma unroll
+  for (int j = 0; j < NLD; ++j) {
+    const int i = lane + j * 64;
+    const int row = i / VPT;
+    const int col = (i - row * VPT) * VPR;
+    const int key = k0 + row;
+    kreg[j] = init;
+    vreg[j] = init;
+    if (key < seq_len) {
+      size_t off;
+      if (!paged) {
+        off = (size_t)key * Hkv * D + (size_t)col;
+      } else if (two_page) {
+        int slot = rem + row;
+        int blk = blk0;
+        if (slot >= page_size) {
+          slot -= page_size;
+          blk = blk1;
+        }
+        off = ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
+      } else {
+        const int pg = (ps_shift >= 0) ? ((k0 + row) >> ps_shift)
+                                       : ((k0 + row) / page_size);
+        const int blk = block_table[bt_base + pg];
+        const int slot = (k0 + row) - pg * page_size;
+        off = ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
+      }
+      kreg[j] = *(const LD *)(kbase + off);
+      vreg[j] = *(const LD *)(vbase + off);
+    }
+  }
+}
+
+template <bool TRANSPOSE>
+static __device__ __forceinline__ void store_v_fragment(
+    uint16_t *base, int row, int col, int stride, V2U value) {
+  if constexpr (TRANSPOSE) {
+    uint16_t halves[4];
+    memcpy(halves, &value, sizeof(halves));
+#pragma unroll
+    for (int v = 0; v < 4; ++v)
+      base[(size_t)(col + v) * stride + row] = halves[v];
+  } else {
+    *(V2U *)(base + (size_t)row * stride + col) = value;
+  }
+}
+
+#if MXFA_V2_LOAD16
+/* v2 variant: stores a 16-byte staging value. */
+template <bool TRANSPOSE>
+static __device__ __forceinline__ void store_v_fragment16(
+    uint16_t *base, int row, int col, int stride, V4U value) {
+  if constexpr (TRANSPOSE) {
+    uint16_t halves[8];
+    memcpy(halves, &value, sizeof(halves));
+#pragma unroll
+    for (int v = 0; v < 8; ++v)
+      base[(size_t)(col + v) * stride + row] = halves[v];
+  } else {
+    *(V4U *)(base + (size_t)row * stride + col) = value;
+  }
+}
+#endif
+
+template <int D, int GQ, int STAGE, int NWARP>
+__global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
+    const uint16_t *__restrict__ Q, const uint16_t *__restrict__ K,
+    const uint16_t *__restrict__ V, uint16_t *__restrict__ O,
+    const int *__restrict__ block_table, const int *__restrict__ seqlens,
+    float *__restrict__ o_scratch, float *__restrict__ lse_scratch,
+    int S, int Hq, int Hkv, int page_size, int bt_stride,
+    int split_id, int num_splits, float scale) {
+  constexpr int KT = 16;             /* key tile                                 */
+  constexpr int DT = D / 16;         /* dim tiles                                */
+  constexpr int STRIDE = D + MXFA_STRIDE_PAD;
+  constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (KT + 16) : STRIDE;
+  constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : KT;
+  constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+  constexpr int VPR = MXFA_V2_LDHALVES;    /* halves per staging load             */
+  constexpr int VPT = D / VPR;             /* load chunks per key row            */
+  constexpr int NLD = KT * VPT / 64;       /* loads per thread per tile           */
+  static_assert(STRIDE >= D, "shared-memory stride cannot truncate a row");
+  static_assert(
+      STRIDE % VPR == 0,
+      "shared-memory rows must preserve the staging vector alignment");
+#if MXFA_V2_LOAD16
+  static_assert(D % 8 == 0, "16-byte staging needs a head_dim multiple of 8");
+#endif
+#ifndef MXFA_QK_TILES
+#define MXFA_QK_TILES DT
+#endif
+#ifndef MXFA_PV_TILES
+#define MXFA_PV_TILES DT
+#endif
+
+  const int tid = threadIdx.x;        /* 0..64*NWARP-1                           */
+  const int warp = tid >> 6;          /* 0..NWARP-1                              */
+  const int lane = tid & 63;          /* lane inside the 64-thread MMA group    */
+  const int q4 = lane >> 4;           /* 0..3   -> the 4 MMA rows the thread owns */
+  const int cq = lane & 15;           /* 0..15  -> the query slot inside the tile */
+  const int bid = blockIdx.x;
+  const int kvh = blockIdx.y;
+  const int qbase = kvh * GQ;
+
+  extern __shared__ uint16_t smem[];
+  uint16_t *sK = smem;                                  /* [BUFFER_COUNT*NWARP][KT][STRIDE] */
+  uint16_t *sV = sK + BUFFER_COUNT * NWARP * KT * STRIDE;
+  uint16_t *sQ = MXFA_Q_IN_K_BUFFER
+      ? sK
+      : sV + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE;
+
+  /* ---- load Q (once, shared by every warp) ---- */
+  if constexpr (STAGE >= 1) {
+    const uint16_t *qsrc = Q + (size_t)bid * Hq * D + (size_t)qbase * D;
+    for (int i = tid; i < 16 * D; i += 64 * NWARP) {
+      int row = i / D, col = i - row * D;
+      /* rows >= GQ belong to query slots that do not exist: zero them so the
+       * MMA never reads uninitialised shared memory. */
+      sQ[row * STRIDE + col] = (row < GQ) ? qsrc[(size_t)row * D + col] : (uint16_t)0;
+    }
+  }
+  __syncthreads();
+
+  const bool paged = block_table != nullptr;
+  const int seq_len = (seqlens != nullptr) ? seqlens[bid] : S;
+  const uint16_t *kbase = paged
+      ? (K + (size_t)kvh * D)
+      : (K + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
+  const uint16_t *vbase = paged
+      ? (V + (size_t)kvh * D)
+      : (V + ((size_t)bid * S) * Hkv * D + (size_t)kvh * D);
+  const int ntiles = (seq_len + KT - 1) / KT;
+  /* KV split: this CTA covers a contiguous slice of the key range, so
+   * that several CTAs can work on one sequence in parallel.  The
+   * per-sequence length keeps the slices independent. */
+  /* the split index comes from the grid so that all splits of a sequence
+   * run concurrently */
+  const int sp = (num_splits > 1) ? (int)blockIdx.z : split_id;
+  const int tiles_per_split = (ntiles + num_splits - 1) / num_splits;
+  const int tile_lo = sp * tiles_per_split;
+  const int tile_hi = (tile_lo + tiles_per_split < ntiles)
+                       ? (tile_lo + tiles_per_split) : ntiles;
+  const int ngroups = (tile_hi - tile_lo + NWARP - 1) / NWARP;
+
+  /* ---- Q fragments stay in registers for the whole sequence ---- */
+  V2 qfrag[DT];
+#ifndef MXFA_QFRAG_SMEM
+#pragma unroll
+  for (int dt = 0; dt < DT; ++dt) {
+    uint16_t yv[4];
+#pragma unroll
+    for (int v = 0; v < 4; ++v) yv[v] = sQ[cq * STRIDE + dt * 16 + 4 * q4 + v];
+    qfrag[dt] = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
+  }
+#endif
+#if MXFA_Q_IN_K_BUFFER
+  /*
+   * Every warp reads the shared Q tile before any warp may reuse the same
+   * storage for its first K tile. This is a one-time block barrier, not a
+   * claim that shared memory is released dynamically.
+   */
+  __syncthreads();
+#endif
+
+  float acc_o[DT][4];
+#pragma unroll
+  for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+    for (int j = 0; j < 4; ++j) acc_o[dt][j] = 0.f;
+  float m_prev = -3.0e38f;
+  float l_prev = 0.f;
+  float p[4] = {0.f, 0.f, 0.f, 0.f};
+
+  /* ---- per warp staging registers ---- */
+  MXFA_V2_LDTYPE kreg[NLD], vreg[NLD];
+#if MXFA_STRIP_COMPUTE
+  uint32_t strip_checksum =
+      0x9e3779b9u ^ (uint32_t)tid ^ ((uint32_t)bid << 8)
+      ^ ((uint32_t)kvh << 16) ^ ((uint32_t)sp << 24);
+#endif
+
+  /*
+   * v4: page-table handling.
+   *
+   * The paged KV layout addresses a key through the per-sequence block table,
+   * so the address of a KV element depends on a value that lives in memory.
+   * The frozen kernel resolved that value inside the staging loop, so each
+   * staged element waited for a full memory round trip before its K/V load
+   * could even be addressed.
+   *
+   * v4 keeps the page ids of a tile in two scalar registers.  A tile of KT
+   * keys touches at most two pages when the page size is at least KT, and
+   * the page index of a key inside the tile is then a compare rather than a
+   * division.  See load_page_ids() and load_kv_tile() above.
+   */
+  const int ps_shift = (page_size > 0 && (page_size & (page_size - 1)) == 0)
+                           ? (__ffs(page_size) - 1)
+                           : -1;
+  const int bt_base = (int)((size_t)bid * bt_stride);
+  /* two page ids cover a tile whenever a page holds at least KT keys */
+  const bool two_page = MXFA_V4_SCALAR_PAGE ? (page_size >= KT)
+                                : false;
+  /* the strip diagnostic replaces the MMA work instead of running next to it */
+  constexpr bool kStripOnly = (MXFA_STRIP_COMPUTE != 0);
+
+  /* page ids of the tile that is loaded next, and of the tile after it */
+  int p_cur = 0, blk_cur0 = 0, blk_cur1 = 0;
+  int p_nxt = 0, blk_nxt0 = 0, blk_nxt1 = 0;
+
+  /* ---- v4 prologue -------------------------------------------------------
+   *
+   * The first tile of this warp is staged and published before the loop.  From
+   * then on the loop keeps three things in flight at the same time: the loads
+   * of the next tile (registers), the tile that is being computed (shared
+   * memory) and the page ids of the tile after that (registers).  The shared
+   * memory footprint stays at the single-buffer size, because the double-buffer
+   * build had to be rejected: it doubles the staging footprint and C500 only
+   * offers 64 KiB of shared memory per AP.
+   */
+  {
+    const int tb0 = tile_lo + warp;
+    const int k0_0 = tb0 * KT;
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+                  k0_0, p_cur, blk_cur0, blk_cur1);
+    const int rem_0 = k0_0 - p_cur * page_size;
+    MXFA_V2_LDTYPE init0 = MXFA_V2_LDINIT;
+    load_kv_tile<MXFA_V2_LDTYPE, D, KT, VPR, VPT, NLD>(
+        kbase, vbase, block_table, bt_base, bt_stride, paged, page_size,
+        ps_shift, seq_len, Hkv, k0_0, rem_0, blk_cur0, blk_cur1, two_page, lane,
+        init0, kreg, vreg);
+#if MXFA_V4_REGPREFETCH
+    /* the page ids of the tile that is prefetched first */
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+                  (tb0 + NWARP) * KT, p_cur, blk_cur0, blk_cur1);
+    /* and of the tile after that */
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+                  (tb0 + 2 * NWARP) * KT, p_nxt, blk_nxt0, blk_nxt1);
+
+    if constexpr (STAGE >= 2) {
+      uint16_t *pK = sK + warp * KT * STRIDE;
+      uint16_t *pV = sV + warp * V_ROWS * V_STRIDE;
+#pragma unroll
+      for (int j = 0; j < NLD; ++j) {
+        const int i = lane + j * 64;
+        const int row = i / VPT;
+        const int col = (i - row * VPT) * VPR;
+#if MXFA_V2_LOAD16
+        *(V4U *)(pK + row * STRIDE + col) = kreg[j];
+        store_v_fragment16<MXFA_V_TRANSPOSE>(pV, row, col, V_STRIDE, vreg[j]);
+#else
+        *(V2U *)(pK + row * STRIDE + col) = kreg[j];
+        store_v_fragment<MXFA_V_TRANSPOSE>(pV, row, col, V_STRIDE, vreg[j]);
+#endif
+      }
+#ifdef MXFA_WARP_BARRIER
+      __syncwarp();
+#else
+      __syncthreads();
+#endif
+    }
+#else
+    /* Without the pipeline the loop stages and publishes the tile itself, so
+     * the prologue only has to prime the page ids. */
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+                  (tb0 + NWARP) * KT, p_nxt, blk_nxt0, blk_nxt1);
+#endif
+  }
+
+  for (int it = 0; it < ngroups; ++it) {
+    const int tb = tile_lo + it * NWARP + warp;  /* this warp's tile          */
+    const int cur = warp;                         /* one staging buffer/warp   */
+    uint16_t *cK = sK + cur * KT * STRIDE;
+    uint16_t *cV = sV + cur * V_ROWS * V_STRIDE;
+    const int tb_next = tb + NWARP;
+    const bool has_next = (tb_next < tile_hi);
+
+#if MXFA_V4_REGPREFETCH
+    if constexpr (STAGE >= 2) {
+      if (has_next) {
+        /* v4: issue the loads of the NEXT tile before the MMA of this one.
+         * The results stay in the staging registers until the tile is
+         * published into the shared buffer at the end of the iteration, so the
+         * HBM latency of a tile overlaps with the arithmetic of the previous
+         * one.  The page ids of the tile are already in registers. */
+        const int k0n = tb_next * KT;
+        const int remn = k0n - p_cur * page_size;
+        MXFA_V2_LDTYPE init1 = MXFA_V2_LDINIT;
+        load_kv_tile<MXFA_V2_LDTYPE, D, KT, VPR, VPT, NLD>(
+            kbase, vbase, block_table, bt_base, bt_stride, paged, page_size,
+            ps_shift, seq_len, Hkv, k0n, remn, blk_cur0, blk_cur1, two_page,
+            lane, init1, kreg, vreg);
+        /* Keep the compiler from sinking the loads into the shared-memory
+         * store at the end of the iteration: the whole point of the pipeline
+         * is that they are in flight while the MMA runs. */
+        asm volatile("" ::: "memory");
+      }
+      /* the page ids of the tile after the next one */
+      if (has_next && (tb_next + NWARP) < tile_hi) {
+        load_page_ids(block_table, bt_base, bt_stride, paged, page_size,
+                      ps_shift, (tb_next + NWARP) * KT, p_nxt, blk_nxt0,
+                      blk_nxt1);
+      }
+    }
+#else
+    if constexpr (STAGE >= 2) {
+      if (tb < tile_hi) {
+        /* Ablation: no pipeline.  The tile is staged and published before the
+         * MMA of the same tile runs, which is the v2b behaviour. */
+        const int k0c = tb * KT;
+        const int remc = k0c - p_cur * page_size;
+        MXFA_V2_LDTYPE init2 = MXFA_V2_LDINIT;
+        load_kv_tile<MXFA_V2_LDTYPE, D, KT, VPR, VPT, NLD>(
+            kbase, vbase, block_table, bt_base, bt_stride, paged, page_size,
+            ps_shift, seq_len, Hkv, k0c, remc, blk_cur0, blk_cur1, two_page,
+            lane, init2, kreg, vreg);
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          const int i = lane + j * 64;
+          const int row = i / VPT;
+          const int col = (i - row * VPT) * VPR;
+#if MXFA_V2_LOAD16
+          *(V4U *)(cK + row * STRIDE + col) = kreg[j];
+          store_v_fragment16<MXFA_V_TRANSPOSE>(
+              cV, row, col, V_STRIDE, vreg[j]);
+#else
+          *(V2U *)(cK + row * STRIDE + col) = kreg[j];
+          store_v_fragment<MXFA_V_TRANSPOSE>(
+              cV, row, col, V_STRIDE, vreg[j]);
+#endif
+        }
+#ifdef MXFA_WARP_BARRIER
+        __syncwarp();
+#else
+        __syncthreads();
+#endif
+      }
+      /* the page ids of the next tile */
+      if (tb_next < tile_hi) {
+        load_page_ids(block_table, bt_base, bt_stride, paged, page_size,
+                      ps_shift, tb_next * KT, p_nxt, blk_nxt0, blk_nxt1);
+      }
+    }
+#endif
+
+      /* The other threads of this warp have to be done writing the tile
+       * before the MMA reads it.  Without this barrier the fragment
+       * loads race the staging and the kernel returns zeros now and
+       * then, which is exactly what the split path exposed. */
+#ifdef MXFA_WARP_BARRIER
+      __syncwarp();
+#else
+      __syncthreads();
+#endif
+#if MXFA_STRIP_COMPUTE
+      /*
+       * Research-only load/staging diagnostic.  Keep the real paged K/V loads,
+       * register staging, shared-memory stores, and synchronization.
+       * Read the staged values back through volatile shared-memory pointers
+       * so the compiler cannot remove either the global loads or the shared
+       * staging.  This deliberately excludes QK MMA, softmax, and PV MMA
+       * work.  The host benchmark supplies a private sink allocation; this
+       * branch is never used by a release candidate.
+       */
+      if (tb < tile_hi) {
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          const int i = lane + j * 64;
+          const int row = i / VPT;
+          const int col = (i - row * VPT) * VPR;
+          const volatile uint32_t *k_words =
+              reinterpret_cast<const volatile uint32_t *>(
+                  cK + (size_t)row * STRIDE + col);
+          uint32_t v_word0;
+          uint32_t v_word1;
+          if constexpr (MXFA_V_TRANSPOSE) {
+            const volatile uint16_t *staged_v = cV;
+            v_word0 =
+                (uint32_t)staged_v[(size_t)(col + 0) * V_STRIDE + row]
+                | ((uint32_t)staged_v[(size_t)(col + 1) * V_STRIDE + row]
+                   << 16);
+            v_word1 =
+                (uint32_t)staged_v[(size_t)(col + 2) * V_STRIDE + row]
+                | ((uint32_t)staged_v[(size_t)(col + 3) * V_STRIDE + row]
+                   << 16);
+          } else {
+            const volatile uint32_t *v_words =
+                reinterpret_cast<const volatile uint32_t *>(
+                    cV + (size_t)row * V_STRIDE + col);
+            v_word0 = v_words[0];
+            v_word1 = v_words[1];
+          }
+          strip_checksum ^=
+              k_words[0] ^ k_words[1] ^ v_word0 ^ v_word1
+              ^ (0x7f4a7c15u + (uint32_t)j);
+        }
+      }
+#endif
+
+    const int k0 = tb * KT;
+    if (tb < tile_hi && !kStripOnly) {
+
+    /* ---- QK: D[key][query] = sum_d K[key][d] * Q[query][d] ---- */
+    float acc_s[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+    for (int dt = 0; dt < MXFA_QK_TILES; ++dt) {
+      uint16_t xv[4];
+#pragma unroll
+      for (int v = 0; v < 4; ++v) xv[v] = cK[cq * STRIDE + dt * 16 + 4 * q4 + v];
+      V2 xf = {pk2(xv[0], xv[1]), pk2(xv[2], xv[3])};
+      V2 qf = qfrag[dt];
+#ifdef MXFA_QFRAG_SMEM
+      { uint16_t yv[4];
+#pragma unroll
+        for (int v = 0; v < 4; ++v) yv[v] = sQ[cq * STRIDE + dt * 16 + 4 * q4 + v];
+        qf = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])}; }
+#endif
+      auto r = __builtin_mxc_mma_16x16x16f16(xf, qf,
+                                              {acc_s[0], acc_s[1], acc_s[2], acc_s[3]});
+      acc_s[0] = (float)r[0]; acc_s[1] = (float)r[1];
+      acc_s[2] = (float)r[2]; acc_s[3] = (float)r[3];
+    }
+
+    /* ---- softmax: thread local over 4 consecutive keys ---- */
+    if constexpr (STAGE >= 3) {
+      float s[4];
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        int key = k0 + 4 * q4 + j;
+        /* The softmax must use base e.  exp2(s - m) equals exp(s - m) only
+         * after the score has been scaled by log2(e): changing the base is NOT
+         * a harmless rescaling of the reference point m. */
+        s[j] = (key < seq_len) ? acc_s[j] * (scale * 1.4426950408889634f) : -3.0e38f;
+      }
+      float m_tile = s[0];
+#pragma unroll
+      for (int j = 1; j < 4; ++j) m_tile = fmaxf(m_tile, s[j]);
+      /* The PV MMA sums the 16 keys of the tile INSIDE the tensor core, so the
+       * exponent reference has to be shared by the four threads that own those
+       * keys (lanes c, c+16, c+32, c+48). */
+      if constexpr (STAGE >= 5) {
+        m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 16));
+        m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 32));
+      }
+      if (m_tile > m_prev) {
+        float corr = __builtin_exp2f(m_prev - m_tile);
+        m_prev = m_tile;
+        l_prev *= corr;
+#ifndef MXFA_NO_RESCALE
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+          for (int j = 0; j < 4; ++j) acc_o[dt][j] *= corr;
+#endif
+      }
+      float lsum = 0.f;
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        p[j] = (s[j] > -1.0e38f) ? __builtin_exp2f(s[j] - m_prev) : 0.f;
+        lsum += p[j];
+      }
+      l_prev += lsum;
+    }
+
+    /* ---- PV: D[dim][query] = sum_key V[key][dim] * P[query][key] ---- */
+    if constexpr (STAGE >= 4) {
+      V2 pfrag = {pk2(fast_f2h(p[0]), fast_f2h(p[1])),
+                  pk2(fast_f2h(p[2]), fast_f2h(p[3]))};
+#pragma unroll
+      for (int dt = 0; dt < MXFA_PV_TILES; ++dt) {
+        V2 yf;
+        if constexpr (MXFA_V_TRANSPOSE) {
+          yf = *(const V2 *)(cV
+              + (size_t)(dt * 16 + cq) * V_STRIDE + 4 * q4);
+        } else {
+          uint16_t yv[4];
+#pragma unroll
+          for (int v = 0; v < 4; ++v)
+            yv[v] = cV[(4 * q4 + v) * STRIDE + dt * 16 + cq];
+          yf = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
+        }
+#ifdef MXFA_VFRAG_REG
+        yf = {pk2(0x3000, 0x3000), pk2(0x3000, 0x3000)};
+#endif
+        auto r = __builtin_mxc_mma_16x16x16f16(yf, pfrag,
+                                                {acc_o[dt][0], acc_o[dt][1],
+                                                 acc_o[dt][2], acc_o[dt][3]});
+        acc_o[dt][0] = (float)r[0]; acc_o[dt][1] = (float)r[1];
+        acc_o[dt][2] = (float)r[2]; acc_o[dt][3] = (float)r[3];
+      }
+    }
+    }   /* end of the "this warp has work in this group" block */
+
+#if MXFA_V4_REGPREFETCH
+    /* ---- publish the prefetched tile into the shared buffer ---- */
+    if constexpr (STAGE >= 2) {
+      /* The MMA of this tile has to be done reading the shared buffer before
+       * the next tile overwrites it. */
+#ifdef MXFA_WARP_BARRIER
+      __syncwarp();
+#else
+      __syncthreads();
+#endif
+      if (has_next) {
+#pragma unroll
+        for (int j = 0; j < NLD; ++j) {
+          const int i = lane + j * 64;
+          const int row = i / VPT;
+          const int col = (i - row * VPT) * VPR;
+#if MXFA_V2_LOAD16
+          *(V4U *)(cK + row * STRIDE + col) = kreg[j];
+          store_v_fragment16<MXFA_V_TRANSPOSE>(
+              cV, row, col, V_STRIDE, vreg[j]);
+#else
+          *(V2U *)(cK + row * STRIDE + col) = kreg[j];
+          store_v_fragment<MXFA_V_TRANSPOSE>(
+              cV, row, col, V_STRIDE, vreg[j]);
+#endif
+        }
+#ifdef MXFA_WARP_BARRIER
+        __syncwarp();
+#else
+        __syncthreads();
+#endif
+      }
+    }
+#endif
+    /* rotate the page ids for the next iteration */
+    p_cur = p_nxt;
+    blk_cur0 = blk_nxt0;
+    blk_cur1 = blk_nxt1;
+  }
+
+#if MXFA_STRIP_COMPUTE
+  if (o_scratch != nullptr) {
+    volatile uint32_t *sink =
+        reinterpret_cast<volatile uint32_t *>(o_scratch);
+    const size_t sink_index =
+        (((size_t)blockIdx.z * gridDim.y + kvh) * gridDim.x + bid) *
+            (size_t)(64 * NWARP) +
+        (size_t)tid;
+    sink[sink_index] = strip_checksum;
+  }
+  return;
+#endif
+
+  /* ---- reconcile the four threads that share a query head (once) ---- */
+  float l_g = l_prev;
+  float m_g = m_prev;
+  if constexpr (STAGE >= 5) {
+    m_g = fmaxf(m_prev, __shfl_xor_sync(FULL_MASK64, m_prev, 16));
+    m_g = fmaxf(m_g, __shfl_xor_sync(FULL_MASK64, m_prev, 32));
+    l_g = l_prev * __builtin_exp2f(m_prev - m_g);
+    l_g += __shfl_xor_sync(FULL_MASK64, l_g, 16);
+    l_g += __shfl_xor_sync(FULL_MASK64, l_g, 32);
+  }
+
+  /* ---- merge the warps of this CTA (they covered different key ranges) ---- */
+  float out_scale = 0.f;
+  float *op = nullptr;
+  float *lp = nullptr;
+  if (num_splits > 1) {
+    /* the kv head owns a different set of query heads, so it has to be
+     * part of the scratch index: without it the kv heads of one batch
+     * race for the same slots and the merge is not reproducible */
+    /* the scratch holds the GQ query heads of one kv head; the query
+     * index inside the block is the group index, the global query is
+     * kvh * GQ + cq */
+    const size_t slot = ((size_t)sp * gridDim.x + bid) * gridDim.y + kvh;
+    op = o_scratch + slot * GQ * D;
+    lp = lse_scratch + slot * GQ * 4;
+  }
+  if constexpr (NWARP > 1) {
+    /* The warps of this CTA covered different key ranges of the same query
+     * heads, so their partial results have to be merged.  The K/V shared
+     * memory is free at this point and is reused for the exchange. */
+    float *ex = (float *)smem;
+    float *ml = ex + 64 * NWARP * DT * 4;
+    __syncthreads();
+    if (lane < 16) {
+      ml[(warp * 16 + cq) * 2 + 0] = m_g;
+      ml[(warp * 16 + cq) * 2 + 1] = l_g;
+    }
+    __syncthreads();
+    float m_all = ml[cq * 2 + 0];
+#pragma unroll
+    for (int w = 0; w < NWARP; ++w) {
+      float mw = ml[(w * 16 + cq) * 2 + 0];
+      m_all = fmaxf(m_all, mw);
+    }
+    float l_all = 0.f;
+#pragma unroll
+    for (int w = 0; w < NWARP; ++w) {
+      float mw = ml[(w * 16 + cq) * 2 + 0];
+      float lw = ml[(w * 16 + cq) * 2 + 1];
+      l_all += lw * __builtin_exp2f(mw - m_all);
+    }
+    float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
+    if constexpr (NWARP == 2) {
+      const int other_warp = (warp + 1) % NWARP;
+      float m_other = ml[(other_warp * 16 + cq) * 2 + 0];
+      float my_scale = __builtin_exp2f(m_g - m_all);
+      float other_scale = __builtin_exp2f(m_other - m_all);
+      float *mine = ex + (warp * 64 + lane) * DT * 4;
+#pragma unroll
+      for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+        for (int j = 0; j < 4; ++j) mine[dt * 4 + j] = acc_o[dt][j];
+      __syncthreads();
+      float *other = ex + (other_warp * 64 + lane) * DT * 4;
+      /* The two warps visit this branch with reversed add order.  Let one
+       * warp publish the shared result to avoid a floating-point write race. */
+      if (warp == 0 && cq < GQ) {
+        float *dst = (op != nullptr) ? (op + (size_t)cq * D) : nullptr;
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt) {
+          float sum[4];
+#pragma unroll
+          for (int j = 0; j < 4; ++j)
+            sum[j] = mine[dt * 4 + j] * my_scale
+                   + other[dt * 4 + j] * other_scale;
+          if (dst != nullptr) {
+            /* split path: publish the partial in the reference of the
+             * recorded maximum, the combine kernel normalises it */
+#pragma unroll
+            for (int j = 0; j < 4; ++j) dst[dt * 16 + 4 * q4 + j] = sum[j];
+          } else {
+            uint16_t ov[4];
+#pragma unroll
+            for (int j = 0; j < 4; ++j) ov[j] = fast_f2h(sum[j] * inv_l);
+            uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+            oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+            oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+            oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+            oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+          }
+        }
+      }
+    } else {
+      /* NWARP=2 used to be the only valid multi-warp configuration.  For
+       * larger CTAs every warp must participate in the output reduction;
+       * pairing only with (warp + 1) would silently drop one or more
+       * partials. */
+      float *mine = ex + (warp * 64 + lane) * DT * 4;
+#pragma unroll
+      for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+        for (int j = 0; j < 4; ++j) mine[dt * 4 + j] = acc_o[dt][j];
+      __syncthreads();
+      if (warp == 0 && cq < GQ) {
+        float *dst = (op != nullptr) ? (op + (size_t)cq * D) : nullptr;
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt) {
+          float sum[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+          for (int w = 0; w < NWARP; ++w) {
+            float mw = ml[(w * 16 + cq) * 2 + 0];
+            float weight = __builtin_exp2f(mw - m_all);
+            float *src = ex + (w * 64 + lane) * DT * 4;
+#pragma unroll
+            for (int j = 0; j < 4; ++j)
+              sum[j] += src[dt * 4 + j] * weight;
+          }
+          if (dst != nullptr) {
+#pragma unroll
+            for (int j = 0; j < 4; ++j) dst[dt * 16 + 4 * q4 + j] = sum[j];
+          } else {
+            uint16_t ov[4];
+#pragma unroll
+            for (int j = 0; j < 4; ++j) ov[j] = fast_f2h(sum[j] * inv_l);
+            uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+            oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+            oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+            oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+            oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+          }
+        }
+      }
+    }
+    if (lp != nullptr && warp == 0 && lane < GQ) {
+      lp[(size_t)cq * 4 + 0] = m_all;
+      lp[(size_t)cq * 4 + 1] = l_all;
+      lp[(size_t)cq * 4 + 2] = (float)gridDim.x;
+      lp[(size_t)cq * 4 + 3] = (float)blockIdx.z;
+    }
+    return;
+  }
+
+  /* ---- single warp: write the result or the split partial ---- */
+  {
+    float inv_l = (l_g > 0.f) ? (1.f / l_g) : 0.f;
+    float oscale = inv_l;   /* every thread already uses the shared maximum */
+    if (cq < GQ) {
+      if (op != nullptr) {
+        float *dst = op + (size_t)cq * D;
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt)
+#pragma unroll
+          for (int j = 0; j < 4; ++j) dst[dt * 16 + 4 * q4 + j] = acc_o[dt][j];
+      } else {
+        uint16_t *oslot = O + ((size_t)bid * Hq + qbase + cq) * D;
+#pragma unroll
+        for (int dt = 0; dt < DT; ++dt) {
+          uint16_t ov[4];
+#pragma unroll
+          for (int j = 0; j < 4; ++j)
+            ov[j] = fast_f2h(acc_o[dt][j] * oscale);
+          oslot[dt * 16 + 4 * q4 + 0] = ov[0];
+          oslot[dt * 16 + 4 * q4 + 1] = ov[1];
+          oslot[dt * 16 + 4 * q4 + 2] = ov[2];
+          oslot[dt * 16 + 4 * q4 + 3] = ov[3];
+        }
+      }
+    }
+    if (lp != nullptr && lane < GQ) {
+      lp[(size_t)cq * 4 + 0] = m_g;
+      lp[(size_t)cq * 4 + 1] = l_g;
+      lp[(size_t)cq * 4 + 2] = (float)gridDim.x;
+      lp[(size_t)cq * 4 + 3] = (float)blockIdx.z;
+    }
+  }
+}
+
+/* Merge the partial results of the KV split.
+ * Each split published its own output scaled by exp2(m_split - M) together
+ * with the split's maximum and sum, so the merge is a weighted sum. */
+template <int STATIC_SPLITS>
+__global__ void mma_combine_kernel(const float *__restrict__ op,
+                                   const float *__restrict__ lp,
+                                   uint16_t *__restrict__ out,
+                                   int B, int Hkv, int GQ, int D,
+                                   int num_splits) {
+  int total = B * Hkv * GQ * D;
+  int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= total) return;
+  int d = idx % D;
+  int q = (idx / D) % GQ;
+  int kvh = (idx / (D * GQ)) % Hkv;
+  int b = idx / (D * GQ * Hkv);
+  float m_all = -3.0e38f;
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      m_all = fmaxf(m_all, m);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      m_all = fmaxf(m_all, m);
+    }
+  }
+  float l_all = 0.f;
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
+      l_all += l * __builtin_exp2f(m - m_all);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
+      l_all += l * __builtin_exp2f(m - m_all);
+    }
+  }
+  float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
+  float acc = 0.f;
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float v = op[(slot * GQ + (size_t)q) * D + d];
+      acc += v * __builtin_exp2f(m - m_all);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      float v = op[(slot * GQ + (size_t)q) * D + d];
+      acc += v * __builtin_exp2f(m - m_all);
+    }
+  }
+  out[((size_t)b * Hkv + kvh) * GQ * D + (size_t)q * D + d] = fast_f2h(acc * inv_l);
+}
+
+#ifndef MXFA_COMBINE_V2
+#define MXFA_COMBINE_V2 0
+#endif
+
+/* Combine v2 computes the split weights once per (batch, kv head, query head)
+ * instead of recomputing the same max/exp/sum for every output dimension.  One
+ * C500 warp then walks the head dimension.  It is intentionally compile-time
+ * opt-in until its launch overhead and ragged-shape behavior are calibrated. */
+template <int STATIC_SPLITS>
+__global__ void mma_combine_shared_kernel(const float *__restrict__ op,
+                                          const float *__restrict__ lp,
+                                          uint16_t *__restrict__ out,
+                                          int B, int Hkv, int GQ, int D,
+                                          int num_splits) {
+  extern __shared__ float weights[];
+  const int row = (int)blockIdx.x;
+  const int q = row % GQ;
+  const int kvh = (row / GQ) % Hkv;
+  const int b = row / (GQ * Hkv);
+  if (b >= B) return;
+
+  const size_t base = (size_t)row * D;
+  float m_all = -3.0e38f;
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      m_all = fmaxf(m_all, lp[slot * GQ * 4 + (size_t)q * 4 + 0]);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      m_all = fmaxf(m_all, lp[slot * GQ * 4 + (size_t)q * 4 + 0]);
+    }
+  }
+
+  float l_all = 0.f;
+  if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+    for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      const float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
+      l_all += l * __builtin_exp2f(m - m_all);
+    }
+  } else {
+    for (int sp = 0; sp < num_splits; ++sp) {
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+      const float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
+      l_all += l * __builtin_exp2f(m - m_all);
+    }
+  }
+
+  if (threadIdx.x == 0) {
+    const float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
+    if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+      for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+        const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+        const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+        weights[sp] = __builtin_exp2f(m - m_all) * inv_l;
+      }
+    } else {
+      for (int sp = 0; sp < num_splits; ++sp) {
+        const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+        const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
+        weights[sp] = __builtin_exp2f(m - m_all) * inv_l;
+      }
+    }
+  }
+  __syncthreads();
+
+  for (int d = (int)threadIdx.x; d < D; d += (int)blockDim.x) {
+    float acc = 0.f;
+    if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+      for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+        const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+        acc += op[(slot * GQ + (size_t)q) * D + d] * weights[sp];
+      }
+    } else {
+      for (int sp = 0; sp < num_splits; ++sp) {
+        const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+        acc += op[(slot * GQ + (size_t)q) * D + d] * weights[sp];
+      }
+    }
+    out[base + d] = fast_f2h(acc);
+  }
+}
+
+extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
+                                void *O, int B, int Hkv, int GQ, int D,
+                                int num_splits, void *stream) {
+#if MXFA_COMBINE_V2
+  const int blocks = B * Hkv * GQ;
+  const int threads = 64;
+#define LAUNCH_SHARED(NS) \
+  mma_combine_shared_kernel<NS><<<blocks, threads, (NS) * (int)sizeof(float), \
+                                  (mcStream_t)stream>>>( \
+      (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O, \
+      B, Hkv, GQ, D, num_splits); return;
+  switch (num_splits) {
+    case 1: LAUNCH_SHARED(1)
+    case 2: LAUNCH_SHARED(2)
+    case 4: LAUNCH_SHARED(4)
+    case 8: LAUNCH_SHARED(8)
+    case 16: LAUNCH_SHARED(16)
+    default:
+      mma_combine_shared_kernel<0><<<blocks, threads,
+                                     num_splits * (int)sizeof(float),
+                                     (mcStream_t)stream>>>(
+          (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O,
+          B, Hkv, GQ, D, num_splits);
+      return;
+  }
+#undef LAUNCH_SHARED
+#else
+  int total = B * Hkv * GQ * D;
+  int threads = 256;
+  int blocks = (total + threads - 1) / threads;
+#define LAUNCH_COMBINE(NS) \
+  mma_combine_kernel<NS><<<blocks, threads, 0, (mcStream_t)stream>>>( \
+      (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O, \
+      B, Hkv, GQ, D, num_splits); return;
+  switch (num_splits) {
+    case 1: LAUNCH_COMBINE(1)
+    case 2: LAUNCH_COMBINE(2)
+    case 4: LAUNCH_COMBINE(4)
+    case 8: LAUNCH_COMBINE(8)
+    default:
+      mma_combine_kernel<0><<<blocks, threads, 0, (mcStream_t)stream>>>(
+          (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O,
+          B, Hkv, GQ, D, num_splits);
+      return;
+  }
+#undef LAUNCH_COMBINE
+#endif
+}
+
+/*
+ * Keep the scratch indexing and numerical order in one kernel body.  The
+ * compile-time variants above only remove the split-count loop/control
+ * overhead for the calibrated powers of two; unexpected split counts still
+ * use the dynamic fallback rather than becoming an unsupported case.
+ */
+/*
+  Legacy dynamic implementation intentionally removed: STATIC_SPLITS=0 in
+  mma_combine_kernel is the fallback.
+*/
+
+template <int D, int GQ, int STAGE, int NWARP>
+static void launch_mma_decode(const void *Q, const void *K, const void *V, void *O,
+                              const void *block_table, const void *seqlens,
+                              int B, int S, int Hq, int Hkv, int page_size,
+                              int bt_stride, int split_id, int num_splits,
+                              void *o_scratch, void *lse_scratch,
+                              float scale, void *stream) {
+  constexpr int STRIDE = D + MXFA_STRIDE_PAD;
+  constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (16 + 16) : STRIDE;
+  constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : 16;
+  constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+  constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;
+  constexpr int DT = D / 16;
+  constexpr int STAGING_SMEM =
+      (BUFFER_COUNT * NWARP * 16 * STRIDE
+       + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE
+       + Q_ROWS * STRIDE)
+      * (int)sizeof(uint16_t);
+  constexpr int REDUCTION_SMEM =
+      NWARP > 1
+      ? (64 * NWARP * DT * 4 + NWARP * 16 * 2) * (int)sizeof(float)
+      : 0;
+  constexpr int SMEM =
+      STAGING_SMEM > REDUCTION_SMEM ? STAGING_SMEM : REDUCTION_SMEM;
+  dim3 grid(B, Hkv, num_splits);
+  mma_decode_kernel<D, GQ, STAGE, NWARP><<<grid, 64 * NWARP, SMEM, (mcStream_t)stream>>>(
+      (const uint16_t *)Q, (const uint16_t *)K, (const uint16_t *)V,
+      (uint16_t *)O, (const int *)block_table, (const int *)seqlens,
+      (float *)o_scratch, (float *)lse_scratch,
+      S, Hq, Hkv, page_size, bt_stride, split_id, num_splits, scale);
+}
+
+#ifndef MXFA_NWARP
+#define MXFA_NWARP 1
+#endif
+
+extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
+                                     void *O, int B, int S, int Hq, int Hkv,
+                                     int D, int gq, float scale, int stage,
+                                     const void *block_table,
+                                     const void *seqlens, int page_size,
+                                     int bt_stride, int split_id, int num_splits,
+                                     void *o_scratch, void *lse_scratch,
+                                     void *stream) {
+#define LAUNCH(d, g, s, w) \
+  launch_mma_decode<d, g, s, w>(Q, K, V, O, block_table, seqlens, B, S, Hq, Hkv, \
+                                page_size, bt_stride, split_id, num_splits, \
+                                o_scratch, lse_scratch, scale, stream); return;
+#define LAUNCH_STAGE(d, g) \
+  switch (stage) { \
+    case 0: LAUNCH(d, g, 0, MXFA_NWARP) \
+    case 1: LAUNCH(d, g, 1, MXFA_NWARP) \
+    case 2: LAUNCH(d, g, 2, MXFA_NWARP) \
+    case 3: LAUNCH(d, g, 3, MXFA_NWARP) \
+    case 4: LAUNCH(d, g, 4, MXFA_NWARP) \
+    default: LAUNCH(d, g, 5, MXFA_NWARP) \
+  }
+  if (D == 128) {
+    switch (gq) {
+      case 1: LAUNCH_STAGE(128, 1)
+      case 2: LAUNCH_STAGE(128, 2)
+      case 4: LAUNCH_STAGE(128, 4)
+      case 8: LAUNCH_STAGE(128, 8)
+      default: break;
+    }
+  }
+  if (D == 64) {
+    switch (gq) {
+      case 1: LAUNCH_STAGE(64, 1)
+      case 2: LAUNCH_STAGE(64, 2)
+      case 4: LAUNCH_STAGE(64, 4)
+      case 8: LAUNCH_STAGE(64, 8)
+      default: break;
+    }
+  }
+#undef LAUNCH_STAGE
+#undef LAUNCH
+}
