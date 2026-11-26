@@ -1,0 +1,174 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""Fetch the v1.6 ceiling-probe evidence from a C500 instance and verify it.
+
+The remote session writes ``mxfa_ceiling_<date>.tar.gz`` plus a
+``SHA256SUMS`` manifest next to it.  This script downloads both, extracts the
+archive into a local evidence directory and re-verifies every file against
+the remote manifest.  A mismatch is reported and the exit code is non-zero;
+nothing is silently accepted.
+
+    python fetch_v16_ceiling_session.py --host HOST --port PORT --user USER
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import paramiko
+
+
+def _creds() -> dict[str, str]:
+    """Build the credential kwargs from the environment.
+
+    The secret is never stored in this file.  The release audit scans the
+    repository for credential patterns, and a literal default here would fail
+    that audit and would leak the secret into every copy of the repository.
+    """
+    secret = os.environ.get("MXFA_C500_PASSWORD", "").strip()
+    if not secret:
+        raise SystemExit(
+            "MXFA_C500_PASSWORD is not set. Export the instance password "
+            "before running this script; it is never stored in the repository."
+        )
+    return {"password": secret}
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_sums(text: str) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, name = parts
+        entries[name.strip().lstrip("./")] = digest.strip()
+    return entries
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--port", type=int, default=32222)
+    parser.add_argument("--user", required=True)
+    parser.add_argument("--remote-dir", default="/root/mxfa_ceiling_20261126")
+    parser.add_argument("--local-dir", type=Path, required=True)
+    parser.add_argument("--keep-archive", action="store_true")
+    args = parser.parse_args()
+
+    args.local_dir.mkdir(parents=True, exist_ok=True)
+
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    print("connecting to %s@%s:%s ..." % (args.user, args.host, args.port))
+    client.connect(args.host, port=args.port, username=args.user,
+                   **_creds(), timeout=30, banner_timeout=30,
+                   auth_timeout=30)
+
+    sftp = client.open_sftp()
+    remote_files = []
+    try:
+        for attr in sftp.listdir_attr(args.remote_dir):
+            if attr.filename.startswith("mxfa_ceiling_") and attr.filename.endswith(".tar.gz"):
+                remote_files.append((attr.filename, attr.st_size))
+            elif attr.filename == "SHA256SUMS":
+                remote_files.append((attr.filename, attr.st_size))
+    except IOError as exc:
+        print("cannot list %s: %s" % (args.remote_dir, exc))
+        client.close()
+        return 2
+
+    if not remote_files:
+        print("no archive or SHA256SUMS found in %s" % args.remote_dir)
+        client.close()
+        return 2
+
+    print("remote artifacts:")
+    for name, size in remote_files:
+        print("  %-46s %d bytes" % (name, size))
+
+    local_archive = None
+    for name, _ in remote_files:
+        remote_path = "%s/%s" % (args.remote_dir, name)
+        local_path = args.local_dir / name
+        print("downloading %s ..." % name)
+        sftp.get(remote_path, str(local_path))
+        if name.endswith(".tar.gz"):
+            local_archive = local_path
+
+    if local_archive is None:
+        print("no tar.gz among the downloads")
+        client.close()
+        return 2
+
+    print("extracting ...")
+    with tarfile.open(local_archive, "r:gz") as tar:
+        members = tar.getnames()
+        tar.extractall(path=str(args.local_dir))
+    print("  %d members" % len(members))
+
+    client.close()
+
+    sums_path = args.local_dir / "SHA256SUMS"
+    if not sums_path.is_file():
+        print("SHA256SUMS not found locally")
+        return 2
+
+    entries = parse_sums(sums_path.read_text(encoding="utf-8", errors="replace"))
+    checked = 0
+    missing: list[str] = []
+    mismatch: list[tuple[str, str, str]] = []
+    for name, digest in entries.items():
+        candidate = args.local_dir / name
+        if not candidate.is_file():
+            missing.append(name)
+            continue
+        got = sha256_of(candidate)
+        checked += 1
+        if got != digest:
+            mismatch.append((name, digest, got))
+
+    print()
+    print("=" * 70)
+    print("remote manifest entries : %d" % len(entries))
+    print("verified on this machine: %d" % checked)
+    print("missing                 : %d" % len(missing))
+    print("digest mismatch         : %d" % len(mismatch))
+    print("=" * 70)
+    for name in missing[:20]:
+        print("  MISSING   %s" % name)
+    for name, want, got in mismatch[:20]:
+        print("  MISMATCH  %s\n    want %s\n    got  %s" % (name, want, got))
+
+    if not args.keep_archive:
+        try:
+            local_archive.unlink()
+            print("\narchive removed (use --keep-archive to retain)")
+        except OSError:
+            pass
+
+    if missing or mismatch:
+        print("\nRESULT: FAILED - evidence is not complete or not intact")
+        return 3
+    print("\nRESULT: OK - every file in the remote manifest verified locally")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
