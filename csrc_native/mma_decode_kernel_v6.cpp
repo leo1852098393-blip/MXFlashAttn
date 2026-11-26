@@ -18,17 +18,23 @@
  * Two faults were found and fixed while bisecting (a prologue destination
  * that was missing the warp index, so the three warps of a CTA overwrote
  * each other, and a shared layout that the bulk copy cannot address), but
- * the path is still slower than v4 and it is closed for a measured reason:
+ * the path is still wrong, and the reason is now known to the instruction:
  *
  *   * the bulk copy ignores the per-lane shared-memory destination and writes
- *     one contiguous 1024 byte block per instruction, so the KV tile has to be
- *     stored without row padding, and the MMA read of that layout has a 16
- *     way bank conflict;
- *   * the copy path itself is 2.07x SLOWER than the register staged path of
- *     v4 on this device (565 GB/s against 1170 GB/s), and the only layout that
- *     would restore the bank behaviour is 1.6x slower again.
+ *     one contiguous 1024 byte block per instruction, so a KV tile stored with
+ *     row padding (which is what removes the bank conflicts of the MMA
+ *     fragment gather) never receives the data the MMA reads;
+ *   * the MetaX vendor decode kernel uses the same primitive and is fast, so
+ *     this is NOT a limitation of the primitive: the vendor stores the tile
+ *     without padding and computes the scores with dot products and a shuffle
+ *     reduction instead of the 16x16 MMA fragment gather.
  *
- * See docs/C500_BSM_COPY_SEMANTICS_20261127.md for the probes and the tables.
+ * So the bulk copy and this MMA arithmetic are structurally exclusive: with a
+ * padded tile the copy puts the data in the wrong place, and without padding
+ * the MMA fragment gather degrades from 4 lanes per bank to 16.
+ *
+ * See docs/C500_BSM_COPY_SEMANTICS_20261127.md for the probes, the tables and
+ * the decoding of the vendor kernel.
  * ============================================================================
  *
  * v6 keeps the arithmetic of v4 and replaces its staging path: the KV tiles
