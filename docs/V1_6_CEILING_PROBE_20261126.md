@@ -346,6 +346,55 @@ This is the direct input for a dispatch heuristic: the current kernel family
 is competitive only in the short-KV, small-batch corner, and the two axes are
 strongly ordered - KV 128 is 89.3% reachable overall while KV 8192 is 7.1%.
 
+### 4.5 Per-variant breakdown
+
+The ORACLE tables above answer "what is the ceiling". The tables below answer
+"which variant wins where", which is the direct input for a per-shape dispatch
+heuristic. Cell format is passing/total shapes.
+
+By KV length:
+
+| KV length | `w3_hd128` | `w4_hd128` | `w2_hd128` | `w3_hd64` | `w4_hd64` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 10/14 | 9/14 | 7/14 | **14/14** | **14/14** |
+| 512 | 1/14 | 2/14 | 4/14 | 8/14 | **10/14** |
+| 2048 | 0/14 | 1/14 | 0/14 | 6/14 | 4/14 |
+| 4096 | 0/14 | 0/14 | 1/14 | 4/14 | 4/14 |
+| 8192 | 0/14 | 0/14 | 0/14 | 2/14 | 2/14 |
+
+By batch:
+
+| Batch | `w3_hd128` | `w4_hd128` | `w2_hd128` | `w3_hd64` | `w4_hd64` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2/10 | **5/10** | **5/10** | **10/10** | **10/10** |
+| 2 | 3/10 | 2/10 | 3/10 | 8/10 | 8/10 |
+| 4 | 2/10 | 2/10 | 0/10 | 6/10 | 4/10 |
+| 8 | 2/10 | 2/10 | 2/10 | 3/10 | 4/10 |
+| 16 | 2/10 | 0/10 | 2/10 | 2/10 | 4/10 |
+| 32 | 0/10 | 1/10 | 0/10 | 3/10 | 2/10 |
+| 64 | 0/10 | 0/10 | 0/10 | 2/10 | 2/10 |
+
+By GQ:
+
+| GQ | `w3_hd128` | `w4_hd128` | `w2_hd128` | `w3_hd64` | `w4_hd64` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 6/35 | 6/35 | 7/35 | 16/35 | 17/35 |
+| 8 | 5/35 | 6/35 | 5/35 | 18/35 | 17/35 |
+
+Three observations that a dispatch heuristic has to respect:
+
+1. **`head_dim=64` at KV 128 is 14/14 for both warp counts.** This is the only
+   fully covered region in the whole matrix.
+2. **`batch >= 32` is a hard wall for `head_dim=128`.** All five variants
+   collapse to at most 1/10 there, while `head_dim=64` still holds 2-3/10.
+   Note that this is the **opposite** of the end-to-end direction, where large
+   batch decode is the workload that matters most. Operator-level coverage and
+   end-to-end value therefore do not move together.
+3. **The winning warp count is not stable.** `w4` leads at KV 512 and at batch
+   1, `w3` leads at KV 2048 and 4096, and GQ 8 favours `w3` at `head_dim=64`
+   while GQ 4 favours `w4`. A single-variant policy leaves coverage on the
+   table.
+
 ---
 
 ## 5. Best-split histogram
@@ -393,6 +442,10 @@ Per variant, over all 70 shapes:
 Only **3 shapes** are reachable with `split >= 16`, and `split = 32` adds
 nothing beyond `split = 16`. The practical split set for a dispatch profile is
 therefore `{1,2,4,8,16}`.
+
+`split = 2` never wins among the **passing** shapes (0 of 54), but it is still
+the best choice for 8 of the 140 shapes overall. "Skip split=2" is therefore a
+statement about the reachable region, not a global rule.
 
 The best split moves with KV length: `split=1` dominates at KV 128, `split=4`
 at KV 512, and `split=8` to `32` at KV 2048 and above. This is the concrete
