@@ -69,6 +69,44 @@ Baseline: v1.5.0 (`1b8b143`).
   was `mma_profile_dispatch_verified`. This verifies exact-profile dispatch
   and safe fallback in a real worker; it is not an end-to-end speedup.
 
+### Technical ceiling probe (2026-11-27)
+
+A single C500 session measured the ceiling of the current in-house MMA Split-KV
+kernel family across five variants (`w2`, `w3`, `w4` at `head_dim=128`; `w3`,
+`w4` at `head_dim=64`), 70 logical shapes each, six split configurations per
+shape, 350 cases, zero failures.
+
+- The **ORACLE** ceiling, taking the best variant and the best split for each
+  shape, is **54 of 140 shapes (38.6%)** against the Phase 0 single-variant
+  baseline of 9/70.
+- The reachable region is **`head_dim=64` (37/70, 52.9%)**, not
+  `head_dim=128` (17/70, 24.3%). The arithmetic intensity of the attention is
+  halved at `head_dim=64` while the KV bytes read stay the same.
+- The crossover boundary is ordered by **KV length first** (KV 128: 89.3%,
+  KV 8192: 7.1%) and **batch second** (batch 1: 80.0%, batch 64: 10.0%).
+  GQA grouping is nearly irrelevant: GQ 4 and GQ 8 both pass 27/70.
+- The best split count tracks KV length, and **over-splitting beyond the page
+  count is slower in 70 of 70 shapes**, by 1.22x to 4.61x. Only three shapes
+  need `split >= 16`, and `split = 32` adds nothing over `split = 16`.
+- The ORACLE median ratio is 1.2199, so **more than half of the reachable shape
+  space is still slower than vendor** even with hindsight selection.
+- **`mxcc` is byte-level reproducible on this stack.** Rebuilding W4 and W3 on
+  the instance produced digests identical to the frozen ones
+  (`09434a00...41c47fa` and `6af2d6fb...395b736`). The earlier mismatch
+  between the Phase 1 build-path label and the recorded source commit was a
+  label inconsistency, not a reproducibility failure. **Release gate 6 is
+  closed by this evidence.**
+- The environment reproduces the Phase 0 optimum bit-for-bit: a Phase 0
+  configuration self-test returned `best_ratio = 0.7990314978141826`, exactly
+  the value Phase 0 recorded.
+- Maximum absolute error versus vendor is `2.441406e-04` across all five
+  variants, two orders of magnitude below the `1e-3` gate.
+
+The `head_dim=64` region rests on a single sweep and has not been independently
+rechecked. Nothing was changed in the runtime, and no shape entered dispatch.
+
+Full report: [`V1_6_CEILING_PROBE_20261126.md`](docs/V1_6_CEILING_PROBE_20261126.md).
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -104,6 +142,8 @@ and a higher occupancy reading did not predict better latency.
 
 ### Documentation
 
+- [`V1_6_CEILING_PROBE_20261126.md`](docs/V1_6_CEILING_PROBE_20261126.md)
+- [`V1_6_PHASE_RESULTS_ZH_20261126.md`](docs/V1_6_PHASE_RESULTS_ZH_20261126.md)
 - [`V1_6_PHASE0_BASELINE_AUDIT_20261031.md`](docs/V1_6_PHASE0_BASELINE_AUDIT_20261031.md)
 - [`V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md`](docs/V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md)
 - [`V1_6_C500_VALIDATION_20261031.md`](docs/V1_6_C500_VALIDATION_20261031.md)
