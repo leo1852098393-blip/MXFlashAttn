@@ -64,6 +64,37 @@ static __device__ __forceinline__ int dst_offset(int pattern, int lane, int stri
   return row * stride_bytes + col * 2;
 }
 
+/* ---- the mixed predicate -------------------------------------------------
+ *
+ * The decode kernel copies a key tile whose last tile is only partly valid:
+ * some lanes of the copy are masked off while the others are not.  The bulk
+ * copy writes a contiguous block, so the question is whether a masked-off
+ * lane still gets its 16 bytes zeroed, and whether the lanes that are not
+ * masked off keep their own data.
+ *
+ * Lanes 0..31 copy with a true predicate, lanes 32..63 with a false one.
+ */
+__global__ void mixed_kernel(const uint32_t *__restrict__ gmem, uint32_t *__restrict__ out) {
+  extern __shared__ uint32_t sm[];
+  const int t = threadIdx.x;
+  const int lane = t % 64;
+
+  for (int i = t; i < 256; i += 64) sm[i] = 0xDEADBEEFu;
+  __builtin_mxc_barrier_inst();
+
+  const uint32_t *src = gmem + (size_t)lane * 4;
+  bsm128((char *)sm + lane * 16, src, lane < 32);
+
+  __builtin_mxc_arrive_gvmcnt(0);
+  __builtin_mxc_barrier_inst();
+
+  for (int i = t; i < 256; i += 64) out[i] = sm[i];
+}
+
+extern "C" void bsm_probe_mixed(const void *gmem, void *out, int grid, void *stream) {
+  mixed_kernel<<<grid, 64, 1024, (mcStream_t)stream>>>((const uint32_t *)gmem, (uint32_t *)out);
+}
+
 template <int PATTERN, int WARPS>
 __global__ void pattern_kernel(const uint32_t *__restrict__ gmem, uint32_t *__restrict__ out,
                                int stride_bytes) {

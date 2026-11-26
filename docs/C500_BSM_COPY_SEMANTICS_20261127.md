@@ -85,43 +85,73 @@ lane L 期望写到 `row*288 + (L%16)*16`，实测落点：
   （`dst = (stage*ROWS + tz*GQ + ty)*HD + tx*8`，HD = head_dim，`BDX = HD/8`，
   于是线性块号 = `ty*BDX + tx` = lane 号）。**M1 是无意中满足了这个约束的。**
 
-## 4. 对我们的设计意味着什么
+## 4. 拷贝路径本身有多快（探针 6）
 
-要用 bsm 直搬，共享 tile 必须满足两条：
+即使把用法改对，批量拷贝这条路径在 C500 上依然打不过 v4 的暂存路径。
+
+探针 6 在同一份数据、同一份共享内存几何下比较三种把 4 KiB KV tile 搬进共享内存的方式
+（grid=64，3 warp/CTA，64 次迭代，48 MiB 流式读取）：
+
+| 路径 | GB/s | 相对 v4 |
+|---|---|---|
+| bsm + row-major 源（每条指令 4 个 256B 请求） | 565.0 | 1.00× |
+| bsm + block-major 源（每条指令 16 个 128B 请求） | 351.7 | 0.62× |
+| **载入寄存器 + 写共享（v4 路径）** | **1170.3** | **2.07×** |
+
+两点结论：
+
+1. **C500 的批量拷贝引擎比普通 LSU 路径慢 2.07×**。批量拷贝没有省掉搬运，
+   只是换了一条更慢的通道——这与沐曦社区里"C500 异步拷贝比同步拷贝慢"的报告一致。
+2. **唯一能免掉 bank 冲突的布局（block-major）会让源地址变成 16 段 128B 请求，
+   再慢 1.6×**。
+
+因此：**批量拷贝会把内核的 KV 带宽钉死在 565 GB/s**，而 v4 冠军实测已经跑到 779 GB/s。
+这条路在 C500 上是净负优化，v7（重排 tile 布局以适配 bsm）没有继续做的价值。
+
+## 5. 这解释了此前所有的失败
+
+* **v3 的 NaN**：KV tile 在共享内存里是 `[row][D+16]` 的 padded 布局，bsm 把数据压紧写到了别处，
+  MMA 读到的是错位的 K/V → `0 × 垃圾 = NaN`。
+* **v6 的全错**：同样的布局问题，另外还有一处独立的 bug（prologue 目标地址漏 `+ warp`，
+  3 个 warp 互相踩踏），已修。
+* **M1 为什么是对的**：M1 的共享 tile **无 padding**，且 lane→块映射恰好连续
+  （`dst = (stage*ROWS + tz*GQ + ty)*HD + tx*8`，HD = head_dim，`BDX = HD/8`，
+  于是线性块号 = `ty*BDX + tx` = lane 号）。**M1 是无意中满足了这个约束的。**
+
+## 6. 对我们的设计意味着什么
+
+要用 bsm 直搬，共享 tile 必须同时满足两条：
 
 1. **拷贝连续**：一个 warp 的 64 lane 写的那块必须是连续的 1024 字节；
 2. **MMA 读取无 bank 冲突**。
 
 第二条和第一条会打架：v4 的 padded 行距（`STRIDE = D+16`）正是为了消除 bank 冲突，
-而 padding 一加，行就不再连续。
+而 padding 一加，行就不再连续；反过来，去掉 padding 后 MMA 读 K 的 bank 分布退化成
+`(4*block + 2*(q4&1)) mod 32`，只有 2 个 bank → 16 路冲突。
 
-可行的解是**改 tile 的物理块序**：把 tile 存成"列块优先"（chunk 序号 `= 16*block + row`，
-`block = col/8`），则
+可行的第三种解是**改 tile 的物理块序**（chunk 序号 `= 16*block + row`，`block = col/8`）：
+拷贝连续 ✓、MMA 读 K 的 bank 回到 32 个 bank 各 2 lane ✓、共享占用还少 512 字节/tile；
+但源地址变成每条指令 16 段 128B，请求数翻倍。**探针 6 实测这条路比 v4 慢 1.6×，
+再叠加拷贝引擎本身慢 2.07×，净亏 3.3×，故不再实现。**
 
-* 拷贝连续：chunk `p = j*64 + lane`，逻辑 `(row = lane&15, block = p/16)`；
-* K 读 `cK[cq*STRIDE + dt*16 + 4*q4 + v]` 的 bank 分布回到 `(4*cq + 2*(q4&1)) mod 32`，
-  32 个 bank 各 4 lane → 与 v4 同样无冲突；
-* 共享占用还少 512 字节/tile（16×288B → 16×256B）。
-
-代价：MMA 读取下标、拷贝源映射都要重写，且 V tile 的读取模式（4 个不同 key 行、同一列）
-要单独排一次。
-
-## 5. 复现方式
+## 7. 复现方式
 
 ```bash
 cd csrc_native
 bash build_bsm_probe.sh
 python run_bsm_probe.py     # 谓词清零 + arrive_gvmcnt 语义
-python run_bsm_probe2.py    # 三种目标地址模式
+python run_bsm_probe2.py    # 三种目标地址模式 + 混合谓词
 python run_bsm_probe3.py    # 数据实际落点
 python run_bsm_probe4.py    # 多指令连续性
+python run_bsm_probe6.py    # 拷贝路径带宽对比
 ```
 
 设备：MetaX C500，`/opt/maca` MXMACA 3.9.1，`mxcc -offload-arch native`。
 
-## 6. 口径说明
+## 8. 口径说明
 
 * 以上全部是**算子级**、**单卡 C500**、**fp16 decode**的测量，不是端到端收益。
 * 基线是 MetaX vendor 的 `flash_attn_with_kvcache`（vllm_metax），
   与自家 M1 / v4 是三套口径，不可混用。
 * 探针代码是研究用，不链进 MXFlashAttn 任何运行时。
+

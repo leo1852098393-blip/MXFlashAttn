@@ -11,6 +11,9 @@ extern "C" void bsm_probe_pattern(const void *gmem, void *out, int pattern, int 
 extern "C" void bsm_probe_landing(const void *gmem, void *dump, int grid, void *stream);
 extern "C" void bsm_probe_multi(const void *gmem, void *dump, int g, int mode, int grid,
                                  void *stream);
+extern "C" void bsm_probe_mixed(const void *gmem, void *out, int grid, void *stream);
+extern "C" void bsm_probe_copybench(const void *gmem, void *out, int pattern, int warps,
+                                     long long iters, int grid, void *stream);
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("predfill", [](int64_t gmem, int64_t out, int grid, int64_t stream) {
@@ -32,5 +35,12 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   });
   m.def("multi", [](int64_t gmem, int64_t dump, int g, int mode, int grid, int64_t stream) {
     bsm_probe_multi((const void *)gmem, (void *)dump, g, mode, grid, (void *)stream);
+  });
+  m.def("mixed", [](int64_t gmem, int64_t out, int grid, int64_t stream) {
+    bsm_probe_mixed((const void *)gmem, (void *)out, grid, (void *)stream);
+  });
+  m.def("copybench", [](int64_t gmem, int64_t out, int pattern, int warps, int64_t iters, int grid,
+                         int64_t stream) {
+    bsm_probe_copybench((const void *)gmem, (void *)out, pattern, warps, iters, grid, (void *)stream);
   });
 }
