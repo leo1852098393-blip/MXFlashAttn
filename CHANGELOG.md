@@ -1,5 +1,115 @@
 # CHANGELOG
 
+## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling
+
+v1.6.0 is a development line. It is not published: no tag, no PyPI upload, no
+GitHub or GitLink release. This entry records the work that is complete, the
+experiments that were rejected by measurement, and the single decision
+experiment that still requires a C500.
+
+Baseline: v1.5.0 (`1b8b143`).
+
+### Release highlights
+
+- **Bound every performance profile to the candidate binary.** A calibrated
+  profile now records the SHA-256 of the shared object it was measured against.
+  When the runtime binary does not match that digest, the profile is rejected
+  instead of being applied to a different build.
+- **Added a resumable, auditable sweep pipeline.** A frozen manifest declares
+  the shape matrix, split configurations, warmup, rounds, seed, candidate
+  identity and acceptance gates before any timing runs. The sweep writes one
+  result per logical shape so an interrupted instance can resume, and an
+  independent audit step rejects duplicate shapes, duplicate split
+  configurations, missing configurations, configurations outside the declared
+  matrix, inconsistent metadata and non-finite outputs.
+- **Added a three-way operator comparison.** Candidate, project v1.5 M1 and
+  MetaX vendor are timed in the same process with randomized interleaving and
+  identical inputs, warmup policy and round count. Every timed arm keeps its
+  raw CUDA-event samples.
+- **Fixed a shared-memory overrun.** The W4 cross-warp reduction path requires
+  33,280 bytes of scratch, but one experimental launch allocated only 32,768
+  bytes and wrote 512 bytes past the end of the allocation, raising an illegal
+  address error. The launch allocation is now
+  `max(staging_smem, reduction_smem)`. The "2 active CTA" occupancy reading
+  produced by the undersized allocation was invalid and is not cited anywhere.
+- **Fixed duplicated vLLM dispatch evidence.** Some fallback and dispatch
+  events were recorded twice for a single call. The duplicate worker event was
+  removed and re-verified on a real vLLM 0.17 request.
+- **Expanded the Qwen3-4B operator profile from one measured batch shape to
+  four**, and re-verified the exact-profile dispatch and the safe fallback to
+  vendor on a real worker.
+
+### Measured results
+
+- The frozen W4 tensor-core candidate is correct across the whole 70 logical
+  shape matrix, with a maximum absolute difference versus vendor of
+  `2.44140625e-4`.
+- Two independent sweeps intersect on **17 configurations covering 9 of 70
+  logical shapes** at the `>=5%` latency-reduction and `<=1e-3` error gates.
+  The strongest rechecked point reduced operator latency by **20.39%** versus
+  vendor.
+- For comparison, the v1.5 default M1 path met the 5% gate on **0 of 70**
+  shapes and its best point was 0.97%.
+- Single-buffer staging was faster in **100 of 100** same-configuration
+  comparisons, median 10.64%. Taking the best measured split for each logical
+  shape, it was faster for 25 of 25 shapes, median difference 27.68%.
+- Replacing the hand-written float-to-half conversion with the SDK's
+  `__float2half_rn` was faster in **64 of 64** comparisons for NWARP=3 and
+  64 of 64 for NWARP=6, median 10.75% and 9.37%.
+- A warp-level staging barrier helped the longer KV cases: for KV 2048 and
+  8192 it was faster in 32 of 32 comparisons, median 4.98% for NWARP=3 and
+  11.31% for NWARP=6. It is not a universal improvement.
+- Four exact Qwen3-4B operator shapes (`batch` 1/2/4/8, KV 128, GQA 4,
+  `kv_heads` 8, head dimension 128, page size 16, split 1) completed a
+  500-round independent recheck with latency reductions of 5.57% to 9.69%,
+  median 7.16%, and a maximum absolute difference versus vendor of `2.44e-4`.
+- A real vLLM 0.17.0 Qwen3-4B request recorded 108 attention events: 36
+  `vendor_prefill_or_blocked`, 36 `mma_split_decode` on the exact `KV=128`
+  profile, and 36 `vendor_direct` for the next unprofiled shape. The run status
+  was `mma_profile_dispatch_verified`. This verifies exact-profile dispatch
+  and safe fallback in a real worker; it is not an end-to-end speedup.
+
+### Rejected by measurement
+
+These directions were implemented, measured and dropped. The negative results
+are kept because they bound the remaining search space.
+
+| Direction | Result | Decision |
+| --- | --- | --- |
+| V transpose | Median slowdown 53.96% (NWARP=3), 60.61% (NWARP=4) | Rejected, disabled in the candidate build |
+| Q-buffer reuse in the K shared-memory region | Median -0.05% versus W4, no stable gain | Rejected, not integrated |
+| Removing shared-memory stride padding | Median -17.28% versus W4, slower in 16 of 16 cases | Rejected, not integrated |
+| Q reuse combined with unpadded stride | Median -17.26% versus W4, slower in 16 of 16 cases | Rejected, not integrated |
+| Warp count W1 | Median -36.44% versus W4 | Stopped |
+| Warp count W2 | Median +1.85% versus W4, with large regressions on long-KV batch-one cases | Stopped |
+| Warp count W3 | Median +11.09% versus W4, faster in 10 of 16 cases, but slower than vendor in 16 of 16 | Kept as the only follow-up candidate |
+
+Reducing shared memory did not by itself admit a second block per multiprocessor,
+and a higher occupancy reading did not predict better latency.
+
+### Not established
+
+- No general parity with the vendor tensor-core path. Long-KV and large-batch
+  shapes remain materially slower than vendor; the worst per-shape best-split
+  result in the three-way audit was `-238.26%`.
+- No end-to-end vLLM throughput, TTFT or latency improvement is claimed for
+  this development pass.
+- No model-level quality or performance improvement is claimed.
+- W3 was not run across the full 70-shape matrix, so it is not in dispatch and
+  is not a published result.
+- Byte-level rebuild reproducibility of the candidate shared object has not
+  been verified on a C500.
+- BF16, GQ=7, prefill, CUDA Graph capture and vLLM versions beyond the
+  recorded ones remain outside the support claim.
+
+### Documentation
+
+- [`V1_6_PHASE0_BASELINE_AUDIT_20261031.md`](docs/V1_6_PHASE0_BASELINE_AUDIT_20261031.md)
+- [`V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md`](docs/V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md)
+- [`V1_6_C500_VALIDATION_20261031.md`](docs/V1_6_C500_VALIDATION_20261031.md)
+- [`V1_6_C500_SESSION_PLAN_20261109.md`](docs/V1_6_C500_SESSION_PLAN_20261109.md)
+- [`V1_6_DEVELOPMENT_GATES.md`](docs/V1_6_DEVELOPMENT_GATES.md)
+
 ## v1.5.0 (2026-10-24) - observable C500 decode and exact-profile MMA
 
 v1.5.0 connects the project's M1 and MMA Split-KV decode work to real C500

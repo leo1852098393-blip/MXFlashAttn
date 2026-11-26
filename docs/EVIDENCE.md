@@ -46,6 +46,39 @@ project v7 is never presented as a result relative to MetaX vendor.
 - CPU/reference regression suite:
   [`../tests`](../tests)
 
+## v1.6.0 development evidence (not published)
+
+v1.6.0 is a development line. Nothing in this section is a published release
+claim: there is no v1.6.0 tag, no PyPI package, and no release announcement.
+The entries exist so that the v1.6.0 work can be reviewed and later promoted
+into a release, not to imply a shipped version.
+
+| Claim | Scope | Public evidence | Limit |
+| --- | --- | --- | --- |
+| The W4 tensor-core candidate is correct across the full matrix | 70 logical shapes, 280 split configurations, FP16, `kv_heads=8`, head dimension 128, page size 16, query length 1 | [`V1_6_PHASE0_BASELINE_AUDIT_20261031.md`](V1_6_PHASE0_BASELINE_AUDIT_20261031.md), [`results/v16-phase0-three-way-audit-20261101.json`](results/v16-phase0-three-way-audit-20261101.json) | Operator level only |
+| W4 has a reproducible advantage on 9 of 70 logical shapes | Two independent sweeps; `>=5%` latency reduction and `<=1e-3` error gates; best point `20.39%` below vendor | [`V1_6_PHASE0_BASELINE_AUDIT_20261031.md`](V1_6_PHASE0_BASELINE_AUDIT_20261031.md), [`results/v16-phase0-hd128-hkv8-matrix70-manifest-20261031.json`](results/v16-phase0-hd128-hkv8-matrix70-manifest-20261031.json) | Concentrated at short KV; long-KV and large-batch shapes stay slower than vendor |
+| The v1.5 default M1 path met the 5% gate on 0 of 70 shapes | Same matrix, same timing contract | [`V1_6_PHASE0_BASELINE_AUDIT_20261031.md`](V1_6_PHASE0_BASELINE_AUDIT_20261031.md) | This is the default M1 path, not the whole v1.5.0 project |
+| Single-buffer staging, native FP16 conversion and a warp-level staging barrier help | Controlled same-instance comparisons, 100 or 64 configurations per direction | [`V1_6_C500_VALIDATION_20261031.md`](V1_6_C500_VALIDATION_20261031.md) | The warp-level barrier is not a universal improvement |
+| A calibrated profile is rejected when the candidate binary does not match | Digest recorded in the profile and checked at runtime | [`V1_6_C500_VALIDATION_20261031.md`](V1_6_C500_VALIDATION_20261031.md), [`../integrations/vllm/decoder_adapter.py`](../integrations/vllm/decoder_adapter.py) | Applies to the FP16 single-token decode path |
+| Four exact Qwen3-4B operator shapes reach a 5.57%-9.69% latency reduction | 500-round independent recheck, FP16, GQA 4, `kv_heads` 8, head dimension 128, KV 128, split 1 | [`results/c500-mma-profile-qwen3-4b-hkv8-v16-candidate-2026-10-31.json`](results/c500-mma-profile-qwen3-4b-hkv8-v16-candidate-2026-10-31.json), [`results/c500-mma-v16-candidate-recheck-2026-10-31.json`](results/c500-mma-v16-candidate-recheck-2026-10-31.json) | Operator level; not an end-to-end speedup |
+| The exact MMA profile reaches the real worker and falls back safely | vLLM 0.17.0, Qwen3-4B FP16, 127-token prompt, 3 generated tokens, eager execution | [`V1_6_C500_VALIDATION_20261031.md`](V1_6_C500_VALIDATION_20261031.md) | CUDA Graph capture was not validated |
+| Layout and warp-count changes were rejected by measurement | 16-case diagnostic matrix, 100 rounds, randomized interleaving, 10 repeatability checks per variant | [`V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md`](V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md) | Negative results; none of these variants is in dispatch |
+| W3 is the only remaining Phase 1 candidate | Relative to W4: median `+11.09%`, faster in 10 of 16 cases, slower than vendor in 16 of 16 | [`V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md`](V1_6_PHASE1_LAYOUT_WARP_AUDIT_20261101.md) | 16 diagnostic cases only; the 70-shape sweep has not been run |
+
+### Development evidence reproduction assets
+
+- Frozen manifest generator, resumable sweep driver and independent audit:
+  [`../scripts/prepare_mma_v16_manifest.py`](../scripts/prepare_mma_v16_manifest.py),
+  [`../scripts/run_mma_v16_sweep.py`](../scripts/run_mma_v16_sweep.py),
+  [`../scripts/audit_mma_v16_sweep.py`](../scripts/audit_mma_v16_sweep.py)
+- Candidate identity audit:
+  [`../scripts/audit_mma_candidate.py`](../scripts/audit_mma_candidate.py)
+- Three-way comparison:
+  [`../scripts/audit_v16_three_way_matrix.py`](../scripts/audit_v16_three_way_matrix.py),
+  [`../csrc_native/bench_v16_three_way_matrix.py`](../csrc_native/bench_v16_three_way_matrix.py)
+- Next C500 session plan:
+  [`V1_6_C500_SESSION_PLAN_20261109.md`](V1_6_C500_SESSION_PLAN_20261109.md)
+
 ## Publication boundary
 
 The repository publishes sanitized numeric data, profiles, measurement
