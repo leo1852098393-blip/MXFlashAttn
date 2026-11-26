@@ -115,12 +115,24 @@ def main() -> int:
         for attr in sftp.listdir_attr(args.remote_dir):
             if attr.filename.startswith("mxfa_ceiling_") and attr.filename.endswith(".tar.gz"):
                 remote_files.append((attr.filename, attr.st_size))
-            elif attr.filename == "SHA256SUMS":
-                remote_files.append((attr.filename, attr.st_size))
     except IOError as exc:
         print("cannot list %s: %s" % (args.remote_dir, exc))
         client.close()
         return 2
+
+    # The checksum manifest is written next to the session logs, not next to
+    # the archive, so it has to be picked up from there.
+    sums_name = "SHA256SUMS"
+    for candidate_dir in ("%s/logs" % args.remote_dir, args.remote_dir):
+        try:
+            sftp.stat("%s/%s" % (candidate_dir, sums_name))
+        except IOError:
+            continue
+        remote_files.append((sums_name, 0))
+        sums_remote_dir = candidate_dir
+        break
+    else:
+        sums_remote_dir = None
 
     if not remote_files:
         print("no archive or SHA256SUMS found in %s" % args.remote_dir)
@@ -133,7 +145,10 @@ def main() -> int:
 
     local_archive = None
     for name, _ in remote_files:
-        remote_path = "%s/%s" % (args.remote_dir, name)
+        if name == sums_name:
+            remote_path = "%s/%s" % (sums_remote_dir, name)
+        else:
+            remote_path = "%s/%s" % (args.remote_dir, name)
         local_path = args.local_dir / name
         print("downloading %s ..." % name)
         sftp.get(remote_path, str(local_path))
