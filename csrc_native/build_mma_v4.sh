@@ -18,8 +18,13 @@
 #   MXFA_NATIVE_HALF_CONVERT 1 = native half conv     (default 1)
 #   MXFA_V2_LOAD16      1 = 16-byte staging load      (default 1)
 #   MXFA_V2_PREFETCH    1 = v2 page-table prefetch    (default 0)
-#   MXFA_V4_SCALAR_PAGE 1 = scalar page ids           (default 1)
+#   MXFA_V4_SCALAR_PAGE 1 = scalar page ids           (default 0)
 #   MXFA_V4_REGPREFETCH 1 = register software pipe    (default 1)
+#
+# The scalar page ids are measured to be a pessimisation on this architecture:
+# they keep six page-id scalars alive across the pipeline, which costs 6 vector
+# registers and one warp of occupancy (7 -> 6 warps/PEU) on head_dim 128.  The
+# default is therefore 0.  See docs/V1_6_CEILING_V4_20261127.md section 2.
 set -euo pipefail
 export MACA_PATH=/opt/maca
 SRC=${MXFLASHATTN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/csrc_native
@@ -37,7 +42,7 @@ V_TRANSPOSE=${MXFA_V_TRANSPOSE:-0}
 NATIVE_HALF_CONVERT=${MXFA_NATIVE_HALF_CONVERT:-1}
 LOAD16=${MXFA_V2_LOAD16:-1}
 PREFETCH=${MXFA_V2_PREFETCH:-0}
-SCALAR_PAGE=${MXFA_V4_SCALAR_PAGE:-1}
+SCALAR_PAGE=${MXFA_V4_SCALAR_PAGE:-0}
 REGPREFETCH=${MXFA_V4_REGPREFETCH:-1}
 
 compile_logged() {

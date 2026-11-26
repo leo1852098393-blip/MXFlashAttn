@@ -96,11 +96,26 @@ typedef __NATIVE_VECTOR__(2, unsigned int) V2U;
 #define MXFA_V2_PREFETCH 1
 #endif
 
-/* v4: scalar page ids instead of a runtime-indexed local array. */
+/* v4: scalar page ids instead of a runtime-indexed local array.
+ *
+ * MEASURED AND REJECTED.  Keeping the page ids of a tile in two scalar
+ * registers removes the per-element integer division and the dependent
+ * block-table load, but it also keeps six page-id scalars alive across the
+ * pipeline.  `mxcc -resource-usage` shows that this costs 6 extra vector
+ * registers, which drops the occupancy estimate of the head_dim 128 decode
+ * kernel from 7 to 6 warps per processing element.  On an HBM-bound kernel
+ * that is 17 % fewer resident warps and therefore fewer bytes in flight.
+ *
+ * Measured in one session, by two independent methods: 5.9 % slower on
+ * head_dim 128 and 13.4 % slower on head_dim 64 than the same build with the
+ * frozen per-element lookup.  The default is therefore 0.
+ */
 #ifndef MXFA_V4_SCALAR_PAGE
-#define MXFA_V4_SCALAR_PAGE 1
+#define MXFA_V4_SCALAR_PAGE 0
 #endif
-/* v4: issue the next tile's loads before the current tile's MMA. */
+/* v4: issue the next tile's loads before the current tile's MMA.
+ * This is the change that carries the gain (6.9 % on head_dim 128, 6.5 % on
+ * head_dim 64 against the same build without it). */
 #ifndef MXFA_V4_REGPREFETCH
 #define MXFA_V4_REGPREFETCH 1
 #endif

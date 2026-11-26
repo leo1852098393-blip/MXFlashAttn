@@ -809,9 +809,155 @@ def _build_warp_variant_profile(
     )
 
 
+def build_multi_sweep_profile(
+    payloads: list[dict],
+    *,
+    minimum_improvement_pct: float = 5.0,
+    max_abs_error: float = 1e-2,
+) -> PerformanceProfile:
+    """Build one exact-shape profile from several interleaved split sweeps.
+
+    Every sweep measures one compiled build over the same shape grid.  The
+    profile selects, per exact shape, the fastest candidate across all of the
+    builds that still passes the improvement gate and the numerical gate, and
+    records which build won.  The vendor reference of a shape is the median of
+    the vendor measurements of that shape across the sweeps.
+    """
+
+    if not payloads:
+        raise ValueError("at least one sweep is required")
+    required_ratio = 1.0 - minimum_improvement_pct / 100.0
+    shape_rows: dict[tuple[int, int, int, int], dict[str, list]] = {}
+    environment: dict[str, str] = {}
+    for payload in payloads:
+        if payload.get("kind") != "mma_split_sweep_interleaved":
+            raise ValueError("input is not an interleaved MMA split sweep")
+        if payload.get("status") != "ok":
+            raise ValueError("input sweep did not finish successfully")
+        validation = _validate_split_sweep(payload)
+        settings = validation["settings"]
+        metadata = infer_mma_metadata(
+            settings.get("mma_so", "unknown"),
+            nwarp=settings.get("mma_nwarp"),
+            variant=settings.get("mma_variant"),
+        )
+        so_name = str(metadata.get("mma_so") or settings.get("mma_so", "unknown"))
+        label = str(
+            metadata.get("mma_variant")
+            or settings.get("mma_variant")
+            or so_name
+        )
+        source = payload.get("source")
+        if isinstance(source, dict):
+            digest = source.get("mma_so_sha256")
+            if isinstance(digest, str) and digest:
+                environment[f"mma_so_sha256::{label}"] = digest
+        for case in payload.get("cases", []):
+            key = (
+                int(case["head_dim"]),
+                int(case["batch"]),
+                int(case["seqlen"]),
+                int(case["gq"]),
+            )
+            row = shape_rows.setdefault(key, {"vendor": [], "candidates": []})
+            vendor_ms = validation["vendor_ms_by_shape"].get(
+                (int(case["batch"]), int(case["seqlen"]), int(case["gq"]))
+            )
+            if not isinstance(vendor_ms, (int, float)) or vendor_ms <= 0:
+                raise ValueError(f"missing vendor latency for case: {case}")
+            row["vendor"].append(float(vendor_ms))
+            for item in case.get("variants", []):
+                if item.get("splits") is None:
+                    continue
+                quality = item.get("quality", {})
+                if not quality.get("all_finite", False):
+                    continue
+                if quality.get("max_abs_err_vs_vendor", math.inf) > max_abs_error:
+                    continue
+                mma_ms = item.get("mma_ms")
+                if not isinstance(mma_ms, (int, float)) or not math.isfinite(mma_ms):
+                    continue
+                if mma_ms <= 0:
+                    continue
+                row["candidates"].append(
+                    {
+                        "median_ms": float(mma_ms),
+                        "splits": int(item["splits"]),
+                        "sample_count": int(item.get("sample_count", 0) or 0),
+                        "variant": label,
+                        "mma_so": so_name,
+                    }
+                )
+
+    points: list[ProfilePoint] = []
+    for (head_dim, batch, seqlen, gq), row in sorted(shape_rows.items()):
+        vendor_ms = statistics.median(row["vendor"])
+        points.append(
+            ProfilePoint(
+                phase="decode",
+                batch_size=batch,
+                query_len=1,
+                kv_len=seqlen,
+                head_dim=head_dim,
+                gqa_ratio=gq,
+                backend="vendor",
+                median_latency_ms=float(vendor_ms),
+                sample_count=max(1, len(row["vendor"])),
+            )
+        )
+        candidates = [
+            candidate
+            for candidate in row["candidates"]
+            if candidate["median_ms"] <= vendor_ms * required_ratio
+        ]
+        if not candidates:
+            continue
+        best = min(candidates, key=lambda candidate: candidate["median_ms"])
+        points.append(
+            ProfilePoint(
+                phase="decode",
+                batch_size=batch,
+                query_len=1,
+                kv_len=seqlen,
+                head_dim=head_dim,
+                gqa_ratio=gq,
+                backend="mma_split_kv",
+                median_latency_ms=float(best["median_ms"]),
+                sample_count=max(1, int(best["sample_count"])),
+                mma_splits=int(best["splits"]),
+                mma_variant=str(best["variant"]),
+                mma_so=str(best["mma_so"]),
+            )
+        )
+
+    environment.update(
+        {
+            "source_kind": "mma_split_sweep_interleaved_multi",
+            "source_sweeps": str(len(payloads)),
+            "mma_so": "mixed",
+            "mma_variant": "mixed",
+        }
+    )
+    return PerformanceProfile(
+        calibrated=True,
+        environment=environment,
+        points=points,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--input", type=Path)
+    parser.add_argument(
+        "--split-sweeps",
+        type=Path,
+        nargs="+",
+        default=None,
+        help=(
+            "several interleaved split sweeps of different compiled builds; "
+            "the profile selects the fastest build per exact shape"
+        ),
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--minimum-improvement-pct", type=float, default=5.0)
     parser.add_argument(
@@ -835,14 +981,29 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    payload = json.loads(args.input.read_text(encoding="utf-8"))
-    profile = build_profile(
-        payload,
-        minimum_improvement_pct=args.minimum_improvement_pct,
-        max_abs_error=args.max_abs_error,
-        variant=args.variant,
-        all_variants=args.all_variants,
-    )
+    if args.split_sweeps:
+        if args.input:
+            raise SystemExit("use either --input or --split-sweeps, not both")
+        payloads = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in args.split_sweeps
+        ]
+        profile = build_multi_sweep_profile(
+            payloads,
+            minimum_improvement_pct=args.minimum_improvement_pct,
+            max_abs_error=args.max_abs_error,
+        )
+    else:
+        if not args.input:
+            raise SystemExit("--input or --split-sweeps is required")
+        payload = json.loads(args.input.read_text(encoding="utf-8"))
+        profile = build_profile(
+            payload,
+            minimum_improvement_pct=args.minimum_improvement_pct,
+            max_abs_error=args.max_abs_error,
+            variant=args.variant,
+            all_variants=args.all_variants,
+        )
     save_profile(profile, args.output)
     print(
         json.dumps(
