@@ -17,6 +17,7 @@ import argparse
 import os
 import posixpath
 import sys
+import time
 from pathlib import Path
 
 import paramiko
@@ -88,6 +89,37 @@ def upload_tree(sftp, local: Path, remote: str, skip_artifacts: bool = True) -> 
     return count
 
 
+def connect(host: str, port: int, user: str) -> paramiko.SSHClient:
+    """Open a session, retrying the transient handshake failures.
+
+    The instance closes the connection when too many authentication attempts
+    are made in a row.  Offering the local SSH keys first counts as extra
+    attempts, so the key and agent lookups are switched off and only the
+    password is offered.
+    """
+    last: Exception | None = None
+    for attempt in range(1, 6):
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            client.connect(host, port=port, username=user,
+                           **_creds(), timeout=30, banner_timeout=30,
+                           auth_timeout=30, look_for_keys=False,
+                           allow_agent=False)
+            return client
+        except Exception as error:  # noqa: BLE001 - retried below
+            last = error
+            try:
+                client.close()
+            except Exception:
+                pass
+            if attempt < 5:
+                print("  connect attempt %d failed (%s), retrying ..."
+                      % (attempt, type(error).__name__))
+                time.sleep(5 * attempt)
+    raise SystemExit("cannot connect to %s@%s:%s: %s" % (user, host, port, last))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
@@ -102,12 +134,8 @@ def main() -> int:
     remote_root = args.remote_dir
     remote_repo = posixpath.join(remote_root, "repo")
 
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     print("connecting to %s@%s:%s ..." % (args.user, args.host, args.port))
-    client.connect(args.host, port=args.port, username=args.user,
-                   **_creds(), timeout=30, banner_timeout=30,
-                   auth_timeout=30)
+    client = connect(args.host, args.port, args.user)
     sftp = client.open_sftp()
 
     print("creating remote directories ...")
