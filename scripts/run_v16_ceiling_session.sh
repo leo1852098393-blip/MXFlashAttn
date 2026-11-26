@@ -24,6 +24,30 @@ ART="$WORKDIR/artifacts/v16_ceiling_20261126"
 REPO="$WORKDIR/repo"
 TIMEOUT="${TIMEOUT:-1800}"
 
+# -----------------------------------------------------------------------------
+# Environment
+#
+# A non-interactive SSH session does not read /root/.bashrc, so the MetaX
+# environment that the image ships with is not on PATH.  Without it the
+# benchmark cannot import torch, vllm_metax or triton at all.  The settings
+# below mirror the ones the image puts in /root/.bashrc, and they are set
+# here rather than sourced from it so that the session behaves the same no
+# matter how it was started.
+# -----------------------------------------------------------------------------
+MACA_HOME="${MACA_HOME:-/opt/maca}"
+export MACA_HOME
+export MACA_PATH="$MACA_HOME"
+export MACA_CLANG_PATH="${MACA_CLANG_PATH:-$MACA_HOME/mxgpu_llvm/bin}"
+export LD_LIBRARY_PATH="$MACA_HOME/lib:$MACA_HOME/ompi/lib:$MACA_HOME/ucx/lib:/opt/mxdriver/lib:${LD_LIBRARY_PATH:-}"
+export LIBRARY_PATH="/opt/mxdriver/lib:${LIBRARY_PATH:-}"
+export PATH="/opt/conda/bin:/opt/conda/condabin:$MACA_HOME/mxgpu_llvm/bin:$MACA_HOME/ompi/bin:$MACA_HOME/ucx/bin:/opt/mxdriver/bin:$PATH"
+
+PYTHON="${PYTHON:-/opt/conda/bin/python}"
+if [ ! -x "$PYTHON" ]; then
+  PYTHON="$(command -v python3 || command -v python || true)"
+fi
+export PYTHON
+
 # How many logical shapes one child process owns.
 #
 # Phase 0 measured a fixed ~22 s per child process for the torch + vllm_metax
@@ -59,7 +83,7 @@ preflight() {
   log "  date: $(date -u)"
   (mx-smi 2>/dev/null | head -20) > "$LOGDIR/mx_smi.log" 2>&1 || true
   (nvidia-smi 2>/dev/null | head -20) >> "$LOGDIR/mx_smi.log" 2>&1 || true
-  python - <<'PY' > "$LOGDIR/env.txt" 2>&1
+  "$PYTHON" - <<'PY' > "$LOGDIR/env.txt" 2>&1
 import torch
 print("torch", torch.__version__)
 print("cuda_available", torch.cuda.is_available())
@@ -71,6 +95,14 @@ try:
     print("vllm", vllm.__version__)
 except Exception as exc:
     print("vllm_import_error", exc)
+# The vendor reference of the benchmark is the MetaX flash-attention helper.
+# It lives behind the vllm_metax plugin and pulls in triton, which needs
+# MACA_HOME to be set; without it the import fails before any measurement.
+try:
+    from vllm_metax.v1.attention.backends.fa_utils import flash_attn_with_kvcache
+    print("fa_utils_import", "ok")
+except Exception as exc:
+    print("fa_utils_import_error", exc)
 PY
   cat "$LOGDIR/env.txt"
   if ! grep -q "cuda_available True" "$LOGDIR/env.txt"; then
@@ -79,6 +111,11 @@ PY
   fi
   if ! grep -q "device_count 1" "$LOGDIR/env.txt"; then
     log "WARNING: expected exactly one visible device."
+  fi
+  if ! grep -q "fa_utils_import ok" "$LOGDIR/env.txt"; then
+    log "FATAL: the vendor reference (vllm_metax flash_attn_with_kvcache) is not importable."
+    log "       Every configuration compares against it, so the sweep cannot run."
+    return 1
   fi
   command -v mxcc >/dev/null 2>&1 && log "  mxcc: $(command -v mxcc)" \
     || log "  mxcc: NOT FOUND (byte-level rebuild check will be recorded as unavailable)"
@@ -172,7 +209,7 @@ run_variant() {
   fi
   log "RUN $v"
   cd "$REPO" || return 1
-  PYTHONPATH="$REPO" python scripts/run_mma_v16_sweep.py \
+  PYTHONPATH="$REPO" "$PYTHON" scripts/run_mma_v16_sweep.py \
     --manifest "$manifest" \
     --output "$sweep" \
     --work-dir "$work" \
@@ -182,7 +219,7 @@ run_variant() {
   local rc=$?
   if [ "$rc" -eq 0 ]; then
     local done
-    done="$(python -c "import json;d=json.load(open(r'$sweep'));print(d.get('run_state',{}).get('completed_logical_shape_count',0))" 2>/dev/null)"
+    done="$("$PYTHON" -c "import json;d=json.load(open(r'$sweep'));print(d.get('run_state',{}).get('completed_logical_shape_count',0))" 2>/dev/null)"
     log "  $v finished rc=0, completed_shapes=${done:-?}"
   else
     log "  $v exited rc=$rc (resume with the same command to continue)"
