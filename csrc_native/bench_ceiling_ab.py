@@ -65,6 +65,11 @@ def main() -> None:
                         help="native build to compare; repeatable")
     parser.add_argument("--strip-labels", nargs="*", default=[],
                         help="labels whose build is a diagnostic, not a valid decode")
+    parser.add_argument("--no-copy-labels", nargs="*", default=[],
+                        help="labels timed without the output copy: the arm runs "
+                             "the operator and nothing else, so the number is the "
+                             "operator latency and not the operator plus the "
+                             "harness's own float conversion and clone")
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument("--seqlen", type=int, default=8192)
     parser.add_argument("--gq", type=int, default=8)
@@ -144,7 +149,7 @@ def main() -> None:
 
     arms = {}
 
-    def make_vendor(ns: int):
+    def make_vendor(ns: int, label: str = "vendor"):
         def run():
             out = flash_attn_with_kvcache(
                 q=q, k_cache=k, v_cache=v, block_table=bt,
@@ -152,6 +157,8 @@ def main() -> None:
             ).float()
             if out.ndim == 4 and out.shape[1] == 1:
                 out = out.squeeze(1)
+            if label in args.no_copy_labels:
+                return None
             return out.clone()
         return run
 
@@ -171,16 +178,18 @@ def main() -> None:
                     o_scratch.data_ptr(), lse_scratch.data_ptr(), output.data_ptr(),
                     batch, hkv, gq, d, ns, stream,
                 )
-            if diagnostic:
+            if diagnostic or label in args.no_copy_labels:
                 return None
             return output.float().clone()
         return run
 
     for ns in args.vendor_splits:
         arms[f"vendor@s{ns}"] = make_vendor(ns)
+        arms[f"vendorop@s{ns}"] = make_vendor(ns, "vendorop")
     for label, so_name, module in builds:
         for ns in args.splits:
             arms[f"{label}@s{ns}"] = make_mma(module, label, ns)
+            arms[f"{label}op@s{ns}"] = make_mma(module, f"{label}op", ns)
 
     quality = {}
     outputs = {}

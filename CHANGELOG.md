@@ -535,12 +535,21 @@ the split merge as the last big item: 6.5 % of the arm, for a kernel that moves
 25 MiB.  This session attacked it twice and both attacks were rejected by
 measurement, and the rejection changed the ceiling model.
 
-**The 6.5 % was never only the merge.**  The interleaved harness times
+**The harness copy is not the explanation.**  The interleaved harness times
 `output.float().clone()` inside the timed region of every arm that is checked
-for quality, and that copy is 7 MiB of traffic and two kernel launches.  The
-arms that skip the merge also skip the copy, so the difference between the two
-arms is the merge *and* the copy.  Every number below is taken between arms
-that do the same work in the timed region.
+for quality, and the arms that skip the merge also skip that copy, so the
+difference between the two arms is the merge *and* the copy.  The copy was
+measured on its own with the new operator-only arms - `champop` and
+`vendorop` run the operator and nothing else - and it is **0.06 % to 0.17 %**
+of the arm.  So the merge itself is about 6.4 % of the arm at split 4, while
+it costs 1.5 % when it is measured on its own; the difference is the L2, which
+the merge inherits full of dirty scratch lines from the decode that ran in
+front of it.
+
+| arm | with the harness copy | operator only |
+| --- | --- | --- |
+| vendor FA2, split 8 | 1374.9 GB/s | 1374.4 GB/s |
+| **champion, split 12** | 1368.1 GB/s | **1368.9 GB/s** |
 
 **The merge is not read-latency bound.**  `MXFA_COMBINE_V4` reads the split
 partials in chunks of sixteen instead of one load per iteration, so that

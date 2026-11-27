@@ -223,6 +223,20 @@ two numbers is the price of the interleaving, not of the kernel.
 Two attacks on the split merge were implemented and measured.  Both were
 rejected, and together they close the direction.
 
+**What the merge really costs.**  The interleaved harness times
+`output.float().clone()` inside the timed region of every arm that is checked
+for quality, and the arms that skip the merge also skip that copy.  The copy
+was measured on its own with the new operator-only arms (`champop`, `vendorop`
+- the operator and nothing else): **0.06 % to 0.17 %** of the arm.  So the
+merge itself is about 6.4 % of the arm at split 4 while it costs 1.5 % when it
+is measured on its own, and the difference is the L2 that the merge inherits
+full of dirty scratch lines.
+
+| arm | with the harness copy | operator only |
+| --- | --- | --- |
+| vendor FA2, split 8 | 1374.9 GB/s | 1374.4 GB/s |
+| champion, split 12 | 1368.1 GB/s | 1368.9 GB/s |
+
 **The merge does not wait for the partials.**  `MXFA_COMBINE_V4` reads the
 split partials in chunks of sixteen instead of one load per iteration.  The
 merged value is bit for bit the old value (524288 elements, maximum difference
