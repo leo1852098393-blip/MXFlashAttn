@@ -50,6 +50,11 @@ Baseline: v1.5.0 (`1b8b143`).
   (`docs/results/head_to_head_v6.json`, produced by
   `scripts/summarize_head_to_head.py` from the same interleaved sweep that
   the profile is built from).
+- Broken down, every shape at head_dim 64 is won (70 of 70, median +24.86 %,
+  worst +7.73 %) and every shape at gq = 4 is won (70 of 70, median +20.55 %).
+  The four losses are all at head_dim 128, gq = 8, a batch of 8 or more and a
+  KV of 2048 keys or more, where the vendor's split-KV path is already at the
+  bandwidth limit.
 - The frozen W4 tensor-core candidate is correct across the whole 70 logical
   shape matrix, with a maximum absolute difference versus vendor of
   `2.44140625e-4`.

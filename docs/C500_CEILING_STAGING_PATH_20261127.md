@@ -334,6 +334,20 @@ the head to head table (`docs/results/head_to_head_v6.json`):
 | 0 % to 5 % | 12 |
 | loss | 4 |
 
+Broken down by the two axes the routing depends on:
+
+| band | shapes | wins | median | mean | best | worst | over the 5 % gate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| gq = 4 | 70 | **70** | +20.55 % | +24.09 % | +50.59 % | +2.32 % | 68 |
+| gq = 8 | 70 | 66 | +16.04 % | +18.72 % | +45.45 % | -2.45 % | 56 |
+| head_dim 64 | 70 | **70** | +24.86 % | +25.99 % | +50.21 % | +7.73 % | **70** |
+| head_dim 128 | 70 | 66 | +15.72 % | +16.82 % | +50.59 % | -2.45 % | 54 |
+
+Every shape at head_dim 64 is won, and the worst of them still wins by 7.7 %.
+At head_dim 128 the four losses are all at gq = 8 with a batch of 8 or more
+and a KV of 2048 keys or more - the regime where the vendor's own split-KV
+path is already at the bandwidth limit and there is nothing left to win.
+
 The single shape that the ceiling session used for the whole story,
 `b64_kv8192_gq8_d128`, is one of the twelve shapes inside the 0 % to 5 % band:
 at 8192 keys and a batch of 64 the vendor's own split-KV path is already at

@@ -95,13 +95,26 @@ def summarise(cases: list[dict], error_gate: float) -> list[dict]:
     return rows
 
 
+def _band_summary(rows: list[dict]) -> dict:
+    gains = [r["improvement_pct"] for r in rows]
+    return {
+        "shapes": len(rows),
+        "wins": sum(1 for r in rows if r["wins"]),
+        "median_improvement_pct": statistics.median(gains),
+        "mean_improvement_pct": statistics.fmean(gains),
+        "best_improvement_pct": max(gains),
+        "worst_improvement_pct": min(gains),
+        "shapes_over_5pct": sum(1 for r in rows if r["improvement_pct"] >= 5.0),
+    }
+
+
 def aggregate(rows: list[dict]) -> dict:
     if not rows:
         return {"shapes": 0}
     gains = [r["improvement_pct"] for r in rows]
     wins = [r for r in rows if r["wins"]]
     routed = [r for r in rows if r["improvement_pct"] >= 5.0]
-    return {
+    payload = {
         "shapes": len(rows),
         "wins": len(wins),
         "losses": len(rows) - len(wins),
@@ -116,6 +129,17 @@ def aggregate(rows: list[dict]) -> dict:
             (r["max_abs_err_vs_vendor"] or 0.0) for r in rows),
         "all_outputs_finite": all(bool(r["all_finite"]) for r in rows),
     }
+    # the query groups share the KV cache, so the ratio decides how much of
+    # the MMA is useful: report the breakdown, it is what the routing rests on
+    by_gq: dict[str, list[dict]] = {}
+    by_head_dim: dict[str, list[dict]] = {}
+    for row in rows:
+        by_gq.setdefault(str(row["gq"]), []).append(row)
+        by_head_dim.setdefault(str(row["head_dim"]), []).append(row)
+    payload["by_gq"] = {k: _band_summary(v) for k, v in sorted(by_gq.items())}
+    payload["by_head_dim"] = {k: _band_summary(v)
+                              for k, v in sorted(by_head_dim.items())}
+    return payload
 
 
 def main() -> int:
