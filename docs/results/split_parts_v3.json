@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "c500_split_parts",
+  "device": "MetaX C500",
+  "settings": {
+    "output": "/root/mxfa_ceiling_20261126/split_parts_v3.json",
+    "so": "mxmmadecv9_w1npfec3.so",
+    "label": "v3",
+    "batch": 64,
+    "seqlen": 8192,
+    "gq": 8,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "splits": [
+      1,
+      2,
+      4,
+      8,
+      12,
+      16
+    ],
+    "warmup": 10,
+    "iterations": 20,
+    "rounds": 15,
+    "seed": 20261130
+  },
+  "byte_convention": "2 * B * S * HKV * HD * 2 (K and V, fp16)",
+  "kv_bytes": 2147483648,
+  "arms": {
+    "v3@s1": {
+      "decode_ms": 1.803366470336914,
+      "combine_ms": 0.018636800348758698,
+      "decode_plus_combine_ms": 1.8221439361572265,
+      "decode_gbps": 1190.8193278090594,
+      "combined_gbps": 1178.5477565119759,
+      "combine_share": 0.010227951798397661
+    },
+    "v3@s2": {
+      "decode_ms": 1.6222976684570312,
+      "combine_ms": 0.020300799608230592,
+      "decode_plus_combine_ms": 1.6436223983764648,
+      "decode_gbps": 1323.7297259031839,
+      "combined_gbps": 1306.5553560971416,
+      "combine_share": 0.012351255147339979
+    },
+    "v3@s4": {
+      "decode_ms": 1.4786175727844237,
+      "combine_ms": 0.023923200368881226,
+      "decode_plus_combine_ms": 1.5033599853515625,
+      "decode_gbps": 1452.3590734526554,
+      "combined_gbps": 1428.4560377585203,
+      "combine_share": 0.015913154934269955
+    },
+    "v3@s8": {
+      "decode_ms": 1.4782976150512694,
+      "combine_ms": 0.03091199994087219,
+      "decode_plus_combine_ms": 1.509183979034424,
+      "decode_gbps": 1452.6734171356438,
+      "combined_gbps": 1422.9435760204399,
+      "combine_share": 0.020482592162586893
+    },
+    "v3@s12": {
+      "decode_ms": 1.4577024459838868,
+      "combine_ms": 0.04183039963245392,
+      "decode_plus_combine_ms": 1.4990592002868652,
+      "decode_gbps": 1473.19753349974,
+      "combined_gbps": 1432.5542630931786,
+      "combine_share": 0.027904434744437785
+    },
+    "v3@s16": {
+      "decode_ms": 1.4730239868164063,
+      "combine_ms": 0.0433023989200592,
+      "decode_plus_combine_ms": 1.5157759666442872,
+      "decode_gbps": 1457.8741875353157,
+      "combined_gbps": 1416.755309001385,
+      "combine_share": 0.02856780940782731
+    }
+  },
+  "status": "complete",
+  "finished_unix": 1795748733.0061898
+}

@@ -204,7 +204,19 @@ measurement.  And the split merge, at 6.5 %, was the only block big enough to
 matter: it moved a few megabytes at 100 GB/s while the decode kernel reads
 1360 GB/s, because every output element recomputed the split weights on its
 own.  Giving every group one warp and computing the weights once took the
-merge from 6.5 % to 1.7 % and the champion from 1360 to 1368 GB/s.
+merge from 6.5 % to 3.5 % of the arm and the champion from 1360 to 1368 GB/s.
+
+Measured on its own, the new merge is 18.6 us at split 1 and 43.3 us at split
+16 (`docs/results/split_parts_v3.json`), which is 1.0 % to 2.9 % of the arm.
+The interleaved harness measures more, because the merge runs right after a
+decode that filled the L2 with dirty scratch lines; the difference between the
+two numbers is the price of the interleaving, not of the kernel.
+
+| split | decode alone | merge | together |
+| --- | --- | --- | --- |
+| 1 | 1190.8 GB/s | 18.6 us | 1178.5 GB/s |
+| 4 | 1452.4 GB/s | 23.9 us | 1428.5 GB/s |
+| 12 | 1473.2 GB/s | 41.8 us | 1432.6 GB/s |
 
 ---
 

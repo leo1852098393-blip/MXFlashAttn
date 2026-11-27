@@ -513,6 +513,13 @@ the vendor's 1373.5**, 0.4 % apart.  The error against the vendor is unchanged
 at 3.05e-05, and at the six tail lengths (1, 17, 33, 4097, 8001, 8191) the
 new merge reports the error of the old one, element for element.
 
+Measured on its own, the new merge costs 18.6 us at split 1 and 43.3 us at
+split 16 (`docs/results/split_parts_v3.json`) - 1.0 % to 2.9 % of the arm.
+The interleaved harness measures 6-7 % for the merge before the change and
+3.5 % after, because the merge runs right after a decode that left the L2
+full of dirty scratch lines; the gap between the two numbers is the price of
+the interleaving, not of the kernel.
+
 A first version of the merge reduced the split maxima with a warp shuffle and
 then used the reduced value as the per-split maximum, so every weight became
 one and the merge was wrong.  The element-wise comparison against v1 is what
