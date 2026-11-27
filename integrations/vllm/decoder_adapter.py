@@ -207,6 +207,11 @@ def _graph_class(query, key_cache):
 
 def _graph_mma_selection(query, key_cache):
     """The capture-time decision: host-side, no device synchronisation."""
+    override = int(os.getenv("MXFA_GRAPH_SPLITS", "0") or 0)
+    if override > 0:
+        # An explicit override of the split count, for the measurements that
+        # compare split counts inside a captured graph.
+        return override, "graph_splits_override"
     if _load_graph_profile() is None:
         if _GRAPH_PROFILE_ERROR:
             return None, f"graph_profile_error:{_GRAPH_PROFILE_ERROR}"
@@ -231,9 +236,13 @@ def _warm_graph_scratch(query, key_cache):
     both a synchronisation and an allocation.
     """
     entry = _graph_class(query, key_cache)
-    if not entry:
-        return
-    splits = entry.get("splits")
+    override = int(os.getenv("MXFA_GRAPH_SPLITS", "0") or 0)
+    if override > 0:
+        splits = override
+    else:
+        if not entry:
+            return
+        splits = entry.get("splits")
     if not splits:
         return
     kv_heads = int(key_cache.shape[2])
@@ -400,6 +409,30 @@ def _mma_split_scratch(splits, batch, kv_heads, gqa, head_dim, device):
         cached = (o_scratch, lse_scratch)
         _MMA_SPLIT_SCRATCH[key] = cached
     return cached[0].data_ptr(), cached[1].data_ptr()
+
+
+def _null_attention(query, batch: int, heads: int, head_dim: int):
+    """An attention call that computes nothing.
+
+    The end to end record and the operator level record of this project
+    disagreed about the cost of the decode operator, and the difference was
+    about 4 us per layer.  A differential measurement settles it: with the
+    operator removed from the graph, the step time that is left is the model
+    without the attention, and the difference between that and a step that
+    runs an operator is the price of the operator in the conditions a worker
+    really runs in.  The output is zeros, so the generated text is garbage;
+    the step count, the KV length and the memory traffic of everything else
+    are the ones of a real request.
+    """
+    out = torch.zeros((batch, heads * head_dim), dtype=query.dtype,
+                      device=query.device)
+    try:
+        from mxflashattn.dispatch import set_last_dispatch_info
+
+        set_last_dispatch_info("null_attention", "null_attention")
+    except Exception:
+        pass
+    return out
 
 
 def _try_mma_split_decode(
@@ -900,6 +933,9 @@ def decode_forward(
         if block_table_raw.device == query.device and block_table_raw.dtype == torch.int32
         else block_table_raw.to(device=query.device, dtype=torch.int32)
     )
+    if os.getenv("MXFA_NULL_ATTN") == "1":
+        return _null_attention(query, layout.num_actual_tokens,
+                               query.shape[1], query.shape[2]), layout
     result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
         softmax_scale=softmax_scale,
@@ -914,6 +950,23 @@ def decode_forward(
             q, key_cache, value_cache, cache_seqlens=cache_seqlens,
             block_table=block_table, softmax_scale=softmax_scale, causal=causal,
         )
+    if os.getenv("MXFA_OPBENCH") and not _cuda_graph_capturing():
+        # A diagnostic: compare every candidate operator on the tensors of the
+        # live request.  It runs once and it never runs inside a capture.
+        try:
+            from integrations.vllm.opbench import maybe_run_opbench
+
+            bench_splits = (
+                int(os.getenv("MXFA_OPBENCH_SPLITS", "0") or 0)
+                or _mma_split_count(batch, kv_heads, cache_seqlens)
+            )
+            maybe_run_opbench(
+                q, key_cache, value_cache, block_table, cache_seqlens,
+                softmax_scale=softmax_scale, causal=causal,
+                splits=bench_splits,
+            )
+        except Exception:
+            pass
     return result.reshape(layout.num_actual_tokens, -1), layout
 
 
@@ -963,6 +1016,9 @@ def _decode_forward_graph(
         raise DecoderAdapterBlocked("decode_metadata_batch_mismatch")
     cache_seqlens = cache_seqlens.contiguous()
     block_table = block_table.contiguous()
+    if os.getenv("MXFA_NULL_ATTN") == "1":
+        return _null_attention(query, q.shape[0] * q.shape[1], q.shape[2],
+                               q.shape[3]), None
     result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
         softmax_scale=softmax_scale,

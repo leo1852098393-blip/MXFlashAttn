@@ -1672,6 +1672,18 @@ __global__ void mma_combine_kernel(const float *__restrict__ op,
 #define MXFA_COMBINE_V3_WIDE 0
 #endif
 
+#ifndef MXFA_COMBINE_V5
+#define MXFA_COMBINE_V5 0
+#endif
+
+#ifndef MXFA_COMBINE_V5_CHUNK
+#define MXFA_COMBINE_V5_CHUNK 8
+#endif
+
+#ifndef MXFA_COMBINE_WARPS
+#define MXFA_COMBINE_WARPS 4
+#endif
+
 #ifndef MXFA_CLAMP_PAGE
 #define MXFA_CLAMP_PAGE 0
 #endif
@@ -1753,6 +1765,93 @@ __global__ void mma_combine_v3_kernel(const float *__restrict__ op,
       for (int sp = 0; sp < ns; ++sp) {
         const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
         acc += op[(slot * GQ + (size_t)q) * D + d] * s_w[warp][sp];
+      }
+    }
+    out[obase + d] = fast_f2h(acc * inv_l);
+  }
+}
+
+/*
+ * Combine v5: the arithmetic of v3 with the split partials read in chunks.
+ *
+ * v3 walks the split dimension one load at a time.  The compiler keeps that
+ * chain serial, because unrolling all of it would need one register per
+ * split, so the merge pays one memory latency per split.  In the serving
+ * regime that is invisible: the merge has one warp per (batch, kv head,
+ * query head) group and a batch of 64 gives it 2048 warps.  In the single
+ * request regime the same kernel has 32 warps for Qwen3-4B, and there the
+ * chain is the whole cost - the merge alone took 39 us at 32 splits and
+ * 44 us at 64, against a decode of 79 and 68 us.
+ *
+ * v5 reads CHUNK splits at a time, so the chain is ns / CHUNK rounds long
+ * and several loads are in flight.  The accumulation order over the splits
+ * is unchanged, so the result is bit for bit v3's.
+ */
+template <int STATIC_SPLITS, int CHUNK>
+__global__ void mma_combine_v5_kernel(const float *__restrict__ op,
+                                      const float *__restrict__ lp,
+                                      uint16_t *__restrict__ out,
+                                      int B, int Hkv, int GQ, int D,
+                                      int num_splits) {
+  __shared__ float s_m[8][64];      /* the split maxima, per warp */
+  __shared__ float s_l[8][64];      /* the split sums, per warp */
+  __shared__ float s_w[8][64];      /* the split weights, per warp */
+  const int lane = threadIdx.x & 63;
+  const int warp = threadIdx.x >> 6;
+  const int group = blockIdx.x * (int)(blockDim.x >> 6) + warp;
+  if (group >= B * Hkv * GQ) return;
+  const int q = group % GQ;
+  const int kvh = (group / GQ) % Hkv;
+  const int b = group / (GQ * Hkv);
+
+  const int ns = (STATIC_SPLITS > 0) ? STATIC_SPLITS : num_splits;
+  const size_t lse_row = (size_t)q * 4;
+  if (lane < ns) {
+    const size_t slot = ((size_t)lane * B + b) * Hkv + kvh;
+    s_m[warp][lane] = lp[slot * GQ * 4 + lse_row + 0];
+    s_l[warp][lane] = lp[slot * GQ * 4 + lse_row + 1];
+  }
+  __syncwarp();
+
+  float m_all = -3.0e38f;
+  for (int sp = 0; sp < ns; ++sp) m_all = fmaxf(m_all, s_m[warp][sp]);
+  if (lane < ns) {
+    s_w[warp][lane] = fa_exp2(s_m[warp][lane] - m_all);
+  }
+  __syncwarp();
+
+  float l_all = 0.f;
+  for (int sp = 0; sp < ns; ++sp) l_all += s_l[warp][sp] * s_w[warp][sp];
+  const float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
+
+  const size_t obase = (size_t)group * D;
+  /* The head dimension, exactly like v3: every lane owns the elements of its
+   * own lane index in steps of 64.  The split dimension is read in chunks, so
+   * that several loads are in flight at the same time; the accumulation order
+   * over the splits is unchanged, so the result is bit for bit v3's. */
+  for (int d = lane; d < D; d += 64) {
+    float acc = 0.f;
+    for (int sp0 = 0; sp0 < ns; sp0 += CHUNK) {
+      float v[CHUNK];
+      if constexpr (STATIC_SPLITS > 0 && (STATIC_SPLITS % CHUNK) == 0) {
+        /* the split count is a compile time constant, so the loads carry no
+         * condition and the compiler can issue all of them at once */
+#pragma unroll
+        for (int c = 0; c < CHUNK; ++c) {
+          const size_t slot = ((size_t)(sp0 + c) * B + b) * Hkv + kvh;
+          v[c] = op[(slot * GQ + (size_t)q) * D + d];
+        }
+      } else {
+        const int n = min(CHUNK, ns - sp0);
+#pragma unroll
+        for (int c = 0; c < CHUNK; ++c) {
+          const size_t slot = ((size_t)(sp0 + c) * B + b) * Hkv + kvh;
+          v[c] = (c < n) ? op[(slot * GQ + (size_t)q) * D + d] : 0.f;
+        }
+      }
+#pragma unroll
+      for (int c = 0; c < CHUNK; ++c) {
+        acc += v[c] * s_w[warp][sp0 + c];
       }
     }
     out[obase + d] = fast_f2h(acc * inv_l);
@@ -1849,13 +1948,37 @@ __global__ void mma_combine_shared_kernel(const float *__restrict__ op,
 extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
                                 void *O, int B, int Hkv, int GQ, int D,
                                 int num_splits, void *stream) {
+#if MXFA_COMBINE_V5
+  /* The chunked merge: the same arithmetic as v3, but the split partials are
+   * read CHUNK at a time so that the load chain is shorter. */
+  {
+    const int groups = B * Hkv * GQ;
+    const int threads = 64 * MXFA_COMBINE_WARPS;
+    const int blocks = (groups + MXFA_COMBINE_WARPS - 1) / MXFA_COMBINE_WARPS;
+#define LAUNCH_COMBINE_V5(NS) \
+  mma_combine_v5_kernel<NS, MXFA_COMBINE_V5_CHUNK><<<blocks, threads, 0, (mcStream_t)stream>>>( \
+      (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O, \
+      B, Hkv, GQ, D, num_splits); return;
+    switch (num_splits) {
+      case 1: LAUNCH_COMBINE_V5(1)
+      case 2: LAUNCH_COMBINE_V5(2)
+      case 4: LAUNCH_COMBINE_V5(4)
+      case 8: LAUNCH_COMBINE_V5(8)
+      case 16: LAUNCH_COMBINE_V5(16)
+      case 32: LAUNCH_COMBINE_V5(32)
+      case 64: LAUNCH_COMBINE_V5(64)
+      default: LAUNCH_COMBINE_V5(0)
+    }
+#undef LAUNCH_COMBINE_V5
+  }
+#endif
 #if MXFA_COMBINE_V3
   /* The weights of one group live in the shared memory of its warp, so the
    * kernel needs one warp per group and at most 64 splits. */
   if (num_splits <= 64) {
     const int groups = B * Hkv * GQ;
-    const int threads = 256;             /* four warps per block */
-    const int blocks = (groups + 3) / 4;
+    const int threads = 64 * MXFA_COMBINE_WARPS;
+    const int blocks = (groups + MXFA_COMBINE_WARPS - 1) / MXFA_COMBINE_WARPS;
 #define LAUNCH_COMBINE_V3(NS) \
   mma_combine_v3_kernel<NS><<<blocks, threads, 0, (mcStream_t)stream>>>( \
       (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O, \

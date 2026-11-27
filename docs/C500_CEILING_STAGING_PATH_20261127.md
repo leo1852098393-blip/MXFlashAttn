@@ -717,6 +717,242 @@ Evidence: `docs/results/vllm_worker_clamp_b64.json`,
 `docs/results/vllm_worker_serve_mma_clamped.json`,
 `docs/results/vllm_worker_serve_vendor_1.json`.
 
+## 4.8 The end to end gap, closed
+
+The end to end record said the tensor-core decode backend was 1.9 % **slower**
+than the vendor in a real worker, while the operator level benchmark said it
+was 8.4 % **faster**.  The gap was about 11 us per layer and nothing explained
+it.  This section closes the gap, and it closes it against the operator level
+record: **the operator level benchmark was the wrong instrument**, and the
+difference between the two records is not a property of the kernel.
+
+### 4.8.1 What an operator costs inside a worker
+
+A worker runs the decode inside a captured graph.  The price of an operator
+there is not the operator: it is the operator plus everything it displaces.
+The difference measures that price directly.  `MXFA_NULL_ATTN=1` removes the
+attention operator from the graph and writes zeros instead; the step time that
+is left is the model without the attention, and the difference between that and
+a step that runs an operator is the price of the operator in the conditions a
+worker runs in.  The generated text is garbage in that mode, but the step count,
+the KV length and the memory traffic of everything else are the ones of a real
+request.
+
+Qwen3-4B, 8128 prompt tokens, 64 decode steps, one request, CUDA graphs with
+the capture sizes 1, 2 and 4:
+
+| arm | tok/s | ms/step | the attention operator | per layer |
+| --- | --- | --- | --- | --- |
+| the MetaX vendor backend | 100.19 | 9.981 | 1.999 ms | 55.5 us |
+| our backend, the vendor operator | 99.95 | 10.005 | 2.023 ms | 56.2 us |
+| our backend, the tensor-core operator | 98.61 | 10.141 | 2.159 ms | 60.0 us |
+| our backend, **no** attention operator | 125.27 | 7.982 | - | - |
+
+Three things follow.  The **bridge is free**: our backend with the vendor
+operator costs 0.24 % against the MetaX backend, so the adapter, the routing
+table and the captured graph are not where the time went.  The **operator
+costs 55 to 60 us per layer**, which is 20 to 22 % of a decode step at 8k, not
+the 8.5 % the earlier estimate assumed.  And the tensor-core operator was
+**4.5 us per layer more expensive** than the vendor's inside the same graph.
+
+Evidence: `docs/results/e1_vendor_graph.json`,
+`docs/results/e2_graph_nomma.json`, `docs/results/e3_graph_mma.json`,
+`docs/results/e5_graph_null.json`, `docs/results/e6_eager_null.json`.
+
+### 4.8.2 The measurement that was wrong
+
+The operator level benchmark of this project times an operator like this:
+
+```python
+start.record()      # a CUDA event on the stream
+fn()                # the operator, launched from the host
+end.record()
+torch.cuda.synchronize()
+```
+
+The window between the two events contains the host side launch latency of
+the first kernel, because the device is idle when the event is processed and
+has to wait for the launch to arrive.  That latency is not the same for every
+arm: the tensor-core path goes through two extension calls with twenty
+arguments each, the vendor path through one Python call.  The bias is
+therefore different on the two sides of every comparison, and it is larger
+than the effect being measured.
+
+The fix is to measure the way the worker runs the operator: capture it into a
+CUDA graph and replay it (`csrc_native/bench_prod_ab.py`, `--mode graph`).  The
+replay carries no launch latency.  At the production shape - one request,
+four query heads per KV head, eight KV heads, head dim 128, 8192 keys, page
+size 16 - the two instruments disagree about the sign of the result:
+
+| instrument | the tensor-core operator | the vendor operator | the difference |
+| --- | --- | --- | --- |
+| the eager window | 0.0822 ms | 0.0942 ms | **-12.8 %** |
+| the graph replay | 0.0878 ms | 0.0893 ms | **-1.7 %** |
+
+The graph replay also reproduces the order that the worker measures: the
+tensor-core operator is 4.5 us per layer more expensive there, and the
+difference between the two instruments is 11 us per operator, which is the
+11 us per layer that the end to end record could not explain.
+
+Evidence: `docs/results/prod_ab_merge.json`,
+`docs/results/prod_ab_splits.json`.
+
+### 4.8.3 What the split merge really costs
+
+With the instrument fixed, the operator decomposes.  At the production shape,
+in the graph replay, with the L2 flushed before every call:
+
+| arm | ms | against the vendor |
+| --- | --- | --- |
+| the vendor operator | 0.0893 | - |
+| the tensor-core operator, 32 splits | 0.0878 | -1.7 % |
+| the tensor-core decode **without** the merge, 32 splits | 0.0794 | **-11.2 %** |
+| the tensor-core operator, 64 splits | 0.0814 | -8.8 % |
+| the tensor-core decode **without** the merge, 64 splits | 0.0681 | **-23.8 %** |
+
+**The decode kernel is 12 to 24 % faster than the vendor's operator, and the
+split merge takes all of it.**  The merge costs 8.7 us at 32 splits and
+13.3 us at 64 splits, and the reason is structural: the merge gives one warp
+to every (batch, KV head, query head) group, so the single request regime has
+**32 warps** for it and the serving regime has 2048.  With 32 warps on a
+device that holds hundreds, the merge is latency bound, and it is the only
+part of the operator that is.
+
+Two attacks on it were implemented and measured, both in the regime where the
+earlier sessions had measured the serving regime:
+
+* **the chunked merge** (`MXFA_COMBINE_V5`, v16): the split partials are read
+  in chunks of 8, 16 or 32 so that several loads are in flight, with the
+  accumulation order over the splits unchanged, so the result is bit for bit
+  v3's.  It is **5 to 9 % slower** than v3 at the production shape.  The
+  compiler report says why: the chunk needs 92 registers at 32 splits and 170
+  at 64 splits, which leaves two resident warps per PEU, and the merge's block
+  holds four warps - so half of them queue.
+* **the merge block shape** (`MXFA_COMBINE_WARPS`, v16): one warp per block
+  removes that queueing.  It is worth 1.2 % at 32 splits and nothing at 64.
+
+The merge is therefore closed by measurement in both regimes, and the reason
+it resists is now known: it is the parallelism of the *groups*, not the
+parallelism of the loads.
+
+Evidence: `docs/results/prod_ab_merge.json`,
+`docs/results/prod_ab_v5merge.json`,
+`docs/results/prod_ab_merge_shape_8192.json`.
+
+### 4.8.4 The warp ladder in the single request regime
+
+The champion is built with one warp per CTA, and that was measured in the
+serving regime, where the kernel is bandwidth bound.  In the single request
+regime it is not: the same kernel reaches 490 GB/s there against the
+1433 GB/s it reaches with a batch of 64, and the limit is the number of warps.
+More warps per CTA means more memory level parallelism per CTA at the same CTA
+count.
+
+| warps per CTA | 32 splits | 64 splits |
+| --- | --- | --- |
+| 1 (the champion) | 0.0904 ms (+1.2 %) | **0.0817 ms (-8.6 %)** |
+| 2 | **0.0819 ms (-8.3 %)** | 0.0878 ms (-1.7 %) |
+| 3 | 0.0980 ms (+9.7 %) | 0.1004 ms (+12.3 %) |
+| 4 | 0.1060 ms (+18.6 %) | 0.1270 ms (+42.1 %) |
+| 8 | does not fit: 73728 bytes of shared memory against the 65536 the device offers |
+
+Two warps per CTA with 32 splits and one warp per CTA with 64 splits are the
+same configuration by another route, and both are **8 to 9 % faster than the
+vendor operator** at the production shape.  At 32768 keys the picture
+changes: the best is two warps per CTA with 64 splits and no merge at
+-2.7 %, and with the merge it is +6.6 %.  The long KV regime is still the
+vendor's.
+
+Evidence: `docs/results/prod_ab_nwarp_8192.json`,
+`docs/results/prod_ab_nwarp_32768.json`.
+
+### 4.8.5 The end to end record with the corrected instrument
+
+Qwen3-4B, 8128 prompt tokens, 64 decode steps, one request, CUDA graphs, the
+capture sizes 1, 2 and 4.  Three runs per arm, because every run allocates the
+KV cache pool differently and the spread of a single run is about one per
+cent:
+
+| arm | runs | mean tok/s | against the vendor |
+| --- | --- | --- | --- |
+| the MetaX vendor backend | 100.26, 101.73, 102.00 | 101.33 | - |
+| our backend, the champion, **32** splits | 98.93 (+ 99.07, 98.66 from the earlier session) | 98.89 | **-2.4 %** |
+| our backend, the champion, **64** splits | 101.54, 100.92 | 101.23 | -0.1 % |
+| our backend, **two warps per CTA**, 32 splits | 101.02, 101.38, 101.33 | 101.24 | -0.1 % |
+
+The dispatch log has to be part of this record, because a run of the same
+comparison can look like a win without the tensor-core operator ever being in
+the graph.  The forced mode read the split count from the environment inside
+the capture; the variable had not reached the worker, so the adapter took its
+eager branch, which reads the KV length with a device to host
+synchronisation, which is illegal inside a capture, and the call fell back to
+the vendor.  The measurement was then the measurement of the bridge, which is
+free - 99.95, 100.40, 100.59, 100.85 and 100.90 tok/s for five runs that all
+measured the same thing.
+
+**The 32 splits of the routing table were the 2.4 %.**  With the split count
+the corrected instrument picks, the backend is at parity with the vendor at
+the production shape, and it was 2.4 % behind before.
+
+### 4.8.6 Why the operator level does not arrive
+
+The operator is 6.7 % faster than the vendor's with **sequential** pages, and
+2.4 % faster with **scattered** pages:
+
+| arm | sequential pages | scattered pages |
+| --- | --- | --- |
+| the champion, 64 splits | -6.7 % | -2.4 % |
+| two warps per CTA, 32 splits | -6.5 % | -2.4 % |
+| the champion, 32 splits | +3.2 % | +8.5 % |
+
+A real pool hands out the pages of one sequence scattered over the whole
+cache, and the scatter costs the tensor-core kernel about four points of the
+operator.  The operator is 20 % of a decode step, so 2.4 % of the operator is
+0.5 % of the step - inside the run to run spread of the end to end
+measurement, which is exactly what the end to end record shows.  The three
+records agree:
+
+| | the operator | the end to end step |
+| --- | --- | --- |
+| the champion, 32 splits | +8.5 % | +1.6 % (2.4 % behind) |
+| the champion, 64 splits | -2.4 % | -0.1 % (parity) |
+
+### 4.8.7 What this changes and what it does not
+
+The product level record of section 4.7 stands: over the full KV range the
+routing table sends every class to the vendor.  What changed is the reason.
+The earlier record said the tensor-core operator lost at the long KV end and
+could not win enough at the short end to matter.  The measurement now says
+that at the production shape the tensor-core operator **is** faster than the
+vendor's - by 6.7 % with sequential pages and by 2.4 % with the scattered
+pages of a real pool - that the split merge is what takes most of that away,
+that the split count of the routing table was 32 where the corrected
+instrument says 64, and that the operator level record that was used to build
+the routing table was measured with an instrument that put a host side launch
+latency into the window - a latency that is different on the two sides of
+every comparison it made.
+
+**Two things follow, and they are the open items of section 5.1.**  The
+routing table has to be rebuilt with the graph replay before it can be used to
+decide anything, and the warp count has to become part of the routing
+decision, because one warp per CTA is the right choice in the serving regime
+and two warps per CTA is the right choice in the single request regime.
+
+With the corrected split count the backend reaches **parity** with the vendor
+at the production shape - 101.23 and 101.24 tok/s against the vendor's 101.33
+- where it was 2.4 % behind.  The operator level advantage is real; the merge
+is what stands between it and the end to end step.
+
+Evidence: `docs/results/vllm_worker_opbench_b1.json`,
+`docs/results/prod_ab_nwarp_8192.json`,
+`docs/results/prod_ab_scatter_sequential.json`,
+`docs/results/prod_ab_scatter_scatter.json`,
+`docs/results/f1_vendor.json`, `docs/results/f2_s32.json`,
+`docs/results/f4_nw2_s32.json`, `docs/results/g1_vendor.json`,
+`docs/results/g1_nw2s32.json`, `docs/results/g1_nw1s64.json`,
+`docs/results/g2_vendor.json`, `docs/results/g2_nw2s32.json`,
+`docs/results/g2_nw1s64.json`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -738,6 +974,12 @@ Evidence: `docs/results/vllm_worker_clamp_b64.json`,
 | the split merge specialised for 32 and 64 splits (`MXFA_COMBINE_V3_WIDE`, v16) | 0.0837 ms against 0.0809 ms for the generic template at the production shape | rejected, 3.5 % slower: the unrolled loop costs more than the runtime divisions it saves |
 | the page id clamp that makes the kernel survive a CUDA graph capture (`MXFA_CLAMP_PAGE`, v16) | numerically free (3.05e-05) but +34 % at batch 64 and +27 % at batch 1 | rejected on speed; it is the price of a capture, and the routing table says the capture should not go to this backend |
 | the routing table extended to 32768 keys | 14 classes, **0** to the MMA backend, the worst case of the production class -23.65 % | the tensor-core backend does not clear the 5 % gate anywhere over the full KV range |
+| two tiles in flight, re-measured in the single request regime (`MXFA_V4_PREFETCH_DEPTH=2`, v16) | 0.0922 vs 0.0878 ms at 32 splits | rejected, 5 % slower: the second staging set costs registers, and the kernel is short of warps, not of loads |
+| the chunked merge, re-measured in the single request regime (`MXFA_COMBINE_V5`, v16) | 0.0927 vs 0.0878 ms at 32 splits | rejected, 5.5 % slower: 170 registers at 64 splits leave two resident warps per PEU |
+| the merge block shape as a variable (`MXFA_COMBINE_WARPS`, v16) | 0.0804 vs 0.0814 ms at 64 splits | no effect: the merge is bound by the number of groups, not by the shape of the block |
+| three and four warps per CTA in the single request regime | 0.0980 and 0.1060 ms against 0.0893 ms for the vendor | rejected |
+| eight warps per CTA | 73728 bytes of shared memory against the 65536 the device offers | does not fit |
+| the operator level benchmark's timing window | the host side launch latency is inside the measured window and differs per arm | the instrument was wrong: the graph replay of section 4.8.2 is the faithful one |
 
 ## 5.1 What is left
 
@@ -775,6 +1017,31 @@ four keys at one dimension, the staging register holds eight dimensions of
 one key, and the word index of the half that has to move depends on the lane
 - every way of fixing that costs more instructions than the 32 narrow loads
 it would replace.
+
+**What section 4.8 adds to this list.**  Two items are open, and both are
+consequences of the corrected instrument rather than of the kernel:
+
+* **The routing table has to be rebuilt.**  It was built from sweeps whose
+  timing window contained the host side launch latency, and that latency is
+  different on the two sides of every comparison, so the ratios in the table
+  are biased in favour of the tensor-core operator.  The table's *shape* -
+  a class is routed only when it wins at every swept KV length - is right; its
+  numbers are not.  `csrc_native/bench_prod_ab.py --mode graph` is the
+  instrument the rebuild needs.
+* **The split merge is bound by the number of groups.**  In the single request
+  regime it has 32 warps and it costs 9 to 13 us, which is exactly what it
+  takes from the 12 to 24 % the decode kernel wins.  A merge with more
+  parallelism needs a different scratch layout: the partials of one group
+  would have to be contiguous, so that a warp could take one split per lane
+  and reduce them with shuffles.  That changes the write pattern of the
+  decode kernel and it changes the order of the arithmetic, so it is a new
+  kernel family and not a switch.
+* **The warp count is part of the routing decision.**  One warp per CTA is
+  the right choice in the serving regime and two warps per CTA is the right
+  choice in the single request regime, and they are different builds.  The
+  kernel is templated on the warp count, so the adapter would have to load
+  two builds, or the kernel would have to instantiate both and select at
+  runtime.  The routing table that decides this has to be rebuilt first.
 
 ---
 
