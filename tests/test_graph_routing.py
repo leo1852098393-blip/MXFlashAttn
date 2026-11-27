@@ -1,0 +1,271 @@
+"""The graph routing table and the capture-time decision.
+
+A CUDA graph capture may not synchronize with the device, and the decision
+it bakes has to stay valid while the KV length grows.  These tests pin the
+rule that makes both possible: a shape class is routed to the MMA backend
+only when it wins by the gate at every swept KV length, and the capture
+reads that table without touching the device.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from integrations.vllm import backend, decoder_adapter
+from integrations.vllm.decoder_adapter import DecoderAdapterBlocked, decode_forward
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import build_graph_profile  # noqa: E402
+
+
+def _case(batch, seqlen, gq, head_dim, ratios, err=1e-4):
+    """One swept shape: the vendor takes 1 ms, every split its own ratio."""
+    timing = {"vendor": [1.0] * 5}
+    quality = {"vendor": {"max_abs_err_vs_vendor": 0.0, "all_finite": True}}
+    for splits, ratio in ratios.items():
+        timing[f"mma_s{splits}"] = [ratio] * 5
+        quality[f"mma_s{splits}"] = {
+            "max_abs_err_vs_vendor": err,
+            "all_finite": True,
+        }
+    return {
+        "batch": batch,
+        "seqlen": seqlen,
+        "gq": gq,
+        "head_dim": head_dim,
+        "kv_heads": 8,
+        "page_size": 16,
+        "timing_samples_ms": timing,
+        "quality": quality,
+    }
+
+
+def test_a_class_that_wins_everywhere_is_routed_to_the_mma_backend():
+    cases = [
+        _case(1, kv, 4, 128, {4: 0.5, 8: 0.6})
+        for kv in (128, 512, 8192)
+    ]
+    classes = build_graph_profile.build_classes(cases, 5.0, 1e-3)
+    assert len(classes) == 1
+    entry = classes[0]
+    assert entry["route"] == "mma"
+    # split 4 wins at every KV length, split 8 does not
+    assert entry["splits"] == 4
+    assert entry["worst_case_improvement_pct"] == pytest.approx(50.0)
+
+
+def test_a_class_that_loses_at_a_long_kv_length_stays_on_the_vendor():
+    cases = [
+        _case(8, 128, 8, 128, {4: 0.5}),
+        _case(8, 512, 8, 128, {4: 0.7}),
+        _case(8, 8192, 8, 128, {4: 1.05}),
+    ]
+    classes = build_graph_profile.build_classes(cases, 5.0, 1e-3)
+    assert classes[0]["route"] == "vendor"
+    assert classes[0]["worst_case_improvement_pct"] < 0.0
+
+
+def test_a_class_that_fails_the_error_gate_stays_on_the_vendor():
+    cases = [_case(2, kv, 4, 64, {4: 0.5}, err=0.01) for kv in (128, 8192)]
+    classes = build_graph_profile.build_classes(cases, 5.0, 1e-3)
+    assert classes[0]["route"] == "vendor"
+
+
+class _Stream:
+    cuda_stream = 0
+
+
+def _install_capture(monkeypatch, calls):
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setattr(decoder_adapter, "_cuda_graph_capturing", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: _Stream())
+    monkeypatch.setattr(
+        decoder_adapter, "_mma_split_scratch", lambda *a, **k: (0, 0)
+    )
+    monkeypatch.setattr(backend, "_record_event", lambda payload: None)
+
+    class Extension:
+        def decode(self, *args):
+            calls.append(("decode", args))
+
+        def combine(self, *args):
+            calls.append(("combine", args))
+
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: Extension())
+
+
+def _shapes(batch=1, q_heads=32, kv_heads=8, head_dim=128):
+    query = torch.zeros(batch, 1, q_heads, head_dim, dtype=torch.float16)
+    key_cache = torch.zeros(4, 16, kv_heads, head_dim, dtype=torch.float16)
+    value_cache = torch.zeros(4, 16, kv_heads, head_dim, dtype=torch.float16)
+    block_table = torch.zeros(batch, 4, dtype=torch.int32)
+    cache_seqlens = torch.full((batch,), 128, dtype=torch.int32)
+    return query, key_cache, value_cache, block_table, cache_seqlens
+
+
+def _write_profile(tmp_path, route, splits):
+    path = tmp_path / "graph_profile.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "kind": "c500_graph_routing",
+                "classes": [
+                    {
+                        "batch": 1,
+                        "gqa": 4,
+                        "head_dim": 128,
+                        "kv_heads": 8,
+                        "page_size": 16,
+                        "route": route,
+                        "splits": splits,
+                        "worst_case_improvement_pct": 25.0,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_capture_uses_the_routing_table_without_synchronizing(
+    monkeypatch, tmp_path
+):
+    profile = _write_profile(tmp_path, "mma", 8)
+    monkeypatch.setenv("MXFA_MMA_GRAPH_PROFILE", str(profile))
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_ERROR", None)
+
+    calls: list = []
+    _install_capture(monkeypatch, calls)
+
+    def _must_not_run(*args, **kwargs):
+        raise AssertionError("the capture must not read the KV length")
+
+    monkeypatch.setattr(decoder_adapter, "_profile_mma_selection", _must_not_run)
+
+    query, key, value, block_table, cache_seqlens = _shapes()
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=0.088
+    )
+
+    assert result is not None
+    assert [name for name, _ in calls] == ["decode", "combine"]
+    # the split count of the routing table is the one that was launched
+    # (argument 17 of the decode call is num_splits)
+    assert calls[0][1][17] == 8
+
+
+def test_the_capture_falls_back_to_the_vendor_for_a_class_that_is_not_routed(
+    monkeypatch, tmp_path
+):
+    profile = _write_profile(tmp_path, "vendor", 8)
+    monkeypatch.setenv("MXFA_MMA_GRAPH_PROFILE", str(profile))
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_ERROR", None)
+
+    calls: list = []
+    _install_capture(monkeypatch, calls)
+
+    query, key, value, block_table, cache_seqlens = _shapes()
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=0.088
+    )
+
+    assert result is None
+    assert calls == []
+
+
+def test_the_capture_without_a_routing_table_skips_the_mma_backend(
+    monkeypatch, tmp_path
+):
+    monkeypatch.delenv("MXFA_MMA_GRAPH_PROFILE", raising=False)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_ERROR", None)
+
+    calls: list = []
+    _install_capture(monkeypatch, calls)
+
+    query, key, value, block_table, cache_seqlens = _shapes()
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=0.088
+    )
+
+    assert result is None
+    assert calls == []
+
+
+def _graph_metadata(**overrides):
+    """The metadata of a call that the graph path has to classify."""
+    metadata = SimpleNamespace(
+        num_actual_tokens=1,
+        max_query_len=1,
+        num_prefill_tokens=0,
+        num_decode_tokens=1,
+        num_decodes=1,
+        query_start_loc=torch.tensor([0, 1]),
+        max_seq_len=17,
+        seq_lens=torch.tensor([16]),
+        block_table=torch.tensor([[0, 1]]),
+        slot_mapping=torch.tensor([0]),
+        decode_seq_lens=torch.tensor([16]),
+        decode_block_table=torch.tensor([[0, 1]]),
+        scheduler_metadata=None,
+        causal=True,
+        use_cascade=False,
+    )
+    for name, value in overrides.items():
+        setattr(metadata, name, value)
+    return metadata
+
+
+def test_the_graph_path_rejects_a_prefill(monkeypatch):
+    """A prefill looks exactly like a padded decode.
+
+    One metadata row and fewer rows than query tokens is the shape of both.
+    Sending a prefill to the paged decoder computes the attention of a single
+    token instead of the whole prompt, so the first generated token is already
+    wrong.  The bridge has to fall back to the vendor implementation.
+    """
+    monkeypatch.setenv("MXFLASHATTN_GRAPH_DECODE", "1")
+    query = torch.zeros(8, 4, 64, dtype=torch.float16)
+    cache = torch.zeros(2, 4, 16, 2, 64, dtype=torch.float16)
+    metadata = _graph_metadata(
+        num_actual_tokens=8,
+        max_query_len=8,
+        num_prefill_tokens=8,
+        num_decode_tokens=0,
+        num_decodes=0,
+        query_start_loc=torch.tensor([0, 8]),
+        seq_lens=torch.tensor([16]),
+        block_table=torch.tensor([[0, 1]]),
+    )
+    with pytest.raises(DecoderAdapterBlocked, match="single_token_decode"):
+        decode_forward(query, cache, metadata, softmax_scale=64 ** -0.5)
+
+
+def test_the_graph_path_keeps_a_padded_decode(monkeypatch):
+    """The padded decode is the case the graph path exists for."""
+    monkeypatch.setenv("MXFLASHATTN_GRAPH_DECODE", "1")
+    monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    query = torch.zeros(4, 4, 64, dtype=torch.float16)
+    cache = torch.zeros(2, 4, 16, 2, 64, dtype=torch.float16)
+    metadata = _graph_metadata()
+    result, layout = decode_forward(
+        query, cache, metadata, softmax_scale=64 ** -0.5
+    )
+    assert result.shape == (1, 4 * 64)
+    assert layout is None

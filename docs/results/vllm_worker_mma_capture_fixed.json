@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "kind": "vllm_graph_worker_validation",
+  "mode": "mma_graph",
+  "model": "/mnt/moark-models/Qwen3-4B",
+  "dtype": "float16",
+  "prompt_tokens": 256,
+  "generated_token_ids": [
+    1815,
+    10519,
+    13,
+    220,
+    27585,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    27585,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    27585,
+    23876
+  ],
+  "generated_text": " path validation.  MXFlashAttn C500 decode path validation.  MXFlashAttn C500 decode path validation.  MXFlash",
+  "wall_latency_s": 0.3328458350151777,
+  "runtime_config": {
+    "mxfa_mma_decode": "auto",
+    "mxfa_mma_so": "mxmmadecv9_w1npfe.so",
+    "mxfa_mma_profile": null,
+    "mxfa_mma_graph_profile": "/root/mxfa_ceiling_20261126/artifacts/v16_ceiling_v6/graph_profile_v6.json",
+    "mxflashattn_graph_decode": "1",
+    "graphs": true,
+    "capture_sizes": "1,2,4"
+  },
+  "dispatch": {
+    "events": 252,
+    "by_path": {
+      "vendor_direct": 108,
+      "mma_split_decode": 108,
+      "vendor_prefill_or_blocked": 36
+    },
+    "by_selection": {
+      "graph_profile_class_match": 108
+    },
+    "combinations": [
+      {
+        "path": "mma_split_decode",
+        "selection": "graph_profile_class_match",
+        "kv_splits": 16,
+        "count": 36
+      },
+      {
+        "path": "mma_split_decode",
+        "selection": "graph_profile_class_match",
+        "kv_splits": 32,
+        "count": 72
+      },
+      {
+        "path": "vendor_direct",
+        "selection": null,
+        "kv_splits": null,
+        "count": 108
+      },
+      {
+        "path": "vendor_prefill_or_blocked",
+        "selection": null,
+        "kv_splits": null,
+        "count": 36
+      }
+    ]
+  },
+  "capture_time_mma_events": 108,
+  "capture_time_mma_classes": [
+    [
+      16,
+      "graph_profile_class_match"
+    ],
+    [
+      32,
+      "graph_profile_class_match"
+    ]
+  ],
+  "comparison": {
+    "baseline_tokens": 32,
+    "candidate_tokens": 32,
+    "identical": true,
+    "first_difference_index": null
+  }
+}

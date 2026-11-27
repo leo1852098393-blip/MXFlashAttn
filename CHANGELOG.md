@@ -737,6 +737,81 @@ Evidence: `docs/results/ab_round31_occupancy.json`,
 `docs/results/ab_round34_probes.json`,
 `docs/results/ab_round35_swizzle.json`.
 
+### Ceiling session eight (2026-11-27): the capture path, and a defect the operator level could not see
+
+The ceiling work of the previous sessions is operator level. On a real vLLM
+0.17 worker the decode phase runs inside a **captured CUDA graph**, and there
+the advantage measured so far never reached the server: the dispatch profile
+selects the backend by an *exact* shape match, an exact match needs the KV
+length, and the KV length is a device value. Reading it is a device-to-host
+synchronisation, which is illegal during a capture, and the decision would be
+baked at capture time while the KV length keeps growing anyway. The capture
+therefore always fell back to the vendor.
+
+**The routing table.** `scripts/build_graph_profile.py` turns the sweep into a
+host-side table whose key is the shape class (batch, gqa, head_dim). A class is
+routed to the tensor-core backend only when the chosen split count wins by the
+routing gate at **every** swept KV length of that class, so the baked decision
+cannot fall out of the gate while the KV length grows. For the champion
+(`docs/results/graph_profile_v6.json`, bound to the champion's sha256) the
+table has 28 classes: **19 go to the tensor-core backend, 9 stay on the
+vendor**. The decision during a capture reads that table and touches nothing
+else on the device.
+
+**The real worker confirms that the capture takes it.** A Qwen3-4B run with
+`cudagraph_capture_sizes=[1,2,4]` recorded **108 `mma_split_decode` events,
+all of them `graph_profile_class_match`** - 36 layers x 3 capture sizes - and
+the split counts were the ones in the table (32 for the one and the two
+request captures, 16 for the four request capture).
+
+**The validation found a defect that the operator level could not see.** The
+first captured run was wrong: the generated text differed from the vendor
+baseline in the very first token. The bisect located it. The defect was
+neither the tensor-core kernel nor the split merge - the same kernel is
+correct in eager mode on the same worker, with a maximum absolute error of
+1.5e-05 against the reference - it was the capture path of the bridge: the
+bridge classified a call as a padded decode when it had one metadata row and
+fewer rows than query tokens, and a prefill has exactly that shape. The
+prefill was therefore sent to the paged decoder, which computed the
+attention of a single token instead of the whole prompt.
+
+The fix rejects a call that carries prefill tokens before the padded-decode
+heuristic runs, and the bridge falls back to the vendor implementation for it.
+After the fix the same run reproduces the vendor baseline **token for token**,
+with and without the tensor-core backend in the capture, at a 256 token and at
+an 8128 token prompt.
+
+Evidence: `docs/results/vllm_worker_mma_capture_fixed.json`,
+`docs/results/vllm_worker_graph_path_fixed.json`,
+`docs/results/vllm_worker_mma_capture_prefill_bug.json`,
+`docs/results/vllm_worker_nomma_capture_prefill_bug.json`,
+`docs/results/vllm_worker_vendor_eager.json`,
+`docs/results/graph_profile_v6.json`.
+
+**What the operator level is worth end to end.** The same worker, the same
+model, an 8128 token prompt and 64 decode tokens, the decode throughput
+measured on a prefix-cache hit:
+
+| run | decode tokens per second | identical to the vendor |
+| --- | --- | --- |
+| vendor, captured (twice) | 101.45 / 100.21 | the baseline |
+| tensor-core backend in the capture (twice) | 99.07 / 98.66 | yes |
+
+The captured tensor-core path is **1.9 % slower** than the vendor, while the
+same shape is 16 % faster at the operator level.  The attention is only 8.5 %
+of a decode step at that context length (1.21 GB of KV per step against a
+9.9 ms step), so the operator win is worth +1.4 %; the missing 3.3 % is about
+9 us per layer, which is the size of the **split merge**.  The merge's work
+grows with the split count and not with the KV length, and the champion's
+merge has no specialised template for 32 splits (`MXFA_COMBINE_V3`
+specialises 1, 2, 4, 8 and 16), so the production split count runs the
+generic loop.  This is the next measurement.
+
+Evidence: `docs/results/vllm_worker_tp_vendor_1.json`,
+`docs/results/vllm_worker_tp_vendor_2.json`,
+`docs/results/vllm_worker_tp_mma_1.json`,
+`docs/results/vllm_worker_tp_mma_2.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results

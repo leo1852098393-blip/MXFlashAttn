@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "kind": "vllm_graph_worker_validation",
+  "mode": "mma_graph",
+  "model": "/mnt/moark-models/Qwen3-4B",
+  "dtype": "float16",
+  "prompt_tokens": 256,
+  "generated_token_ids": [
+    99279,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271,
+    29423,
+    271
+  ],
+  "generated_text": "\u5883\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\nMX\n\n",
+  "wall_latency_s": 0.3393687950447202,
+  "runtime_config": {
+    "mxfa_mma_decode": "off",
+    "mxfa_mma_so": null,
+    "mxfa_mma_profile": null,
+    "mxfa_mma_graph_profile": null,
+    "mxflashattn_graph_decode": "1",
+    "graphs": true,
+    "capture_sizes": "1,2,4"
+  },
+  "dispatch": {
+    "events": 252,
+    "by_path": {
+      "vendor_direct": 252
+    },
+    "by_selection": {},
+    "combinations": [
+      {
+        "path": "vendor_direct",
+        "selection": null,
+        "kv_splits": null,
+        "count": 252
+      }
+    ]
+  },
+  "capture_time_mma_events": 0,
+  "capture_time_mma_classes": [],
+  "comparison": {
+    "baseline_tokens": 32,
+    "candidate_tokens": 32,
+    "identical": false,
+    "first_difference_index": 0
+  }
+}

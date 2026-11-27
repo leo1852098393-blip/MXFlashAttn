@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -141,6 +142,134 @@ def _cuda_graph_capturing() -> bool:
         return bool(torch.cuda.is_current_stream_capturing())
     except (AttributeError, RuntimeError):
         return False
+
+
+_GRAPH_PROFILE = None
+_GRAPH_PROFILE_PATH = None
+_GRAPH_PROFILE_ERROR = None
+
+
+def _load_graph_profile():
+    """The host-side routing table used while a CUDA graph is captured.
+
+    The dispatch profile routes by an exact shape match, and the exact match
+    needs the KV length - a device value, so reading it is a device-to-host
+    synchronisation, which is illegal during a capture.  A captured graph is
+    worse than that: the decision is baked at capture time while the KV
+    length keeps growing, so a decision that depends on the KV length cannot
+    be evaluated at all.
+
+    The table is keyed by the shape class (batch, gqa, head_dim) and keeps a
+    class only when the MMA backend wins by the routing gate at every swept
+    KV length of that class, so the baked decision cannot fall out of the
+    gate while the graph replays.  Nothing in it touches the device.
+    """
+    global _GRAPH_PROFILE, _GRAPH_PROFILE_PATH, _GRAPH_PROFILE_ERROR
+    path = os.getenv("MXFA_MMA_GRAPH_PROFILE", "").strip()
+    if not path:
+        _GRAPH_PROFILE = None
+        _GRAPH_PROFILE_PATH = None
+        _GRAPH_PROFILE_ERROR = None
+        return None
+    if path == _GRAPH_PROFILE_PATH:
+        return _GRAPH_PROFILE
+    _GRAPH_PROFILE_PATH = path
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        table = {}
+        for entry in payload.get("classes", []):
+            key = (
+                int(entry["batch"]),
+                int(entry["gqa"]),
+                int(entry["head_dim"]),
+            )
+            table[key] = entry
+        _GRAPH_PROFILE = table
+        _GRAPH_PROFILE_ERROR = None
+    except Exception as exc:
+        _GRAPH_PROFILE = None
+        _GRAPH_PROFILE_ERROR = f"{type(exc).__name__}:{exc}"
+    return _GRAPH_PROFILE
+
+
+def _graph_class(query, key_cache):
+    """The routing-table entry of a shape, or None."""
+    table = _load_graph_profile()
+    if not table:
+        return None
+    kv_heads = int(key_cache.shape[2])
+    q_heads = int(query.shape[2])
+    gqa = q_heads // kv_heads if kv_heads else 0
+    key = (int(query.shape[0]), gqa, int(query.shape[3]))
+    return table.get(key)
+
+
+def _graph_mma_selection(query, key_cache):
+    """The capture-time decision: host-side, no device synchronisation."""
+    if _load_graph_profile() is None:
+        if _GRAPH_PROFILE_ERROR:
+            return None, f"graph_profile_error:{_GRAPH_PROFILE_ERROR}"
+        return None, "graph_profile_unavailable"
+    entry = _graph_class(query, key_cache)
+    if entry is None:
+        return None, "graph_profile_no_class"
+    if entry.get("route") != "mma":
+        return None, "graph_profile_vendor_selected"
+    splits = entry.get("splits")
+    if not splits or int(splits) < 1:
+        return None, "graph_profile_no_splits"
+    return int(splits), "graph_profile_class_match"
+
+
+def _warm_graph_scratch(query, key_cache):
+    """Pre-allocate the scratch that a captured graph will need.
+
+    The capture uses the split count of the routing table, which is not
+    necessarily the split count the eager path uses, and a capture may not
+    allocate.  Allocating it outside the capture keeps the capture free of
+    both a synchronisation and an allocation.
+    """
+    entry = _graph_class(query, key_cache)
+    if not entry:
+        return
+    splits = entry.get("splits")
+    if not splits:
+        return
+    kv_heads = int(key_cache.shape[2])
+    q_heads = int(query.shape[2])
+    gqa = q_heads // kv_heads if kv_heads else 0
+    _mma_output_buffer(
+        int(query.shape[0]), q_heads, int(query.shape[3]),
+        query.dtype, query.device,
+    )
+    _mma_split_scratch(
+        int(splits), int(query.shape[0]), kv_heads, gqa,
+        int(query.shape[3]), query.device,
+    )
+
+
+_MMA_OUTPUT_BUFFERS = {}
+
+
+def _mma_output_buffer(batch, q_heads, head_dim, dtype, device):
+    """The buffer the tensor-core kernel writes its attention output into.
+
+    A plain allocation is fine in eager mode, but a CUDA graph capture may
+    not hand out memory from the general pool: the block would belong to the
+    graph's private pool and the tensor would be released as soon as the call
+    returns, which leaves the captured kernel writing into a block that the
+    next allocation may reuse.  A buffer that is allocated once, outside the
+    capture, and reused keeps the pointer stable for every replay.
+    """
+    if os.getenv("MXFA_MMA_STATIC_OUT", "0") != "1":
+        return torch.empty((batch, q_heads, head_dim), dtype=dtype, device=device)
+    key = (batch, q_heads, head_dim, str(dtype), str(device))
+    buffer = _MMA_OUTPUT_BUFFERS.get(key)
+    if buffer is None:
+        buffer = torch.empty((batch, q_heads, head_dim), dtype=dtype, device=device)
+        _MMA_OUTPUT_BUFFERS[key] = buffer
+    return buffer
 
 
 def _load_mma_profile():
@@ -295,6 +424,14 @@ def _try_mma_split_decode(
                 pass
         return None
 
+    def note(message: str):
+        if debug_path:
+            try:
+                with open(debug_path, "a", encoding="utf-8") as stream:
+                    stream.write(message + "\n")
+            except OSError:
+                pass
+
     mode = _mma_mode()
     if mode == "off":
         return skip("flag_off")
@@ -324,26 +461,39 @@ def _try_mma_split_decode(
         selection = "forced"
         if mode == "auto":
             if capturing:
-                return skip("graph_auto_profile_requires_host_sync")
-            splits, selection = _profile_mma_selection(
-                query, key_cache, cache_seqlens
-            )
-            if splits is None:
-                if _MMA_PROFILE_ERROR:
-                    return skip(f"{selection}:{_MMA_PROFILE_ERROR}")
-                return skip(selection)
+                # A capture may not synchronize with the device and bakes its
+                # decision, so the host-side routing table decides.
+                splits, selection = _graph_mma_selection(query, key_cache)
+                if splits is None:
+                    return skip(selection)
+            else:
+                _warm_graph_scratch(query, key_cache)
+                splits, selection = _profile_mma_selection(
+                    query, key_cache, cache_seqlens
+                )
+                if splits is None:
+                    if _MMA_PROFILE_ERROR:
+                        return skip(f"{selection}:{_MMA_PROFILE_ERROR}")
+                    return skip(selection)
         elif capturing and int(os.getenv("MXFA_MMA_SPLITS", "0") or 0) > 1:
-            # A graph replay cannot grow the Python-side scratch cache.  The
-            # direct (single-slice) kernel remains graph-compatible.
-            splits = 1
-            selection = "forced_graph_clamp"
+            # A graph replay cannot grow the Python-side scratch cache, so the
+            # split count has to come from the host-side routing table.  The
+            # operator's limit still applies.
+            limit = int(os.getenv("MXFA_MMA_SPLITS", "0") or 0)
+            graph_splits, _ = _graph_mma_selection(query, key_cache)
+            if graph_splits:
+                splits = max(1, min(limit, graph_splits))
+                selection = "forced_graph_profile"
+            else:
+                splits = 1
+                selection = "forced_graph_clamp"
         else:
             splits = _mma_split_count(batch, kv_heads, cache_seqlens)
 
         extension = _load_mma_extension()
         stream = torch.cuda.current_stream().cuda_stream
-        output = torch.empty((batch, q_heads, head_dim),
-                             dtype=query.dtype, device=query.device)
+        output = _mma_output_buffer(
+            batch, q_heads, head_dim, query.dtype, query.device)
         o_scratch = lse_scratch = 0
         if splits > 1:
             scratch = _mma_split_scratch(
@@ -363,6 +513,44 @@ def _try_mma_split_decode(
         if splits > 1:
             extension.combine(o_scratch, lse_scratch, output.data_ptr(),
                               batch, kv_heads, gqa, head_dim, splits, stream)
+        if debug_path:
+            try:
+                detail = (
+                    f"mma_hit q={tuple(query.shape)} "
+                    f"k={tuple(key_cache.shape)}/{tuple(key_cache.stride())} "
+                    f"v={tuple(value_cache.shape)} "
+                    f"contig={key_cache.is_contiguous()} "
+                    f"splits={splits} capturing={capturing} "
+                    f"page={int(key_cache.shape[1])} "
+                    f"bt_stride={int(block_table.stride(0))} "
+                    f"o_ptr={output.data_ptr()} "
+                )
+                if not capturing:
+                    detail += (
+                        f"seqlens={cache_seqlens.reshape(-1)[:8].tolist()} "
+                        f"bt0={block_table.reshape(-1)[:8].tolist()}"
+                    )
+                note(detail)
+            except Exception:
+                pass
+        if os.getenv("MXFA_MMA_VERIFY", "0") == "1" and not capturing:
+            # A runtime self-check: the same inputs through the vendor path
+            # must give the same attention output.  It only runs eagerly,
+            # because reading the reference back to the host is illegal while
+            # a CUDA graph is captured.
+            try:
+                from mxflashattn import flash_attn_with_kvcache as _reference
+
+                reference = _reference(
+                    query, key_cache, value_cache,
+                    cache_seqlens=cache_seqlens, block_table=block_table,
+                    softmax_scale=softmax_scale, causal=True,
+                )
+                got = output.reshape(reference.shape).float()
+                error = float((reference.float() - got).abs().max().item())
+                note(f"mma_verify err={error} ref={tuple(reference.shape)}")
+            except Exception as exc:
+                note(f"mma_verify_failed {type(exc).__name__}: {exc}")
         from integrations.vllm.backend import _record_event
         _record_event({
             "path": "mma_split_decode",
@@ -608,6 +796,20 @@ def decode_forward(
         # one metadata row per logical request. A singleton seq_lens/block row
         # therefore identifies a padded one-token decode, even when
         # max_query_len contains the capture/prefill value (for example 15).
+        num_prefill_tokens = int(
+            getattr(attn_metadata, "num_prefill_tokens", 0) or 0)
+        if num_prefill_tokens > 0:
+            # A prefill carries many query tokens for one request, which is
+            # indistinguishable from the padded decode heuristic below: one
+            # metadata row and fewer rows than query tokens.  Sending it to
+            # the paged decoder computes the attention of a single token
+            # instead of the whole prompt, and the first generated token is
+            # already wrong.  The reason keeps the "single_token_decode"
+            # marker, so the bridge falls back to the vendor implementation.
+            raise DecoderAdapterBlocked(
+                "only_single_token_decode_supported:"
+                f"num_prefill_tokens={num_prefill_tokens}"
+            )
         has_padded_decode = (
             attn_metadata.seq_lens.ndim == 1
             and attn_metadata.block_table.ndim == 2

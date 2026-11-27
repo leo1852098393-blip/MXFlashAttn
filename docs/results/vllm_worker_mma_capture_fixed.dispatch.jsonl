@@ -1,0 +1,252 @@
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 16, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "operation": "flash_attn_with_kvcache", "path": "vendor_direct"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"fallback": "false", "kv_splits": 32, "operation": "mma_decode_paged", "path": "mma_split_decode", "selection": "graph_profile_class_match"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}
+{"path": "vendor_prefill_or_blocked", "reason": "only_single_token_decode_supported:num_prefill_tokens=256"}

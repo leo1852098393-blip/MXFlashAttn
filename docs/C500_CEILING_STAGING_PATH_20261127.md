@@ -502,6 +502,106 @@ are worth 4.7 % each (section 4.4), a register-level transpose cannot move
 a half out of a register that holds eight of them, and the MMA shape itself
 cannot be changed.
 
+## 4.6 The capture path: the measured advantage, made reachable
+
+Everything above is the operator level.  On a real vLLM 0.17 worker the decode
+phase runs inside a **captured CUDA graph**, and a capture may not synchronise
+with the device.  The dispatch profile selects the backend by an *exact* shape
+match, and an exact match needs the KV length - a device value.  So the
+capture could not use the MMA backend at all: the decode phase of a captured
+graph always ran on the vendor, and the advantage measured above never
+reached the server.
+
+`scripts/build_graph_profile.py` turns the sweep into a **host-side routing
+table**.  A class is (batch, gqa, head_dim); a class is routed to the MMA
+backend only when the chosen split count wins by the routing gate at
+**every** swept KV length of that class, because the decision is baked at
+capture time while the KV length keeps growing.  The table for the champion
+(`docs/results/graph_profile_v6.json`, bound to the champion's sha256) has 28
+classes: **19 go to the MMA backend, 9 stay on the vendor**.
+
+During a capture the decision reads that table and touches nothing else on the
+device.  The real worker confirms that it is taken: a Qwen3-4B run with
+`cudagraph_capture_sizes=[1,2,4]` recorded **108 `mma_split_decode` events,
+all of them `graph_profile_class_match`** - 36 layers x 3 capture sizes - and
+the split counts were the ones in the table (32 for the one and the two
+request captures, 16 for the four request capture).
+
+### 4.6.1 The real worker found a defect the operator level could not see
+
+The first run of that capture was **wrong**: the generated text differed from
+the vendor baseline in the very first token.  The bisect:
+
+| run | tokens identical to the vendor baseline |
+| --- | --- |
+| vendor, eager | the baseline |
+| vendor, captured | yes |
+| capture, MMA backend | **no** |
+| capture, without the MMA backend | **no** |
+| capture, split count 1 instead of 32 | **no** |
+
+The last three rows localise the defect.  It is neither the tensor-core
+kernel nor the split merge - the same kernel is correct in eager mode on the
+same worker (max abs error 1.5e-05 against the reference) - it is the
+**capture path of the bridge**.
+
+The cause: the bridge classified a call as a padded decode when it had one
+metadata row and fewer rows than query tokens.  A prefill has exactly that
+shape.  The prefill was therefore sent to the paged decoder, which computed
+the attention of a single token instead of the whole prompt, and the first
+generated token was already wrong.
+
+The fix rejects a call that carries prefill tokens before the padded-decode
+heuristic runs; the bridge then falls back to the vendor implementation for
+it.  After the fix the same run reproduces the vendor baseline **token for
+token**, with and without the MMA backend in the capture, at a 256 token and
+at an 8128 token prompt.
+
+Evidence: `docs/results/vllm_worker_mma_capture_fixed.json` (identical to the
+vendor), `docs/results/vllm_worker_mma_capture_prefill_bug.json` and
+`docs/results/vllm_worker_nomma_capture_prefill_bug.json` (the defect),
+`docs/results/vllm_worker_vendor_eager.json` (the baseline).
+
+### 4.6.2 What the operator level is worth end to end
+
+The same worker, the same model, the same capture, an 8128 token prompt and 64
+decode tokens.  The decode throughput is the second pass over the same prompt,
+which hits the prefix cache, so the prompt is not processed again and the
+number is the decode part of the request:
+
+| run | decode tokens per second | identical to the vendor |
+| --- | --- | --- |
+| vendor, captured (twice) | 101.45 / 100.21 | the baseline |
+| tensor-core backend in the capture (twice) | 99.07 / 98.66 | yes |
+
+**The captured tensor-core path is 1.9 % slower than the vendor**, even though
+the operator level says the same shape is 16 % faster.  The arithmetic
+explains it.  At 8192 keys the KV cache read of one decode step is 1.21 GB,
+which is 0.84 ms at the measured operator bandwidth, while the step itself
+takes 9.9 ms: the attention is **8.5 %** of a decode step.  A 16 % faster
+attention is therefore worth **+1.4 %** end to end, and the measurement says
+**-1.9 %**.  The missing 3.3 % is 0.33 ms per decode step, about 9 us per
+layer.
+
+9 us per layer is the size of the **split merge**: it moves the partial
+results of 32 splits, so its cost grows with the split count and not with the
+KV length.  That is the next measurement, and it is where the operator level
+and the product level part ways:
+
+* the merge is **1.6 %** of the operator arm at the champion's own shape
+  (batch 64, split 12, section 4.2) and about **18 %** of the arm at the
+  production shape (batch 1, split 32), because the merge's work does not
+  shrink with the batch;
+* the champion's merge has **no specialised template for 32 splits**
+  (`MXFA_COMBINE_V3` specialises 1, 2, 4, 8 and 16 and falls back to the
+  runtime-count kernel), so the production split count runs the generic
+  loop.
+
+Evidence: `docs/results/vllm_worker_tp_vendor_1.json`,
+`docs/results/vllm_worker_tp_vendor_2.json`,
+`docs/results/vllm_worker_tp_mma_1.json`,
+`docs/results/vllm_worker_tp_mma_2.json`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
