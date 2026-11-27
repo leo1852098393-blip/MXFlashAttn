@@ -748,7 +748,8 @@ def fixed_cost_model(ours_series):
     return out
 
 
-def optimize_splits(ours, ours_series, grid=(1, 2, 4, 8, 16, 32, 64, 128, 256)):
+def optimize_splits(ours, ours_series, vendor=None,
+                    grid=(1, 2, 4, 8, 16, 32, 64, 128, 256)):
     """The number of splits that the model would choose for every shape.
 
     The time of a shape is the fixed cost of its number of splits plus the
@@ -756,14 +757,35 @@ def optimize_splits(ours, ours_series, grid=(1, 2, 4, 8, 16, 32, 64, 128, 256)):
     The fixed cost of a number of splits that was never measured comes from
     the quadratic of the shape, and the bandwidth comes from the curve of the
     CTA count.
+
+    The comparison that matters is against the vendor and not against the
+    best arm of the same build: the routing table routes a shape to the
+    vendor when this implementation is slower, so an improvement against
+    another arm of the same build says nothing about the decision.  The
+    best arm over every build is reported as well, because it is the number
+    the campaign has to beat.
     """
     curve = bandwidth_curve(ours_series)
     fixed = fixed_cost_model(ours_series)
+
+    vendor_time = {}
+    if vendor is not None:
+        for row in vendor:
+            key = (row["batch"], row["gqa"], row["seqlen"])
+            vendor_time[key] = row["time_us"]
 
     by_shape = {}
     for row in ours:
         key = (row["batch"], row["gqa"], row["seqlen"], row["variant"])
         by_shape.setdefault(key, []).append(row)
+
+    # the best arm of every shape over every build
+    overall = {}
+    for row in ours:
+        key = (row["batch"], row["gqa"], row["seqlen"])
+        arm = (row["splits"], row["variant"])
+        if key not in overall or row["time_us"] < overall[key][1]:
+            overall[key] = (arm, row["time_us"])
 
     out = []
     for key, group in sorted(by_shape.items()):
@@ -800,6 +822,17 @@ def optimize_splits(ours, ours_series, grid=(1, 2, 4, 8, 16, 32, 64, 128, 256)):
         gain = None
         if measured_us is not None and best in predicted:
             gain = 100.0 * (measured_us - predicted[best]) / measured_us
+
+        reference = vendor_time.get((batch, gqa, seqlen))
+        vs_vendor = None
+        if reference:
+            vs_vendor = 100.0 * (reference - predicted[best]) / reference
+        best_overall = overall.get((batch, gqa, seqlen))
+        best_overall_pct = None
+        if reference and best_overall:
+            best_overall_pct = 100.0 * (
+                reference - best_overall[1]
+            ) / reference
         out.append(
             {
                 "batch": batch,
@@ -811,9 +844,455 @@ def optimize_splits(ours, ours_series, grid=(1, 2, 4, 8, 16, 32, 64, 128, 256)):
                 "measured_best_splits": measured_best,
                 "measured_best_us": round(measured_us, 2) if measured_us else None,
                 "predicted_gain_percent": round(gain, 2) if gain else None,
+                "vendor_us": round(reference, 2) if reference else None,
+                "predicted_vs_vendor_percent": round(vs_vendor, 2)
+                if vs_vendor is not None else None,
+                "measured_best_arm": (
+                    "%s/%s" % (best_overall[0][0], best_overall[0][1])
+                    if best_overall else None
+                ),
+                "measured_best_vs_vendor_percent": round(best_overall_pct, 2)
+                if best_overall_pct is not None else None,
                 "supported_by_merge": best <= 64,
                 "predicted_us": {str(s): round(v, 2) for s, v in
                                  predicted.items()},
+            }
+        )
+    return out
+
+
+def propose_classes(ours, ours_series, vendor, cases,
+                    grid=(1, 2, 4, 8, 16, 32, 64, 128, 256),
+                    minimum_improvement_pct=5.0):
+    """The routing table that the model would build.
+
+    The routing table of the served request is keyed by (batch, gqa, head
+    dim, kv heads, page size) and not by the length of the KV cache: the
+    number of splits is baked into the captured graph, so a class can name
+    one number of splits and the score of that number is the worst profile
+    over the KV lengths of the class.  The model can fill the table with a
+    number of splits that was never measured, because it predicts the time of
+    every shape for every number of splits.
+
+    So this is the decision the table actually makes, with the predictions
+    of the model instead of the measurements, and it is reported against the
+    vendor, which is the other arm of the decision.
+    """
+    curve = bandwidth_curve(ours_series)
+    fixed = fixed_cost_model(ours_series)
+
+    vendor_time = {}
+    for row in vendor:
+        vendor_time[(row["batch"], row["gqa"], row["seqlen"])] = row["time_us"]
+
+    # the classes of the sweep
+    classes = {}
+    for case in (cases.values() if hasattr(cases, "values") else cases):
+        key = (
+            int(case["batch"]),
+            int(case["gq"]),
+            int(case["head_dim"]),
+            int(case.get("kv_heads", 8)),
+            int(case.get("page_size", 16)),
+        )
+        entry = classes.setdefault(key, {"kv_lens": set(), "arms": set()})
+        entry["kv_lens"].add(int(case["seqlen"]))
+        for label in case.get("timing_samples_ms", {}):
+            parsed = parse_arm(label)
+            if parsed:
+                entry["arms"].add(parsed)
+
+    # the measured arm of every shape, to say what the table says today
+    measured_by_shape = {}
+    for row in ours:
+        key = (row["batch"], row["gqa"], row["seqlen"], row["variant"])
+        arm = measured_by_shape.setdefault(key, {})
+        current = arm.get(row["splits"])
+        if current is None or row["time_us"] < current:
+            arm[row["splits"]] = row["time_us"]
+
+    out = []
+    for key in sorted(classes):
+        batch, gqa, head_dim, kv_heads, page_size = key
+        kv_lens = sorted(classes[key]["kv_lens"])
+        variants = sorted({variant for _, variant in classes[key]["arms"]})
+        proposals = []
+        for variant in variants:
+            model = fixed.get((batch, gqa, variant))
+            if model is None:
+                continue
+            for splits in grid:
+                ctas = batch * kv_heads * splits
+                bandwidth = curve["at"](ctas)
+                if bandwidth is None:
+                    continue
+                improvements = {}
+                for seqlen in kv_lens:
+                    reference = vendor_time.get((batch, gqa, seqlen))
+                    if not reference:
+                        continue
+                    compulsory = (
+                        batch * kv_heads * seqlen * head_dim * 2 * 2
+                    )
+                    time_us = model["at"](splits) + (
+                        compulsory / (bandwidth * 1000.0)
+                    )
+                    improvements[seqlen] = 100.0 * (
+                        reference - time_us
+                    ) / reference
+                if not improvements:
+                    continue
+                worst = min(improvements.values())
+                proposals.append(
+                    {
+                        "variant": variant,
+                        "splits": splits,
+                        "worst_improvement_percent": round(worst, 2),
+                        "best_improvement_percent": round(
+                            max(improvements.values()), 2
+                        ),
+                        "measured": any(
+                            splits in measured_by_shape.get(
+                                (batch, gqa, seqlen, variant), {}
+                            )
+                            for seqlen in kv_lens
+                        ),
+                        "by_kv_len": {
+                            str(s): round(v, 2) for s, v in
+                            improvements.items()
+                        },
+                    }
+                )
+        if not proposals:
+            continue
+        proposals.sort(
+            key=lambda p: (p["worst_improvement_percent"], p["splits"]),
+            reverse=True,
+        )
+        best = proposals[0]
+        measured_best = None
+        for variant in variants:
+            for splits in measured_by_shape.get(
+                (batch, gqa, kv_lens[0], variant), {}
+            ):
+                values = []
+                for seqlen in kv_lens:
+                    arm = measured_by_shape.get(
+                        (batch, gqa, seqlen, variant), {}
+                    )
+                    if splits not in arm:
+                        values = []
+                        break
+                    reference = vendor_time.get((batch, gqa, seqlen))
+                    if not reference:
+                        values = []
+                        break
+                    values.append(
+                        100.0 * (reference - arm[splits]) / reference
+                    )
+                if len(values) == len(kv_lens) and values:
+                    measured_best = (
+                        max(measured_best, min(values))
+                        if measured_best is not None else min(values)
+                    )
+        out.append(
+            {
+                "batch": batch,
+                "gqa": gqa,
+                "head_dim": head_dim,
+                "kv_heads": kv_heads,
+                "page_size": page_size,
+                "kv_lens": kv_lens,
+                "proposed_variant": best["variant"],
+                "proposed_splits": best["splits"],
+                "proposed_worst_improvement_percent":
+                    best["worst_improvement_percent"],
+                "proposed_best_improvement_percent":
+                    best["best_improvement_percent"],
+                "proposed_is_measured": best["measured"],
+                "proposed_by_kv_len": best["by_kv_len"],
+                "measured_best_worst_improvement_percent": (
+                    round(measured_best, 2) if measured_best is not None else None
+                ),
+                "route": "mma" if (
+                    best["worst_improvement_percent"] >= minimum_improvement_pct
+                ) else "vendor",
+                "all_proposals": proposals[:6],
+            }
+        )
+    return out
+
+
+def _interpolate(points, x):
+    """The value of a series at x, linearly between the measured points."""
+    if not points:
+        return 0.0
+    points = sorted(points)
+    if x <= points[0][0]:
+        return points[0][1]
+    if x >= points[-1][0]:
+        return points[-1][1]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if x0 <= x <= x1:
+            if x1 == x0:
+                return y1
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return points[-1][1]
+
+
+def class_trajectory(ours, ours_series, vendor, cases, profiles,
+                     grid=(1, 2, 4, 8, 16, 32, 64, 128, 256),
+                     minimum_improvement_pct=5.0):
+    """The routing table of a served request, and the price of its class.
+
+    The table keys a class by (batch, gqa, head dim, kv heads, page size) and
+    not by the length of the KV cache, because the number of splits is baked
+    into the captured graph.  One served request runs a decode step at every
+    KV length from P+1 to P+T, so the score of an arm is its improvement over
+    that whole trajectory, weighted by the time of every step, and the score
+    of the class is its worst profile.
+
+    The model can also answer a question the table cannot: what the same
+    class would score if the number of splits could follow the length of the
+    KV cache.  That is the price of the class key, and it is the size of the
+    prize of a table that re-captures.
+    """
+    curve = bandwidth_curve(ours_series)
+    fixed = fixed_cost_model(ours_series)
+
+    vendor_series = {}
+    for row in vendor:
+        key = (row["batch"], row["gqa"])
+        vendor_series.setdefault(key, []).append(
+            (row["seqlen"], row["time_us"])
+        )
+
+    measured_series = {}
+    for row in ours:
+        key = (row["batch"], row["gqa"], row["variant"], row["splits"])
+        measured_series.setdefault(key, []).append(
+            (row["seqlen"], row["time_us"])
+        )
+
+    classes = {}
+    for case in (cases.values() if hasattr(cases, "values") else cases):
+        key = (
+            int(case["batch"]),
+            int(case["gq"]),
+            int(case["head_dim"]),
+            int(case.get("kv_heads", 8)),
+            int(case.get("page_size", 16)),
+        )
+        entry = classes.setdefault(key, {"variants": set()})
+        for label in case.get("timing_samples_ms", {}):
+            parsed = parse_arm(label)
+            if parsed:
+                entry["variants"].add(parsed[1])
+
+    out = []
+    for key in sorted(classes):
+        batch, gqa, head_dim, kv_heads, page_size = key
+        reference = vendor_series.get((batch, gqa))
+        if not reference:
+            continue
+        variants = sorted(classes[key]["variants"])
+
+        def vendor_at(kv):
+            return _interpolate(reference, kv)
+
+        def trajectory(values_at):
+            """The improvement over every profile, and the worst of them."""
+            scores = []
+            for prompt_len, generate_tokens in profiles:
+                vendor_total = 0.0
+                arm_total = 0.0
+                for kv in range(prompt_len + 1, prompt_len + generate_tokens + 1):
+                    vendor_us = vendor_at(kv)
+                    arm_us = values_at(kv)
+                    if vendor_us <= 0.0:
+                        continue
+                    vendor_total += vendor_us
+                    arm_total += arm_us
+                if vendor_total <= 0.0:
+                    continue
+                scores.append(
+                    (vendor_total - arm_total) / vendor_total * 100.0
+                )
+            if not scores:
+                return None, []
+            return min(scores), scores
+
+        arms = []
+        for variant in variants:
+            model = fixed.get((batch, gqa, variant))
+            if model is None:
+                continue
+            for splits in grid:
+                ctas = batch * kv_heads * splits
+                bandwidth = curve["at"](ctas)
+                if bandwidth is None:
+                    continue
+
+                def predicted_at(kv, model=model, splits=splits,
+                                 bandwidth=bandwidth):
+                    compulsory = batch * kv_heads * kv * head_dim * 2 * 2
+                    return model["at"](splits) + (
+                        compulsory / (bandwidth * 1000.0)
+                    )
+
+                score, scores = trajectory(predicted_at)
+                if score is None:
+                    continue
+                arms.append(
+                    {
+                        "variant": variant,
+                        "splits": splits,
+                        "source": "model",
+                        "trajectory_improvement_percent": round(score, 2),
+                        "by_profile": [round(s, 2) for s in scores],
+                        "measured_elsewhere": bool(
+                            measured_series.get(
+                                (batch, gqa, variant, splits)
+                            )
+                        ),
+                    }
+                )
+
+            # the measured arms of this variant
+            for splits in sorted({
+                s for (b, g, v, s) in measured_series
+                if (b, g, v) == (batch, gqa, variant)
+            }):
+                series = measured_series[(batch, gqa, variant, splits)]
+
+                def measured_at(kv, series=series):
+                    return _interpolate(series, kv)
+
+                score, scores = trajectory(measured_at)
+                if score is None:
+                    continue
+                arms.append(
+                    {
+                        "variant": variant,
+                        "splits": splits,
+                        "source": "measured",
+                        "trajectory_improvement_percent": round(score, 2),
+                        "by_profile": [round(s, 2) for s in scores],
+                        "measured_elsewhere": True,
+                    }
+                )
+
+        if not arms:
+            continue
+
+        # the upper bound: the number of splits follows the KV length
+        def best_at(kv):
+            best = None
+            for variant in variants:
+                model = fixed.get((batch, gqa, variant))
+                if model is None:
+                    continue
+                for splits in grid:
+                    ctas = batch * kv_heads * splits
+                    bandwidth = curve["at"](ctas)
+                    if bandwidth is None:
+                        continue
+                    compulsory = batch * kv_heads * kv * head_dim * 2 * 2
+                    value = model["at"](splits) + (
+                        compulsory / (bandwidth * 1000.0)
+                    )
+                    if best is None or value < best:
+                        best = value
+            return best if best is not None else 0.0
+
+        ceiling, ceiling_profiles = trajectory(best_at)
+
+        measured_arms = [a for a in arms if a["source"] == "measured"]
+        model_arms = [a for a in arms if a["source"] == "model"]
+        best_measured = (
+            max(measured_arms,
+                key=lambda a: a["trajectory_improvement_percent"])
+            if measured_arms else None
+        )
+        best_any = (
+            max(model_arms,
+                key=lambda a: a["trajectory_improvement_percent"])
+            if model_arms else None
+        )
+
+        # how far the model is from the measurement, arm by arm
+        by_key = {
+            (a["variant"], a["splits"]): a for a in model_arms
+        }
+        pairs = []
+        for arm in measured_arms:
+            predicted = by_key.get((arm["variant"], arm["splits"]))
+            if predicted is None:
+                continue
+            pairs.append(
+                {
+                    "variant": arm["variant"],
+                    "splits": arm["splits"],
+                    "measured": arm["trajectory_improvement_percent"],
+                    "predicted": predicted["trajectory_improvement_percent"],
+                    "error": round(
+                        predicted["trajectory_improvement_percent"]
+                        - arm["trajectory_improvement_percent"], 2
+                    ),
+                }
+            )
+        fidelity = {
+            "arms": len(pairs),
+            "mean_absolute_error": (
+                round(
+                    sum(abs(p["error"]) for p in pairs) / len(pairs), 2
+                ) if pairs else None
+            ),
+            "max_absolute_error": (
+                round(max(abs(p["error"]) for p in pairs), 2)
+                if pairs else None
+            ),
+            "model_picks_the_measured_arm": (
+                best_measured is not None and best_any is not None
+                and (best_any["variant"], best_any["splits"])
+                == (best_measured["variant"], best_measured["splits"])
+            ),
+            "pairs": pairs,
+        }
+        out.append(
+            {
+                "batch": batch,
+                "gqa": gqa,
+                "head_dim": head_dim,
+                "kv_heads": kv_heads,
+                "page_size": page_size,
+                "profiles": [list(p) for p in profiles],
+                "measured_best": best_measured,
+                "model_best": best_any,
+                "model_best_is_measured": (
+                    best_any["measured_elsewhere"] if best_any else None
+                ),
+                "ceiling_with_a_kv_aware_table": (
+                    round(ceiling, 2) if ceiling is not None else None
+                ),
+                "price_of_the_class_key": (
+                    round(ceiling - best_any["trajectory_improvement_percent"], 2)
+                    if ceiling is not None else None
+                ),
+                "route_today": (
+                    "mma" if best_measured is not None and
+                    best_measured["trajectory_improvement_percent"] >=
+                    minimum_improvement_pct else "vendor"
+                ),
+                "route_by_the_model": (
+                    "mma" if best_any["trajectory_improvement_percent"] >=
+                    minimum_improvement_pct else "vendor"
+                ),
+                "route_by_a_kv_aware_table": (
+                    "mma" if ceiling is not None and
+                    ceiling >= minimum_improvement_pct else "vendor"
+                ),
+                "fidelity": fidelity,
             }
         )
     return out
@@ -825,7 +1304,17 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--variant", action="append", default=None,
                         help="only this variant, e.g. v7b8")
+    parser.add_argument("--request", action="append", default=None,
+                        metavar="PROMPT:TOKENS",
+                        help="one served request profile of the lifetime rule: "
+                             "the prompt length and the number of generated "
+                             "tokens, separated by a colon (repeatable)")
     args = parser.parse_args()
+
+    profiles = []
+    for spec in args.request or []:
+        prompt, _, tokens = spec.partition(":")
+        profiles.append((int(prompt), int(tokens)))
 
     cases = load_cases(args.sweep)
     variants = set(args.variant) if args.variant else None
@@ -842,7 +1331,12 @@ def main() -> int:
     selection = choose_splits(ours, predictions)
     optimum = predict_optimum(ours, predictions)
 
-    optimized = optimize_splits(ours, ours_series)
+    optimized = optimize_splits(ours, ours_series, vendor)
+    classes = propose_classes(ours, ours_series, vendor, cases)
+    trajectories = (
+        class_trajectory(ours, ours_series, vendor, cases, profiles)
+        if profiles else []
+    )
     campaign = [
         row for row in optimized
         if row["model_best_splits"] not in PROBED_SPLITS
@@ -874,6 +1368,8 @@ def main() -> int:
         "bandwidth_curve": bandwidth_curve(ours_series)["points"],
         "optimized_splits": optimized,
         "campaign_shapes": campaign,
+        "class_proposal": classes,
+        "class_trajectory": trajectories,
     }
 
     print("arms: %d, shapes: %d" % (len(ours), len(cases)))
@@ -901,19 +1397,81 @@ def main() -> int:
         print("  %6d CTAs  %7.0f GB/s" % (point["ctas"],
                                           point["bandwidth_gb_s"]))
     print()
-    print("the model chooses the number of splits (the v7b8 arm):")
-    print("%5s %4s %7s %9s %10s %11s %10s %7s"
-          % ("batch", "gqa", "keys", "model ns", "model us", "measured ns",
-             "measured us", "gain"))
+    print("the model chooses the number of splits (the v7b8 arm), against "
+          "the vendor:")
+    print("%5s %4s %7s %9s %10s %9s %10s %9s %9s"
+          % ("batch", "gqa", "keys", "model ns", "model us", "vendor us",
+             "model %", "measured ns", "measured %"))
     for row in optimized:
         if row["variant"] != "v7b8":
             continue
-        print("%5d %4d %7d %9d %10.1f %11s %10s %7s"
+        print("%5d %4d %7d %9d %10.1f %9.1f %10s %9s %9s"
               % (row["batch"], row["gqa"], row["seqlen"],
                  row["model_best_splits"], row["model_best_us"],
-                 row["measured_best_splits"], row["measured_best_us"],
-                 ("%.1f%%" % row["predicted_gain_percent"])
-                 if row["predicted_gain_percent"] is not None else "-"))
+                 row["vendor_us"] or 0.0,
+                 ("%.1f" % row["predicted_vs_vendor_percent"])
+                 if row["predicted_vs_vendor_percent"] is not None else "-",
+                 row["measured_best_arm"] or "-",
+                 ("%.1f" % row["measured_best_vs_vendor_percent"])
+                 if row["measured_best_vs_vendor_percent"] is not None else "-"))
+    print()
+    if trajectories:
+        print("the routing table of the served request, scored the way the "
+              "table scores it (the trajectory of every profile, the worst "
+              "profile wins):")
+        print("%5s %4s %22s %22s %9s %8s %8s"
+              % ("batch", "gqa", "measured arm", "model arm", "ceiling %",
+                 "price", "route"))
+        for row in trajectories:
+            measured = row["measured_best"] or {}
+            model = row["model_best"] or {}
+            print("%5d %4d %22s %22s %9s %8s %8s"
+                  % (row["batch"], row["gqa"],
+                     ("%s/%s %+.2f%%" % (
+                         measured.get("variant"), measured.get("splits"),
+                         measured["trajectory_improvement_percent"]))
+                     if measured else "-",
+                     ("%s/%s %+.2f%%" % (
+                         model.get("variant"), model.get("splits"),
+                         model["trajectory_improvement_percent"]))
+                     if model else "-",
+                     ("%.2f" % row["ceiling_with_a_kv_aware_table"])
+                     if row["ceiling_with_a_kv_aware_table"] is not None
+                     else "-",
+                     ("%.2f" % row["price_of_the_class_key"])
+                     if row["price_of_the_class_key"] is not None else "-",
+                     row["route_today"]))
+        errors = [
+            abs(p["error"]) for row in trajectories
+            for p in row["fidelity"]["pairs"]
+        ]
+        picked = sum(
+            1 for row in trajectories
+            if row["fidelity"]["model_picks_the_measured_arm"]
+        )
+        if errors:
+            print()
+            print("the model against the measurement: %d measured arms, a "
+                  "mean absolute error of %.2f points and a maximum of %.2f; "
+                  "it picks the measured arm in %d of %d classes"
+                  % (len(errors), sum(errors) / len(errors), max(errors),
+                     picked, len(trajectories)))
+        print()
+    print("the routing table that the model would build (the score of an arm "
+          "is its worst profile over the KV lengths of the class):")
+    print("%5s %4s %9s %7s %8s %10s %9s %10s %9s"
+          % ("batch", "gqa", "variant", "splits", "route", "worst %",
+             "best %", "today %", "measured"))
+    for row in classes:
+        print("%5d %4d %9s %7d %8s %10s %9s %10s %9s"
+              % (row["batch"], row["gqa"], row["proposed_variant"],
+                 row["proposed_splits"], row["route"],
+                 ("%.2f" % row["proposed_worst_improvement_percent"]),
+                 ("%.2f" % row["proposed_best_improvement_percent"]),
+                 ("%.2f" % row["measured_best_worst_improvement_percent"])
+                 if row["measured_best_worst_improvement_percent"] is not None
+                 else "-",
+                 "yes" if row["proposed_is_measured"] else "no"))
     print()
     print("the campaign: the shapes whose best number of splits was never "
           "measured")

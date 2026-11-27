@@ -1530,7 +1530,7 @@ splits, and the minimum is computable.  Where the number of splits was
 measured, the model picks the measured one and predicts its time to within
 two percent.  Where it was not measured, it says:
 
-| shape | model | measured best | predicted gain |
+| shape | model | measured best | gain over the same build |
 |---|---|---|---|
 | b64 gq4 KV 128 | 2 splits | 8 | +15.5 % |
 | b64 gq8 KV 128 | 1 split | 8 | +12.8 % |
@@ -1540,17 +1540,20 @@ two percent.  Where it was not measured, it says:
 | b16 gq4 KV 128 | 4 splits | 8 | +4.3 % |
 | b1 gq4 KV 32768 | 128 splits | 64 | +4.1 % |
 
-The sweep probed 8, 16, 32 and 64.  The first six rows of the table are
-below that range and they are the shapes of a serving worker with a clamped
-KV cache.  No code is needed to measure them: the harness only calls the
-merge when the number of splits is above one, and the adapter already does
-the same.
+**The gain of the first six rows is against another arm of the same build,
+and that is not the comparison the table makes.**  The table routes a shape
+to the vendor when this implementation is slower than the vendor, so the
+comparison that matters is against the vendor.  At the shape of the first
+row the best arm of every build is 100.4 us and the vendor is 76.8 us: we
+are 31 % slower there, and the model says that two splits would bring the
+same build to about 78 us, which is parity with the vendor and not a win.
+Section 4.12.8 is the honest version, under the rule of the table.
 
-The last row is above that range, and it needed a merge that did not exist:
-the merge of v7 keeps the maxima and the sums of the splits in sixty four
-shared floats and gives one split to each lane, so a hundred and twenty
-eight splits would silently drop the rest.  The merge of v8 answers it, and
-section 4.12.7 is about that merge.
+The last row is above the range of the sweep, and it needed a merge that did
+not exist: the merge of v7 keeps the maxima and the sums of the splits in
+sixty four shared floats and gives one split to each lane, so a hundred and
+twenty eight splits would silently drop the rest.  The merge of v8 answers
+it, and section 4.12.7 is about that merge.
 
 #### 4.12.5 The arms do not order the same way everywhere
 
@@ -1618,6 +1621,65 @@ The built objects, so the campaign measures the same bytes:
 |---|---|
 | `mxmmadecv16_v7b8.so` (the champion, unchanged) | `660426a0c85f1dde23e3b836d770213ae13a53f12f0ff9f83108f7a951c50e0e` |
 | `mxmmadecv17_v7b8.so` (the champion plus the merge of v8) | `199876e1697f6182fbf2618fa5719b2bbc3211ad421e14e2e485f563f8c757d5` |
+
+#### 4.12.8 The rule of the table, and the price of its class key
+
+The routing table does not compare an arm with another arm of this
+implementation.  It compares an arm with the vendor, and it scores an arm
+over the whole trajectory of a served request: a request with a prompt of P
+and T generated tokens runs one decode step at every KV length from P+1 to
+P+T, the steps are weighted by their time, and the score of the class is its
+worst profile over the profiles of the deployment.
+
+Scored that way, the model and the measurement agree where it matters, and
+the levers of section 4.12.4 mostly disappear:
+
+| class | measured arm | model arm | ceiling of a KV aware table | route |
+|---|---|---|---|---|
+| b1 gq4 | v7b8/64 +6.60 % | v7b8/32 +7.67 % | +10.24 % | mma |
+| b1 gq8 | v7b8/32 +5.60 % | v7b8/32 +7.39 % | +8.77 % | mma |
+| b2 gq4 | v7b8/32 -0.41 % | v7b8/32 +0.43 % | +0.43 % | vendor |
+| b4 gq4 | v7b8/32 -8.41 % | v7b8/32 -9.01 % | -8.21 % | vendor |
+| b16 gq4 | v3/8 -10.62 % | v3/8 -10.83 % | -10.03 % | vendor |
+| b32 gq4 | v3/8 -13.62 % | v3/4 -14.12 % | -14.12 % | vendor |
+| b64 gq4 | v3/8 -12.71 % | v3/4 -6.13 % | -6.13 % | vendor |
+
+Three things come out of it.
+
+**The lever of the large batch is worth nothing under the rule of the
+table.**  A served request at sixty four requests spends its time at the
+long end of the KV range, where this implementation is at parity with the
+vendor, and the class stays with the vendor.  The ceiling of a table that
+could follow the KV length does not reach it either: -6.13 %.  The "+15.5 %"
+of section 4.12.4 was against another arm of the same build and never
+reached the decision.
+
+**The class key has a price, and it is worth measuring.**  The class is keyed
+by (batch, gqa, head dim, kv heads, page size) and not by the length of the
+KV cache, because the number of splits is baked into the captured graph.
+The optimum of the number of splits moves with the length of the KV cache,
+so a table that could follow it would score +10.24 % at b1/gq4 where the
+table scores +6.60 %: the class key costs 2.57 points, and 1.38 at b1/gq8.
+Against the 6.60 % that the table already wins, that is a third of the win,
+and it is an architecture question - a table that re-captures when the KV
+length crosses a band - and not a kernel question.
+
+**The model publishes its own error.**  Over the 112 measured arms of the
+sweep the model is 2.72 points from the measurement on average and 22.4 at
+the worst, and it picks the measured arm in 9 of the 14 classes.  Its
+ranking inside the b1 class is wrong - it says 32 splits where the
+measurement says 64 - so the model is a source of probes and not a source of
+decisions.  The decision stays with the table, and the table stays with the
+measurement.
+
+One more thing falls out of the rule: the table depends on the request
+profile of the deployment, and the profile is a product property.  With a
+clamped deployment - a prompt of 256 and 64 generated tokens - the class
+b2/gq4 becomes a class on the MMA backend at +8.88 %, and it needs no new
+measurement, only a different table.
+
+Evidence: `docs/results/decode_cost_model.json`,
+`tests/test_decode_cost_model.py`.
 
 Evidence: `docs/results/decode_cost_model.json`,
 `docs/results/decode_traffic_model.json`,

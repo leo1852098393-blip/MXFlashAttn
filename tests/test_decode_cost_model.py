@@ -169,3 +169,101 @@ def test_the_merge_cannot_take_more_than_sixty_four_splits():
     )
     assert "__shared__ float s_m[64];" in source
     assert "if (lane < ns)" in source
+
+
+PROFILES = [(512, 256), (1024, 512), (2048, 512), (4096, 1024)]
+
+
+@pytest.fixture(scope="module")
+def trajectories(fitted):
+    return model.class_trajectory(
+        fitted["ours"], fitted["ours_series"], fitted["vendor"],
+        list(fitted["cases"].values()), PROFILES,
+    )
+
+
+def test_the_trajectory_score_is_the_score_of_the_routing_table(trajectories):
+    """The model has to score an arm the way the table scores it.
+
+    The table judges an arm over the whole trajectory of a served request and
+    takes the worst profile.  If the model scored it differently, the model
+    would be answering a different question, and the two would not be
+    comparable.
+    """
+    import build_graph_profile as table
+
+    cases = []
+    for path in SWEEPS:
+        loaded, _ = table.load_cases(path)
+        cases.extend(loaded)
+    b1 = sorted(
+        (c for c in cases if c["batch"] == 1 and c["gq"] == 4),
+        key=lambda c: c["seqlen"],
+    )
+    vendor_series = [
+        (c["seqlen"], table._case_times(c)["vendor"]) for c in b1
+    ]
+    scores = {}
+    for label in ("mma_s32_v7b8", "mma_s64_v7b8"):
+        points = [
+            (c["seqlen"], table._case_times(c)[label]) for c in b1
+        ]
+        scores[label] = min(
+            table._lifetime_improvements(vendor_series, points, p, t)[0]
+            for p, t in PROFILES
+        )
+
+    row = next(
+        r for r in trajectories if r["batch"] == 1 and r["gqa"] == 4
+    )
+    measured = row["measured_best"]
+    assert measured is not None
+    expected = scores[
+        "mma_s%d_%s" % (measured["splits"], measured["variant"])
+    ]
+    assert measured["trajectory_improvement_percent"] == pytest.approx(
+        expected, abs=0.01
+    )
+
+
+def test_the_model_is_told_how_far_it_is_from_the_measurement(trajectories):
+    """The model has to publish its own error, not only its prediction."""
+    pairs = [
+        pair for row in trajectories for pair in row["fidelity"]["pairs"]
+    ]
+    assert len(pairs) >= 50
+    for row in trajectories:
+        assert row["fidelity"]["arms"] == len(row["fidelity"]["pairs"])
+    errors = [abs(pair["error"]) for pair in pairs]
+    assert sum(errors) / len(errors) < 8.0
+
+
+def test_the_price_of_the_class_key_is_measured(trajectories):
+    """The table cannot name a number of splits per KV length, and that has a
+    price: the difference between the best single number and the best number
+    at every KV length of the trajectory."""
+    row = next(
+        r for r in trajectories if r["batch"] == 1 and r["gqa"] == 4
+    )
+    assert row["ceiling_with_a_kv_aware_table"] is not None
+    assert row["price_of_the_class_key"] is not None
+    assert row["ceiling_with_a_kv_aware_table"] >= (
+        row["measured_best"]["trajectory_improvement_percent"]
+    )
+
+
+def test_the_batches_above_one_stay_with_the_vendor(trajectories):
+    """The lever that looked large in the model is worth nothing under the
+    rule of the table.
+
+    The model said that a large batch with a short KV wants two splits and
+    predicted a large gain.  The gain was against another arm of the same
+    build, and the table compares against the vendor.  Under the rule of the
+    table a large batch stays with the vendor, and the ceiling of a table
+    that could follow the KV length does not reach it either.
+    """
+    row = next(
+        r for r in trajectories if r["batch"] == 64 and r["gqa"] == 4
+    )
+    assert row["route_today"] == "vendor"
+    assert row["ceiling_with_a_kv_aware_table"] < 0.0

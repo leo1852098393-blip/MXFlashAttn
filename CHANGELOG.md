@@ -1297,13 +1297,36 @@ table has to name an arm per shape, not per family.
 quality gate against the vendor is left out of the fit, because a merge that
 cannot stage every split returns a wrong result that still has a time.
 
+**The lever of the large batch is worth nothing under the rule of the table.**
+The routing table compares an arm with the vendor and scores it over the
+whole trajectory of a served request, and under that rule the batched shapes
+stay with the vendor: the class b64/gq4 scores -12.71 %, and the ceiling of
+a table that could follow the KV length is -6.13 %.  The "+15.5 %" of the
+model was against another arm of the same build and never reached the
+decision.  The model publishes its own error against the measurement: over
+the 112 measured arms it is 2.72 points off on average and 22.4 at the
+worst, and it picks the measured arm in 9 of the 14 classes, so it is a
+source of probes and not a source of decisions.
+
+**The class key of the table has a price, and it is measured.**  The class is
+keyed without the length of the KV cache, because the number of splits is
+baked into the captured graph, and the optimum of the number of splits moves
+with that length.  A table that could follow it would score +10.24 % at
+b1/gq4 where the table scores +6.60 %: the class key costs 2.57 points, and
+1.38 at b1/gq8.  Against the 6.60 % the table already wins, that is a third
+of the win, and it is an architecture question and not a kernel question.
+The request profile of the deployment is a product property: with a clamped
+profile the class b2/gq4 becomes a class on the MMA backend at +8.88 % with
+no new measurement.
+
 `scripts/run_ceiling_campaign.sh` now runs the batched sweep with the number
 of splits that was never probed, the sweep with the counts above sixty four,
 and the model over both sweeps, so the campaign produces the next list of
 probes and not only numbers.
 
 Evidence: `docs/results/decode_cost_model.json`,
-`docs/results/decode_traffic_model.json`, `docs/results/static_ledger_v8.json`.
+`docs/results/decode_traffic_model.json`, `docs/results/static_ledger_v8.json`,
+`docs/HANDOVER_20261128.md`.
 
 ### Rejected by measurement
 
