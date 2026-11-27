@@ -1612,6 +1612,13 @@ order of v7.  What needs the device is the time.
 Evidence: `docs/results/static_ledger_v8.json`,
 `tests/test_combine_v8.py`.
 
+The built objects, so the campaign measures the same bytes:
+
+| shared object | sha256 |
+|---|---|
+| `mxmmadecv16_v7b8.so` (the champion, unchanged) | `660426a0c85f1dde23e3b836d770213ae13a53f12f0ff9f83108f7a951c50e0e` |
+| `mxmmadecv17_v7b8.so` (the champion plus the merge of v8) | `199876e1697f6182fbf2618fa5719b2bbc3211ad421e14e2e485f563f8c757d5` |
+
 Evidence: `docs/results/decode_cost_model.json`,
 `docs/results/decode_traffic_model.json`,
 `docs/results/route_table_d128.json`, `docs/results/route_table_b1_full.json`.
