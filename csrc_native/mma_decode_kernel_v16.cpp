@@ -1858,6 +1858,152 @@ __global__ void mma_combine_v5_kernel(const float *__restrict__ op,
   }
 }
 
+#ifndef MXFA_COMBINE_V7
+#define MXFA_COMBINE_V7 0
+#endif
+
+#ifndef MXFA_COMBINE_V7_WARPS
+#define MXFA_COMBINE_V7_WARPS 4
+#endif
+
+#ifndef MXFA_COMBINE_V7_MAX_GROUPS
+#define MXFA_COMBINE_V7_MAX_GROUPS 0
+#endif
+
+/*
+ * Combine v7: the warps of one CTA cooperate on one group.
+ *
+ * v3 gave every group one warp, and that warp walked the splits one load at a
+ * time.  The merge is not bandwidth bound.  In the single request regime it
+ * moves one megabyte, which is 0.7 us at the measured 1433 GB/s, so what it
+ * pays is the latency of the chain of dependent loads.  Qwen3-4B at batch 1 has
+ * 32 groups, so the whole merge ran on 32 warps and every one of them paid 64
+ * dependent loads of about 130 ns each.  That is the 8 to 13 us the merge cost
+ * inside the captured graph, and it is the difference between our kernel and
+ * the vendor's: the decode alone is 23.8 % faster, the merge gives it back.
+ *
+ * v5 shortened the chain inside one warp and paid for the shorter chain in
+ * registers: 170 registers per thread leave two warps per PEU, and a latency
+ * bound kernel does not want occupancy, it wants short chains.
+ *
+ * v7 splits the split dimension across the warps of a CTA instead.  Warp w
+ * takes the splits w, w + WARPS, ... , so the chain of a warp is ns / WARPS
+ * loads long, the loads of one warp do not depend on each other, and the warps
+ * of the CTA reduce their partial sums through the shared memory at the end.
+ * One CTA handles one group, so the grid is the number of groups.
+ *
+ * The maximum over the splits is reduced inside every warp with a shuffle, so
+ * no barrier is needed for it.  The sums of the splits are summed warp by warp
+ * instead of in the order of the split index, so the result is not bit for bit
+ * v1's; the difference is the rounding of a float32 sum of at most 64 terms,
+ * which is far inside the 1e-3 error gate of the routing table.
+ */
+template <int STATIC_SPLITS, int WARPS, int D>
+__global__ void mma_combine_v7_kernel(const float *__restrict__ op,
+                                      const float *__restrict__ lp,
+                                      uint16_t *__restrict__ out,
+                                      int B, int Hkv, int GQ, int HD,
+                                      int num_splits) {
+  constexpr int DPT = (D + 63) / 64;
+  __shared__ float s_m[64];              /* the split maxima of the group */
+  __shared__ float s_l[64];              /* the split sums of the group */
+  __shared__ float s_acc[WARPS][DPT * 64]; /* the partial sums of the warps */
+  __shared__ float s_wl[WARPS];          /* the partial sums of the split sums */
+
+  const int tid = threadIdx.x;
+  const int lane = tid & 63;
+  const int warp = tid >> 6;
+  const int group = blockIdx.x;
+  if (group >= B * Hkv * GQ) return;
+
+  const int q = group % GQ;
+  const int kvh = (group / GQ) % Hkv;
+  const int b = group / (GQ * Hkv);
+  const int ns = (STATIC_SPLITS > 0) ? STATIC_SPLITS : num_splits;
+  const size_t lse_row = (size_t)q * 4;
+
+  /* the maxima and the sums of the splits of this group.  The lanes that own
+   * no split write the neutral element, so the reduction below is branch free. */
+  float m_me = -3.0e38f;
+  float l_me = 0.f;
+  if (lane < ns) {
+    const size_t slot = ((size_t)lane * B + b) * Hkv + kvh;
+    m_me = lp[slot * GQ * 4 + lse_row + 0];
+    l_me = lp[slot * GQ * 4 + lse_row + 1];
+  }
+  s_m[lane] = m_me;
+  s_l[lane] = l_me;
+  __syncthreads();
+
+  /* the maximum over the splits of the group.  Every warp reduces the same 64
+   * values, so every warp gets the same maximum without a barrier.  The warp
+   * of this kernel is 64 lanes wide, so the butterfly has to start at offset
+   * 32; starting at 16 reduces only half of the lanes and leaves the two
+   * halves with different maxima, which weights the splits wrongly. */
+  float m_all = s_m[lane];
+#pragma unroll
+  for (int off = 32; off > 0; off >>= 1) {
+    m_all = fmaxf(m_all, __shfl_xor_sync(FULL_MASK64, m_all, off));
+  }
+
+  float acc[DPT];
+#pragma unroll
+  for (int i = 0; i < DPT; ++i) acc[i] = 0.f;
+  float lsum = 0.f;
+
+  if constexpr (STATIC_SPLITS > 0 && (STATIC_SPLITS % WARPS) == 0) {
+    /* the split count is a compile time constant, so the loop is unrolled and
+     * all the loads of a warp are in flight at the same time */
+#pragma unroll
+    for (int sp0 = 0; sp0 < STATIC_SPLITS; sp0 += WARPS) {
+      const int sp = sp0 + warp;
+      const float w = fa_exp2(s_m[sp] - m_all);
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      const float *opbase = op + (slot * GQ + (size_t)q) * HD;
+#pragma unroll
+      for (int i = 0; i < DPT; ++i) {
+        const int d = lane + i * 64;
+        if (d < D) acc[i] += opbase[d] * w;
+      }
+      lsum += s_l[sp] * w;
+    }
+  } else {
+    for (int sp = warp; sp < ns; sp += WARPS) {
+      const float w = fa_exp2(s_m[sp] - m_all);
+      const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+      const float *opbase = op + (slot * GQ + (size_t)q) * HD;
+#pragma unroll
+      for (int i = 0; i < DPT; ++i) {
+        const int d = lane + i * 64;
+        if (d < D) acc[i] += opbase[d] * w;
+      }
+      lsum += s_l[sp] * w;
+    }
+  }
+
+#pragma unroll
+  for (int i = 0; i < DPT; ++i) {
+    const int d = lane + i * 64;
+    if (d < D) s_acc[warp][d] = acc[i];
+  }
+  s_wl[warp] = lsum;
+  __syncthreads();
+
+  /* The final sum.  A CTA of one warp has 64 threads and a head dimension of
+   * 128, so the elements are walked in steps of the block size instead of one
+   * element per thread. */
+  for (int d = tid; d < D; d += (int)blockDim.x) {
+    float a = 0.f;
+#pragma unroll
+    for (int w = 0; w < WARPS; ++w) a += s_acc[w][d];
+    float l = 0.f;
+#pragma unroll
+    for (int w = 0; w < WARPS; ++w) l += s_wl[w];
+    const float inv_l = (l > 0.f) ? (1.f / l) : 0.f;
+    out[(size_t)group * D + d] = fast_f2h(a * inv_l);
+  }
+}
+
 /* Combine v2 computes the split weights once per (batch, kv head, query head)
  * instead of recomputing the same max/exp/sum for every output dimension.  One
  * C500 warp then walks the head dimension.  It is intentionally compile-time
@@ -1945,9 +2091,70 @@ __global__ void mma_combine_shared_kernel(const float *__restrict__ op,
   }
 }
 
+/* Launch the v7 merge.  The head dimension and the split count are template
+ * parameters, so both are dispatched at run time; the function returns false
+ * when the shape has no v7 specialisation and the caller falls back to v3. */
+template <int WARPS>
+static bool launch_combine_v7(const float *op, const float *lp, uint16_t *out,
+                              int B, int Hkv, int GQ, int D, int num_splits,
+                              mcStream_t stream) {
+  const int groups = B * Hkv * GQ;
+  if (groups <= 0) return true;
+  const int threads = 64 * WARPS;
+#define V7_LAUNCH(NS, DD) \
+  mma_combine_v7_kernel<NS, WARPS, DD><<<groups, threads, 0, stream>>>( \
+      op, lp, out, B, Hkv, GQ, D, num_splits)
+#define V7_BY_D(NS) \
+  do { \
+    switch (D) { \
+      case 64: V7_LAUNCH(NS, 64); break; \
+      case 128: V7_LAUNCH(NS, 128); break; \
+      case 256: V7_LAUNCH(NS, 256); break; \
+      default: return false; \
+    } \
+  } while (0)
+  switch (num_splits) {
+    case 1: V7_BY_D(1); break;
+    case 2: V7_BY_D(2); break;
+    case 4: V7_BY_D(4); break;
+    case 8: V7_BY_D(8); break;
+    case 16: V7_BY_D(16); break;
+    case 32: V7_BY_D(32); break;
+    case 64: V7_BY_D(64); break;
+    default: V7_BY_D(0); break;
+  }
+#undef V7_BY_D
+#undef V7_LAUNCH
+  return true;
+}
+
 extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
                                 void *O, int B, int Hkv, int GQ, int D,
                                 int num_splits, void *stream) {
+#if MXFA_COMBINE_V7
+  /* The cooperative merge: the warps of a CTA share the splits of one group.
+   *
+   * It wins where the merge is latency bound, which is the single request
+   * regime: there the group count is small, so the whole merge runs on a few
+   * warps and every one of them pays the full latency of the split chain.
+   * It loses where the merge is bandwidth bound, which is the serving regime
+   * with many requests: there the eight warps of a CTA read eight different
+   * splits at the same time and the memory system prefers one stream.
+   *
+   * MXFA_COMBINE_V7_MAX_GROUPS is the crossover.  Zero means that the
+   * cooperative merge is always used, which is what the builds of the
+   * measurement round used; a positive value falls back to v3 above it.  The
+   * decision is a host side one on the batch and the head counts, so it is
+   * baked into a captured graph without touching the device. */
+  if (num_splits <= 64 &&
+      (MXFA_COMBINE_V7_MAX_GROUPS == 0 ||
+       B * Hkv * GQ <= MXFA_COMBINE_V7_MAX_GROUPS)) {
+    if (launch_combine_v7<MXFA_COMBINE_V7_WARPS>(
+            (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O,
+            B, Hkv, GQ, D, num_splits, (mcStream_t)stream))
+      return;
+  }
+#endif
 #if MXFA_COMBINE_V5
   /* The chunked merge: the same arithmetic as v3, but the split partials are
    * read CHUNK at a time so that the load chain is shorter. */

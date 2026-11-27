@@ -100,7 +100,9 @@ def _install_capture(monkeypatch, calls):
         def combine(self, *args):
             calls.append(("combine", args))
 
-    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: Extension())
+    monkeypatch.setattr(
+        decoder_adapter, "_load_mma_extension", lambda build=None: Extension()
+    )
 
 
 def _shapes(batch=1, q_heads=32, kv_heads=8, head_dim=128):
@@ -165,6 +167,111 @@ def test_the_capture_uses_the_routing_table_without_synchronizing(
     # the split count of the routing table is the one that was launched
     # (argument 17 of the decode call is num_splits)
     assert calls[0][1][17] == 8
+
+
+def test_a_class_keeps_the_build_that_wins_at_every_kv_length():
+    """The build is part of the decision, not only the split count."""
+    cases = []
+    for kv, ratios in (
+        (128, {(16, "v3"): 0.5, (16, "v7"): 0.7}),
+        (8192, {(16, "v3"): 0.95, (16, "v7"): 0.9}),
+    ):
+        timing = {"vendor": [1.0] * 5}
+        quality = {"vendor": {"max_abs_err_vs_vendor": 0.0, "all_finite": True}}
+        for (splits, build), ratio in ratios.items():
+            label = f"mma_s{splits}" + (f"_{build}" if build else "")
+            timing[label] = [ratio] * 5
+            quality[label] = {"max_abs_err_vs_vendor": 1e-5, "all_finite": True}
+        cases.append({
+            "batch": 1, "seqlen": kv, "gq": 4, "head_dim": 128,
+            "kv_heads": 8, "page_size": 16,
+            "timing_samples_ms": timing, "quality": quality,
+        })
+    classes = build_graph_profile.build_classes(cases, 5.0, 1e-3)
+    entry = classes[0]
+    assert entry["route"] == "mma"
+    assert entry["splits"] == 16
+    assert entry["build"] == "v7"
+    assert entry["worst_case_improvement_pct"] == pytest.approx(10.0)
+
+
+def test_a_label_without_a_build_is_the_default_build():
+    assert build_graph_profile._parse_arm("mma_s32") == (32, "")
+    assert build_graph_profile._parse_arm("mma_s32_v7b8") == (32, "v7b8")
+    assert build_graph_profile._parse_arm("vendor") is None
+
+
+def test_the_capture_loads_the_build_the_routing_table_names(
+    monkeypatch, tmp_path
+):
+    """The build is part of the decision.
+
+    The warp count of the decode and the variant of the split merge are
+    compile time properties of the shared object, so a shape class can be
+    served by a different build than another class.  The table names the build
+    and the adapter has to load that one.
+    """
+    path = tmp_path / "graph_profile.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "kind": "c500_graph_routing",
+                "builds": {"v7b8": "mxmmadecv16_v7b8.so"},
+                "classes": [
+                    {
+                        "batch": 1,
+                        "gqa": 4,
+                        "head_dim": 128,
+                        "kv_heads": 8,
+                        "page_size": 16,
+                        "route": "mma",
+                        "splits": 64,
+                        "build": "v7b8",
+                        "worst_case_improvement_pct": 8.0,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MXFA_MMA_GRAPH_PROFILE", str(path))
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_ERROR", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_BUILDS", {})
+
+    loaded: list = []
+
+    class Extension:
+        def decode(self, *args):
+            loaded.append("decode")
+
+        def combine(self, *args):
+            loaded.append("combine")
+
+    monkeypatch.setenv("MXFA_MMA_DECODE", "auto")
+    monkeypatch.setattr(decoder_adapter, "_cuda_graph_capturing", lambda: True)
+    monkeypatch.setattr(
+        torch.cuda, "current_stream", lambda: _Stream()
+    )
+    monkeypatch.setattr(
+        decoder_adapter, "_mma_split_scratch", lambda *a, **k: (0, 0)
+    )
+    monkeypatch.setattr(backend, "_record_event", lambda payload: None)
+    monkeypatch.setattr(
+        decoder_adapter,
+        "_load_mma_extension",
+        lambda build=None: loaded.append(build) or Extension(),
+    )
+
+    query, key, value, block_table, cache_seqlens = _shapes()
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=0.088
+    )
+
+    assert result is not None
+    assert loaded[0] == "v7b8"
 
 
 def test_the_capture_falls_back_to_the_vendor_for_a_class_that_is_not_routed(

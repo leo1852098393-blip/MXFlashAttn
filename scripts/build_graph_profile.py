@@ -44,26 +44,51 @@ def load_cases(path: Path) -> tuple[list[dict], dict]:
     return payload.get("cases", []), payload
 
 
-def _case_improvements(case: dict) -> dict[int, float]:
-    """The improvement of every split count of one swept shape."""
+def _parse_arm(label: str) -> tuple[int, str] | None:
+    """The split count and the build of an arm label.
+
+    The label of an arm is `mma_s<splits>` for the sweeps that used a single
+    build and `mma_s<splits>_<build>` for the sweeps that compared more than
+    one build.  A label without a build suffix is the default build, which is
+    what every sweep before the build ladder used.
+
+    The build matters as much as the split count: the warp count of the decode
+    and the variant of the split merge are compile time properties of the
+    shared object, so a shape class can be served by one build and another
+    class by another one.
+    """
+    if not label.startswith("mma_s"):
+        return None
+    rest = label[len("mma_s"):]
+    build = ""
+    if "_" in rest:
+        rest, _, build = rest.partition("_")
+    try:
+        splits = int(rest)
+    except ValueError:
+        return None
+    if splits < 1:
+        return None
+    return splits, build
+
+
+def _case_improvements(case: dict) -> dict[tuple[int, str], float]:
+    """The improvement of every (split count, build) of one swept shape."""
     timing = case.get("timing_samples_ms", {})
     if "vendor" not in timing:
         return {}
     vendor_ms = _median(timing["vendor"])
     if vendor_ms <= 0.0:
         return {}
-    improvements: dict[int, float] = {}
+    improvements: dict[tuple[int, str], float] = {}
     for label, samples in timing.items():
         if label == "vendor" or not samples:
             continue
-        if not label.startswith("mma_s"):
-            continue
-        try:
-            splits = int(label[len("mma_s"):])
-        except ValueError:
+        arm = _parse_arm(label)
+        if arm is None:
             continue
         candidate_ms = _median(samples)
-        improvements[splits] = (vendor_ms - candidate_ms) / vendor_ms * 100.0
+        improvements[arm] = (vendor_ms - candidate_ms) / vendor_ms * 100.0
     return improvements
 
 
@@ -115,18 +140,18 @@ def build_classes(
     classes = []
     for key in sorted(grouped):
         entry = grouped[key]
-        splits = sorted({s for per_len in entry["by_kv_len"].values() for s in per_len})
-        best_splits = None
+        arms = sorted({a for per_len in entry["by_kv_len"].values() for a in per_len})
+        best_arm = None
         best_worst = None
         best_median = None
-        for split in splits:
+        for arm in arms:
             values = [
-                per_len[split]
+                per_len[arm]
                 for per_len in entry["by_kv_len"].values()
-                if split in per_len
+                if arm in per_len
             ]
             if len(values) != len(entry["by_kv_len"]):
-                continue  # the split was not measured at every KV length
+                continue  # the arm was not measured at every KV length
             worst = min(values)
             median = statistics.median(values)
             if (
@@ -134,9 +159,9 @@ def build_classes(
                 or worst > best_worst
                 or (worst == best_worst and median > best_median)
             ):
-                best_splits, best_worst, best_median = split, worst, median
+                best_arm, best_worst, best_median = arm, worst, median
         route = "mma"
-        if best_splits is None:
+        if best_arm is None:
             route = "vendor"
             best_worst = 0.0
             best_median = 0.0
@@ -152,14 +177,15 @@ def build_classes(
                 "kv_heads": entry["kv_heads"],
                 "page_size": entry["page_size"],
                 "route": route,
-                "splits": best_splits,
+                "splits": best_arm[0] if best_arm else None,
+                "build": best_arm[1] if best_arm else None,
                 "worst_case_improvement_pct": round(best_worst, 4),
                 "median_improvement_pct": round(best_median, 4),
                 "kv_lens": sorted(entry["kv_lens"]),
                 "improvement_by_kv_len": {
                     seqlen: {
-                        str(split): round(value, 4)
-                        for split, value in sorted(per_len.items())
+                        f"{arm[0]}_{arm[1]}".rstrip("_"): round(value, 4)
+                        for arm, value in sorted(per_len.items())
                     }
                     for seqlen, per_len in sorted(
                         entry["by_kv_len"].items(), key=lambda kv: int(kv[0])
@@ -179,6 +205,7 @@ def build_payload(
     provenance: list[dict] = []
     digests: set[str] = set()
     devices: set[str] = set()
+    builds: dict[str, str] = {}
     for path in sources:
         loaded, payload = load_cases(path)
         cases.extend(loaded)
@@ -194,6 +221,8 @@ def build_payload(
             digests.add(str(source["mma_so_sha256"]))
         if payload.get("device"):
             devices.add(str(payload["device"]))
+        for label, so_name in (source.get("mma_so") or {}).items():
+            builds[str(label)] = str(so_name)
 
     classes = build_classes(cases, minimum_improvement_pct, error_gate)
     routed = [c for c in classes if c["route"] == "mma"]
@@ -202,15 +231,16 @@ def build_payload(
         "kind": "c500_graph_routing",
         "device": sorted(devices),
         "candidate_so_sha256": sorted(digests),
+        "builds": builds,
         "sources": provenance,
         "gating": {
             "minimum_improvement_pct": minimum_improvement_pct,
             "error_gate": error_gate,
             "rule": (
                 "a class is routed to the MMA backend only when the chosen "
-                "split count wins by the gate at every swept KV length of the "
-                "class, so the baked graph decision cannot fall out of the "
-                "gate while the KV length grows"
+                "split count and build win by the gate at every swept KV "
+                "length of the class, so the baked graph decision cannot "
+                "fall out of the gate while the KV length grows"
             ),
         },
         "classes": classes,
@@ -246,12 +276,13 @@ def main() -> None:
     )
     for entry in payload["classes"]:
         print(
-            "  b{:<3} gq{:<2} d{:<4} {} splits={} worst={:+.2f}%".format(
+            "  b{:<3} gq{:<2} d{:<4} {} splits={} build={} worst={:+.2f}%".format(
                 entry["batch"],
                 entry["gqa"],
                 entry["head_dim"],
                 entry["route"],
                 entry["splits"],
+                entry["build"],
                 entry["worst_case_improvement_pct"],
             )
         )

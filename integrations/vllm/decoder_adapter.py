@@ -42,6 +42,12 @@ _m1_extension = None
 
 _mma_extension = None
 
+# The builds that the routing table can name.  The warp count of the decode and
+# the variant of the split merge are compile time properties of the shared
+# object, so a shape class can be served by one build and another class by
+# another one; the table names the build and the adapter loads it.
+_MMA_EXTENSIONS: dict[str, object] = {}
+
 
 _MMA_PROFILE = None
 _MMA_PROFILE_PATH = None
@@ -94,21 +100,37 @@ def _runtime_mma_so_sha256() -> str | None:
     return _sha256_file(str(_mma_extension_path().resolve()))
 
 
-def _load_mma_extension():
-    """Load the tensor-core (MACA 16x16x16 MMA) decode extension."""
+def _import_mma_extension(path: Path):
+    """Import one shared object under its own module name."""
+    # The binding's PYBIND11_MODULE name follows TORCH_EXTENSION_NAME.
+    # Research builds therefore export e.g. PyInit_mxmmadec_w4 rather
+    # than the default PyInit_mxmmadec symbol.
+    module_name = path.stem
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load MMA extension from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_mma_extension(build: str | None = None):
+    """Load the tensor-core (MACA 16x16x16 MMA) decode extension.
+
+    With no build the extension selected by MXFA_MMA_SO is loaded.  With a
+    build name the routing table decides which shared object serves the shape,
+    because the warp count of the decode and the variant of the split merge
+    are compile time properties.
+    """
     global _mma_extension
+    if build:
+        module = _MMA_EXTENSIONS.get(build)
+        if module is None:
+            module = _import_mma_extension(_mma_extension_path_for_build(build))
+            _MMA_EXTENSIONS[build] = module
+        return module
     if _mma_extension is None:
-        path = _mma_extension_path()
-        # The binding's PYBIND11_MODULE name follows TORCH_EXTENSION_NAME.
-        # Research builds therefore export e.g. PyInit_mxmmadec_w4 rather
-        # than the default PyInit_mxmmadec symbol.
-        module_name = path.stem
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"cannot load MMA extension from {path}")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _mma_extension = module
+        _mma_extension = _import_mma_extension(_mma_extension_path())
     return _mma_extension
 
 
@@ -147,6 +169,24 @@ def _cuda_graph_capturing() -> bool:
 _GRAPH_PROFILE = None
 _GRAPH_PROFILE_PATH = None
 _GRAPH_PROFILE_ERROR = None
+_GRAPH_PROFILE_BUILDS: dict[str, str] = {}
+
+
+def _mma_extension_path_for_build(build: str) -> Path:
+    """The shared object of a build that the routing table names.
+
+    The table maps a build name to a file name next to the selected research
+    build.  A name that the table does not know falls back to the selected
+    build, so a table without builds keeps working.
+    """
+    default = _mma_extension_path()
+    so_name = _GRAPH_PROFILE_BUILDS.get(build)
+    if not so_name:
+        return default
+    candidate = default.parent / so_name
+    if candidate.is_file():
+        return candidate
+    return default
 
 
 def _load_graph_profile():
@@ -165,11 +205,13 @@ def _load_graph_profile():
     gate while the graph replays.  Nothing in it touches the device.
     """
     global _GRAPH_PROFILE, _GRAPH_PROFILE_PATH, _GRAPH_PROFILE_ERROR
+    global _GRAPH_PROFILE_BUILDS
     path = os.getenv("MXFA_MMA_GRAPH_PROFILE", "").strip()
     if not path:
         _GRAPH_PROFILE = None
         _GRAPH_PROFILE_PATH = None
         _GRAPH_PROFILE_ERROR = None
+        _GRAPH_PROFILE_BUILDS = {}
         return None
     if path == _GRAPH_PROFILE_PATH:
         return _GRAPH_PROFILE
@@ -186,6 +228,10 @@ def _load_graph_profile():
             )
             table[key] = entry
         _GRAPH_PROFILE = table
+        _GRAPH_PROFILE_BUILDS = {
+            str(name): str(value)
+            for name, value in (payload.get("builds") or {}).items()
+        }
         _GRAPH_PROFILE_ERROR = None
     except Exception as exc:
         _GRAPH_PROFILE = None
@@ -206,25 +252,32 @@ def _graph_class(query, key_cache):
 
 
 def _graph_mma_selection(query, key_cache):
-    """The capture-time decision: host-side, no device synchronisation."""
+    """The capture-time decision: host-side, no device synchronisation.
+
+    It returns the split count, the reason and the build that serves the
+    shape.  The build is part of the decision because the warp count of the
+    decode and the variant of the split merge are compile time properties of
+    the shared object.
+    """
     override = int(os.getenv("MXFA_GRAPH_SPLITS", "0") or 0)
+    entry = _graph_class(query, key_cache)
+    build = entry.get("build") if entry else None
     if override > 0:
         # An explicit override of the split count, for the measurements that
         # compare split counts inside a captured graph.
-        return override, "graph_splits_override"
+        return override, "graph_splits_override", build
     if _load_graph_profile() is None:
         if _GRAPH_PROFILE_ERROR:
-            return None, f"graph_profile_error:{_GRAPH_PROFILE_ERROR}"
-        return None, "graph_profile_unavailable"
-    entry = _graph_class(query, key_cache)
+            return None, f"graph_profile_error:{_GRAPH_PROFILE_ERROR}", None
+        return None, "graph_profile_unavailable", None
     if entry is None:
-        return None, "graph_profile_no_class"
+        return None, "graph_profile_no_class", None
     if entry.get("route") != "mma":
-        return None, "graph_profile_vendor_selected"
+        return None, "graph_profile_vendor_selected", None
     splits = entry.get("splits")
     if not splits or int(splits) < 1:
-        return None, "graph_profile_no_splits"
-    return int(splits), "graph_profile_class_match"
+        return None, "graph_profile_no_splits", None
+    return int(splits), "graph_profile_class_match", build
 
 
 def _warm_graph_scratch(query, key_cache):
@@ -492,11 +545,12 @@ def _try_mma_split_decode(
     try:
         capturing = _cuda_graph_capturing()
         selection = "forced"
+        build = None
         if mode == "auto":
             if capturing:
                 # A capture may not synchronize with the device and bakes its
                 # decision, so the host-side routing table decides.
-                splits, selection = _graph_mma_selection(query, key_cache)
+                splits, selection, build = _graph_mma_selection(query, key_cache)
                 if splits is None:
                     return skip(selection)
             else:
@@ -513,7 +567,7 @@ def _try_mma_split_decode(
             # split count has to come from the host-side routing table.  The
             # operator's limit still applies.
             limit = int(os.getenv("MXFA_MMA_SPLITS", "0") or 0)
-            graph_splits, _ = _graph_mma_selection(query, key_cache)
+            graph_splits, _, build = _graph_mma_selection(query, key_cache)
             if graph_splits:
                 splits = max(1, min(limit, graph_splits))
                 selection = "forced_graph_profile"
@@ -523,7 +577,7 @@ def _try_mma_split_decode(
         else:
             splits = _mma_split_count(batch, kv_heads, cache_seqlens)
 
-        extension = _load_mma_extension()
+        extension = _load_mma_extension(build)
         stream = torch.cuda.current_stream().cuda_stream
         output = _mma_output_buffer(
             batch, q_heads, head_dim, query.dtype, query.device)

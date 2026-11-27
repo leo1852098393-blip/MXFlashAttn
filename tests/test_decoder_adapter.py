@@ -319,7 +319,7 @@ def test_mma_auto_uses_exact_profile_split_count(tmp_path, monkeypatch):
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
-    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
     monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
     monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
     from integrations.vllm import backend
@@ -389,7 +389,7 @@ def test_mma_auto_rejects_profile_from_other_warp_variant(tmp_path, monkeypatch)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
-    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
 
     assert decoder_adapter._try_mma_split_decode(
         query, key, value, block_table, cache_seqlens,
@@ -454,7 +454,7 @@ def test_mma_auto_rejects_profile_with_wrong_kv_head_count(tmp_path, monkeypatch
     monkeypatch.setattr(
         decoder_adapter,
         "_load_mma_extension",
-        lambda: load_calls.append(True),
+        lambda build=None: load_calls.append(True),
     )
 
     assert key.shape[2] == value.shape[2] == 4
@@ -522,7 +522,7 @@ def test_mma_auto_rejects_profile_for_different_shared_object_digest(
     monkeypatch.setattr(
         decoder_adapter,
         "_load_mma_extension",
-        lambda: load_calls.append(True),
+        lambda build=None: load_calls.append(True),
     )
 
     assert decoder_adapter._try_mma_split_decode(
@@ -596,7 +596,7 @@ def test_mma_auto_selects_only_runtime_variant_from_mixed_profile(tmp_path, monk
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE", None)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_PATH", None)
     monkeypatch.setattr(decoder_adapter, "_MMA_PROFILE_ERROR", None)
-    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
     monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
     monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
     from integrations.vllm import backend
@@ -659,7 +659,9 @@ def test_mma_never_runs_bfloat16_kernel(monkeypatch):
     monkeypatch.setattr(
         decoder_adapter,
         "_load_mma_extension",
-        lambda: pytest.fail("bf16 must not load the fp16-only MMA extension"),
+        lambda build=None: pytest.fail(
+            "bf16 must not load the fp16-only MMA extension"
+        ),
     )
 
     assert decoder_adapter._try_mma_split_decode(
@@ -672,7 +674,7 @@ def test_mma_graph_capture_clamps_forced_split_to_one(monkeypatch):
     query, key, value, block_table, cache_seqlens = make_mma_case()
     monkeypatch.setenv("MXFA_MMA_DECODE", "1")
     monkeypatch.setenv("MXFA_MMA_SPLITS", "8")
-    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda: extension)
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
     monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
     monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: True)
 

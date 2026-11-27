@@ -968,6 +968,119 @@ Evidence: `docs/results/e1_vendor_graph.json`,
 `docs/results/g2_vendor.json`, `docs/results/g2_nw2s32.json`,
 `docs/results/g2_nw1s64.json`.
 
+### Ceiling session nine (2026-11-27): a cooperative split merge, and a routing table that names a build
+
+The previous session closed the end to end gap and left one thing open: the
+split merge gives one warp to every (batch, KV head, query head) group, so in
+the single request regime the whole merge runs on **32 warps** and every one
+of them walks the splits one dependent load at a time.  The merge moves one
+megabyte there, which is 0.7 us at the measured 1433 GB/s, so it is **latency
+bound**: 64 dependent loads of about 130 ns.  The chunked merge of the
+previous session shortened the chain inside one warp and paid for it in
+registers.
+
+**v7 is a new kernel family for the merge** (`MXFA_COMBINE_V7`,
+`MXFA_COMBINE_V7_WARPS`, v16).  It splits the split dimension across the
+warps of a CTA: warp *w* takes the splits *w*, *w + WARPS*, ..., so the chain
+of a warp is `ns / WARPS` loads long and the loads of one warp do not depend
+on each other.  The warps reduce their partial sums through the shared memory
+at the end, one CTA handles one group, and the maximum over the splits is
+reduced inside every warp with a shuffle, so the weights need no barrier.
+The kernel is 30 registers and 2576 bytes of shared memory.
+
+**The measurement, at the production shape** (batch 1, 8192 keys, 4 query
+heads per KV head, 8 KV heads, head dim 128, scattered pages, CUDA graph
+replay, L2 flushed before every timed call):
+
+| arm | operator | against the vendor | the merge costs |
+| --- | --- | --- | --- |
+| the MetaX vendor backend | 82.4 us | - | - |
+| our decode, the v3 merge, 64 splits | 81.2 us | -1.55 % | 12.6 us |
+| our decode, the v7 merge, 2 warps | 81.7 us | -0.93 % | - |
+| our decode, the v7 merge, 4 warps | 77.3 us | **-6.21 %** | 9.2 us |
+| our decode, the v7 merge, 8 warps | 75.8 us | **-8.07 %** | 7.2 us |
+| our decode, no merge at all | 68.6 us | -16.77 % | - |
+
+The merge is 43 % cheaper and the operator **crosses the 5 % routing gate at
+the production shape for the first time**.  The arithmetic is the weighted sum
+of v1 with the splits summed warp by warp, so it is not bit for bit v1's; the
+worst element differs from the v3 merge by 5.96e-08 and the worst element of
+the output still differs from the vendor by 3.05e-05, the same as before.  The
+error gate of the routing table is 1e-3.
+
+**The cooperative merge is the wrong shape for the serving regime.**  Eight
+warps of a CTA read eight different splits at the same time, and a memory
+system that is already saturated prefers one stream: at batch 64 the v7 merge
+is 1.6 % behind the v3 merge, and at 32768 keys the decode alone is already
+3 % behind the vendor.  The kernel therefore takes the number of groups into
+account (`MXFA_COMBINE_V7_MAX_GROUPS`) and falls back to v3 above the
+crossover.  The decision is a host side one on the batch and the head counts,
+so it is baked into a captured graph without touching the device.
+
+**Two bugs that the measurement caught, both about the hardware and not about
+the algorithm.**  The warp of this kernel is **64 lanes** wide, so the maximum
+reduction needs the butterfly `32, 16, 8, 4, 2, 1`; the first version started
+at 16, reduced only half of the lanes, and left the two halves of a group with
+different maxima.  And a CTA of one warp has 64 threads while the head
+dimension is 128, so the first version never wrote half of the output.  A
+third difference was a build flag: `MXFA_WARP_BARRIER` replaces the
+`__syncthreads()` of the staging step with a `__syncwarp()`, which is correct
+for a CTA of one warp and 7 % faster there.  The first v7 builds did not carry
+it and their decode looked 7 % slower than the champion's; the control that
+settled it was the same source with the v7 merge switched off, whose decode
+was exactly as slow.
+
+**The routing table now names a build, not only a split count.**  The variant
+of the merge and the warp count of the decode are compile time properties of
+the shared object, so `scripts/build_graph_profile.py` keeps the best
+`(split count, build)` per shape class and `scripts/build_graph_profile.py`'s
+output carries the build of every class and the map from a build name to its
+file.  The adapter loads the shared object that the class names; a table
+without builds keeps working and falls back to the selected build.  The
+sweep that feeds it is `csrc_native/bench_route_table.py`, which measures the
+way a worker runs it: the operator is replayed out of a CUDA graph, the L2
+is flushed before every timed call and the pages are scattered the way a real
+pool hands them out.
+
+Evidence: `docs/results/v7_merge_b1_8k.json`,
+`docs/results/v7_merge_b1_32k.json`, `docs/results/v7_merge_b64_8k.json`,
+`docs/results/v7b_b1_8k.json`, `docs/results/v7b_b1_32k.json`,
+`docs/results/v7b_b64_8k.json`.
+
+**The end to end record: the first product level win of the tensor-core
+decode backend.**  Qwen3-4B, 8128 prompt tokens, 64 decode tokens, one
+request, CUDA graphs with the capture sizes 1, 2 and 4, three runs per arm,
+the same worker for every arm.  The dispatch log of every arm recorded 108
+`mma_split_decode` events, all of them `graph_splits_override` with 64 splits.
+
+| arm | the runs | mean tok/s | against the vendor |
+| --- | --- | --- | --- |
+| the MetaX vendor backend | 99.06, 101.99, 101.73 | 100.93 | - |
+| our backend, the v3 merge, 64 splits | 101.09, 101.39, 101.15 | 101.21 | +0.28 % |
+| our backend, the **v7 merge**, 64 splits | 103.06, 102.88, 102.92 | **102.95** | **+2.00 %** |
+
+The cooperative merge is +1.72 % over the v3 merge (1.95 %, 1.47 % and 1.75 %
+in the three repeats, so the sign does not depend on the run) and it turns the
+backend from parity into a win: **+2.00 % against the MetaX vendor end to
+end**.  The gain is 5.4 us per layer of the merge, which is what the operator
+level measured (12.6 us down to 7.2 us).
+
+**A methodology note, because the first attempt produced a number that looks
+like a result.**  The first version of the measurement used `--mma-mode
+force`, and in that mode the worker does not see the split limit, so the
+capture fell back to a single slice: the decode ran on eight CTAs and the arm
+measured 81.73 tok/s.  The dispatch log shows it - the capture reported
+`selection=forced, kv_splits=1` - but the number reads as a slow backend
+rather than as a broken setup.  The mode is `auto` and the split count comes
+from `MXFA_GRAPH_SPLITS`, and a run only counts when the dispatch log shows
+`graph_splits_override`.
+
+Evidence: `docs/results/v8_1_vendor.json`, `docs/results/v8_1_v3s64.json`,
+`docs/results/v8_1_v7b8s64.json`, `docs/results/v8_2_vendor.json`,
+`docs/results/v8_2_v3s64.json`, `docs/results/v8_2_v7b8s64.json`,
+`docs/results/v8_3_vendor.json`, `docs/results/v8_3_v3s64.json`,
+`docs/results/v8_3_v7b8s64.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -976,6 +1089,11 @@ are kept because they bound the remaining search space.
 | Direction | Result | Decision |
 | --- | --- | --- |
 | The swizzled 128-column shared layout: eight CTAs per PEU without the bank conflict (`MXFA_SWIZZLE`, v16) | 1437.6 GB/s at split 8 (+0.95 %) and 1426.9 at split 12 (-0.4 %) against the champion's 1432.8; correct to 3.05e-05 | Rejected: the extra resident warp is worth about one per cent, and the padding of the stride and the seventh CTA are the same decision |
+| The cooperative merge with two warps (`MXFA_COMBINE_V7_WARPS=2`) | 81.7 us against 75.8 us for eight warps and 82.4 us for the vendor, at the production shape | Rejected: the chain of a warp is still 32 loads long |
+| The cooperative merge in the serving regime | 1632.5 us against 1595.4 us for the v3 merge at batch 64 | Rejected for that regime; the kernel falls back to v3 above `MXFA_COMBINE_V7_MAX_GROUPS` |
+| The first v7 builds, without the champion's warp barrier | the decode 74.2 us against 68.6 us for the champion | Rejected: the builds did not carry `MXFA_WARP_BARRIER`; the control with the merge switched off was exactly as slow |
+| The 32 lane butterfly in the maximum reduction of the merge | an error of 1.2e-3 against the vendor | Rejected: the warp of this kernel is 64 lanes wide, so the butterfly starts at 32 |
+| The output write of the one warp variant of the merge | 2048 of 4096 elements were never written | Rejected: a CTA of one warp has 64 threads and the head dimension is 128 |
 | The V fragment read widened to one 8-byte load per dim tile (probe, v16) | 1441.6 against 1433.3 GB/s, +0.6 % | Rejected: the narrow reads are not the cost, their latency is - and this probe is the ceiling of every widening route |
 | The Q fragments re-read per dim tile instead of kept in registers, re-tested on the champion build | 1253.3 against 1432.5 GB/s, -12.5 % | Rejected, the Q fragments have to stay in registers |
 | The shared-memory throttle: seven resident warps is the plateau | five CTAs -9.4 %, four CTAs -19.4 %, eight CTAs at best +0.95 % | Measured, not a direction: the shared footprint is not what the kernel is short of |
