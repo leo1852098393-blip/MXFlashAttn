@@ -22,6 +22,12 @@ The reason was not the memory system, not the tensor core and not the shared
 memory.  It was a **per-element branch in the staging loop**, and after that
 the **split merge**.
 
+The single shape above is the shape where the two implementations are
+closest.  Over the 140 shapes of the dispatch sweep the self written kernel
+wins **136** and loses **4**, with a **median improvement of 19.3 %** and a
+best case of **50.6 %**; 124 shapes clear the 5 % routing gate and those are
+exactly the shapes the profile sends to the MMA backend (section 4.3).
+
 ---
 
 ## 2. What the previous session had measured, and what it had missed
@@ -296,6 +302,48 @@ What is left of the merge is its launch, the ramp of the second grid and its
 tail - none of which the kernel itself can remove.
 
 ---
+
+## 4.3 The head to head over every swept shape
+
+The comparison above is one shape, and it is the shape where the two
+implementations are closest.  The interleaved sweep that the dispatch profile
+is built from holds the timing samples of the candidate at every split count
+and of the vendor, measured in the same process against the same tensors, for
+140 logical shapes.  `scripts/summarize_head_to_head.py` turns that sweep into
+the head to head table (`docs/results/head_to_head_v6.json`):
+
+| | |
+| --- | --- |
+| shapes | 140 (70 at head_dim 128, 70 at head_dim 64) |
+| candidate wins | **136** |
+| candidate loses | 4 |
+| shapes at or above the 5 % routing gate | **124** - exactly the shapes the profile routes to the MMA backend |
+| median improvement | **+19.27 %** |
+| mean improvement | +21.40 % |
+| best improvement | +50.59 % (`b64_kv128_gq4_d128`, split 1) |
+| worst | -2.45 % (`b32_kv2048_gq8_d128`, split 8) |
+| maximum absolute error against the vendor | 2.44e-04 |
+| shapes outside the error gate | 0 |
+| non finite outputs | none |
+
+| improvement band | shapes |
+| --- | --- |
+| >= 20 % | 68 |
+| 10 % to 20 % | 40 |
+| 5 % to 10 % | 16 |
+| 0 % to 5 % | 12 |
+| loss | 4 |
+
+The single shape that the ceiling session used for the whole story,
+`b64_kv8192_gq8_d128`, is one of the twelve shapes inside the 0 % to 5 % band:
+at 8192 keys and a batch of 64 the vendor's own split-KV path is already at
+the bandwidth limit, so there is nothing left to win there.  The shapes where
+the self written kernel wins are the ones with a short KV or a small batch,
+where the vendor's fixed overhead dominates.
+
+The sweep was measured against the champion digest
+`47f532888dd538c7dbf067c8dcddb3053f0c9ce3e5f202a1ca55a62b6a1196a4`, so this
+table is anchored to the same binary the dispatch profile is bound to.
 
 ## 5. Negative records kept from this session
 

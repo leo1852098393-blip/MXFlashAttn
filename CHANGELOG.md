@@ -41,6 +41,15 @@ Baseline: v1.5.0 (`1b8b143`).
 
 ### Measured results
 
+- The self written tensor-core decode kernel wins **136 of the 140 shapes** of
+  the dispatch sweep against the MetaX vendor, with a **median improvement of
+  19.27 %**, a mean of 21.40 % and a best case of 50.59 %.  The four losses are
+  between -0.06 % and -2.45 %.  **124 shapes** clear the 5 % routing gate and
+  those are exactly the shapes the dispatch profile routes to the MMA backend;
+  no shape fails the error gate and no output is non finite
+  (`docs/results/head_to_head_v6.json`, produced by
+  `scripts/summarize_head_to_head.py` from the same interleaved sweep that
+  the profile is built from).
 - The frozen W4 tensor-core candidate is correct across the whole 70 logical
   shape matrix, with a maximum absolute difference versus vendor of
   `2.44140625e-4`.
