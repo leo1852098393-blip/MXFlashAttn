@@ -423,6 +423,24 @@ champion (15 rounds, same shape as the final A/B):
 | Q fragment re-read per dim tile (`MXFA_V10_QFRAG_LATE`) | 1174.3 | rejected |
 | NWARP=2 + NOPRED + VFRAG_EARLY | 1332.0 (split 1) | rejected |
 
+The shared-memory row stride was swept for the first time.  The fragment reads
+are narrow - 32 two-byte reads for the PV products - and the address
+arithmetic says the default stride (144 halves) puts four lanes on every bank
+of the K read and of the V read.  Halving the conflict degree does not help:
+
+| stride padding | stride | best GB/s | blocks per PEU |
+| --- | --- | --- | --- |
+| **16 (default)** | 144 | **1359.9** | 7 |
+| 8 | 136 | 1359.0 | 7 |
+| 24 | 152 | 1337.8 | 6 |
+| 40 | 168 | 1336.5 | 6 |
+| 56 | 184 | 1221.2 | 5 |
+
+So the cost of the fragment reads is not the bank conflicts: it is the width of
+the reads, which is fixed by the MMA fragment layout.  The only route left is a
+register-level transpose of V, which the shared-memory transpose already
+rejected twice.
+
 `MXFA_V9_ALT_BUF` also needed a second fix: the alternating buffers are
 addressed as `warp * BUFFER_COUNT + (it & 1)`, so with one buffer per warp the
 index runs past the shared-memory allocation and the kernel writes outside the

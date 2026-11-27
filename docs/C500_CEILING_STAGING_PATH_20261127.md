@@ -203,11 +203,19 @@ The probe says the same addressing with the same pipeline reaches 1502 GB/s
 without the real fragment reads, and 1366 GB/s with them.  The champion is at
 1359 GB/s, so the branch-free staging path removed the gap to the probe
 almost completely.  What is left is the fragment-read layer itself (9 %) and
-the arithmetic (5 %).  The only untested way to make the fragment reads
-cheaper is a register-level transpose of V - the shared-memory transpose was
-measured twice and is 2.7x slower, because the transposing store hits a bank
-conflict.  A shuffle-based transpose avoids the store, at the cost of a much
-larger change to the fragment layout.
+the arithmetic (5 %).
+
+The fragment reads are narrow - 32 two-byte reads for the PV products - and
+the address arithmetic says the default shared-memory stride puts four lanes
+on every bank of the K read and of the V read.  Sweeping the stride (the
+padding was never swept before) shows that this is not what costs the 9 %:
+halving the conflict degree changes nothing (1359.0 vs 1359.9 GB/s) and a
+larger stride only loses occupancy.  The cost is the width of the reads,
+which is fixed by the MMA fragment layout.  The only untested way to make the
+fragment reads cheaper is a register-level transpose of V - the shared-memory
+transpose was measured twice and is 2.7x slower, because the transposing
+store hits a bank conflict.  A shuffle-based transpose avoids the store, at
+the cost of a much larger change to the fragment layout.
 
 ---
 
