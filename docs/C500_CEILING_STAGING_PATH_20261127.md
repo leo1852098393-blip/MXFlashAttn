@@ -11,15 +11,16 @@ line stays unpublished.
 ## 1. Headline
 
 The decode ceiling was recalibrated twice in one session, and the second
-recalibration moved the number by 59 %:
+recalibration moved the number by 60 %:
 
 | what | before | after |
 | --- | --- | --- |
-| our champion, paged decode | 857 GB/s | **1359 GB/s** |
-| gap to the vendor FA2 | 1.60x | **1.011x** |
+| our champion, paged decode | 857 GB/s | **1368 GB/s** |
+| gap to the vendor FA2 | 1.60x | **1.004x** |
 
 The reason was not the memory system, not the tensor core and not the shared
-memory.  It was a **per-element branch in the staging loop**.
+memory.  It was a **per-element branch in the staging loop**, and after that
+the **split merge**.
 
 ---
 
@@ -175,12 +176,35 @@ the vendor (1358.8 vs 1346.1 GB/s).
 | hardware read peak | 1611 | the streaming peak of the C500 |
 | same addressing, no shared memory, no MMA | 1521 | probe mode 0 |
 | same addressing + staging + barrier + fragment reads | 1366 | probe mode 4 |
-| **our champion** | **1359** | v9 + NOPRED + VFRAG_EARLY, NWARP=1, split 4 |
+| **our champion** | **1368** | v9 + NOPRED + VFRAG_EARLY + warp-per-group merge, split 12 |
 | MetaX FA2 decode | 1374 | `flash_attn_with_kvcache`, split 8 |
 
-The gap to the vendor is 1.011x.  The champion is at 99.5 % of the probe's
-fragment-read layer, and the probe attributes the distance to the pure-move
-ceiling to the fragment reads (9 %) and the arithmetic (5 %).
+The gap to the vendor is 1.004x.  The champion is now above the probe's
+fragment-read layer, because the probe never included the split merge and the
+merge is now four times cheaper than it was.
+
+## 4.1 Where the remaining time goes
+
+The probe measured the ceiling in a separate, simplified kernel.  Removing the
+fragment reads and the arithmetic from the champion itself locates the time in
+the real kernel (21 rounds, split 4, all arms without the merge):
+
+| build | GB/s | what it costs |
+| --- | --- | --- |
+| champion with the merge | 1363.3 | - |
+| champion without the merge | 1451.9 | the merge was 6.5 % |
+| V fragment read replaced by a constant | 1501.1 | the V fragment reads are 3.3 % |
+| K fragment read replaced by a constant | 1485.7 | the K fragment reads are 2.3 % |
+| no MMA and no softmax | 1586.0 | the arithmetic is 9.2 % |
+
+Two things follow.  The transposed V layout - the last open idea for the
+fragment reads - can win at most 3.3 %, and a register-shuffle transpose
+would have to pay for its shuffles out of that, so the route is closed by
+measurement.  And the split merge, at 6.5 %, was the only block big enough to
+matter: it moved a few megabytes at 100 GB/s while the decode kernel reads
+1360 GB/s, because every output element recomputed the split weights on its
+own.  Giving every group one warp and computing the weights once took the
+merge from 6.5 % to 1.7 % and the champion from 1360 to 1368 GB/s.
 
 ---
 

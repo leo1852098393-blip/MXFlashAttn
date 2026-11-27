@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "mxflashattn_mma_v16_sweep_manifest",
+  "plan_id": "v1.6.0-mma-coarse",
+  "stage": "coarse",
+  "status": "local_plan_not_run",
+  "publish_allowed": false,
+  "created_at_unix": 1795747941.553681,
+  "source_commit": "658ce86",
+  "target": {
+    "device": "MetaX C500",
+    "phase": "decode",
+    "query_len": 1,
+    "dtype": "float16",
+    "reference": "vllm_metax flash_attn_with_kvcache"
+  },
+  "candidate": {
+    "mma_so": "mxmmadecv9_w1npfe.so",
+    "mma_nwarp": 1,
+    "sha256": "47f532888dd538c7dbf067c8dcddb3053f0c9ce3e5f202a1ca55a62b6a1196a4"
+  },
+  "settings": {
+    "batches": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      64
+    ],
+    "seqlens": [
+      128,
+      512,
+      2048,
+      4096,
+      8192
+    ],
+    "gq": [
+      4,
+      8
+    ],
+    "splits": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32
+    ],
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "warmup_rounds": 20,
+    "rounds": 100,
+    "seed": 20261130,
+    "mma_so": "mxmmadecv9_w1npfe.so",
+    "mma_nwarp": 1
+  },
+  "thresholds": {
+    "minimum_improvement_pct": 5.0,
+    "maximum_abs_error": 0.001
+  },
+  "expected": {
+    "logical_shape_count": 70,
+    "split_configuration_count": 420
+  },
+  "manifest_sha256": "33966c89aec2e09ea34a248077418fb61a70d0b503ba7d977fbb5c26b1656d03"
+}

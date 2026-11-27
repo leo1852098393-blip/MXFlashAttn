@@ -376,18 +376,23 @@ Evidence: `docs/results/ab_round11_ladder.json`,
 
 ### The dispatch profile is rebuilt for the new champion
 
-`docs/results/c500-mma-profile-ceiling-v5-2026-11-27.json` replaces the v4
+`docs/results/c500-mma-profile-ceiling-v6-2026-11-27.json` replaces the v5
 table.  It is measured the same way as before - 140 exact shapes (batch 1-64,
 KV 128-8192, GQA 4 and 8, head dimension 64 and 128, 8 KV heads, page 16), 100
 rounds each, the MMA backend and the vendor timed in the same process against
-the same tensors - but against the new champion.
+the same tensors - but against the champion with the warp-per-group merge.
 
-| | v4 (857 GB/s champion) | v5 (1359 GB/s champion) |
-| --- | --- | --- |
-| points | 212 | 250 |
-| shapes routed to the MMA backend | 72 | **110** |
-| coverage, head dimension 64 | 48/70 | **70/70** |
-| coverage, head dimension 128 | 24/70 | **40/70** |
+| | v4 (857 GB/s) | v5 (1359 GB/s) | v6 (1368 GB/s) |
+| --- | --- | --- | --- |
+| points | 212 | 250 | 264 |
+| shapes routed to the MMA backend | 72 | 110 | **124** |
+| coverage, head dimension 64 | 48/70 | 70/70 | **70/70** |
+| coverage, head dimension 128 | 24/70 | 40/70 | **54/70** |
+| coverage over all measured shapes | - | 78.6 % | **88.6 %** |
+
+The cheaper merge is why the table grows: the MMA backend has to beat the
+vendor by 5 % to be selected, and it now does so on 14 more head-dimension-128
+shapes.
 
 The profile is bound to one exact build: `mma_so`, `mma_variant` (`nwarp1`) and
 the SHA-256 of the shared object.  The decoder adapter refuses a profile whose
@@ -396,8 +401,8 @@ C500 (`docs/results/runtime_profile_check.json`):
 
 | runtime | result |
 | --- | --- |
-| champion + v5 profile | the MMA backend is selected, `max_abs_err <= 2.44e-04`, all finite |
-| any other build + v5 profile | refused, `profile_so_sha256_mismatch`, stays on the vendor |
+| champion + profile | the MMA backend is selected, `max_abs_err <= 2.44e-04`, all finite |
+| any other build + profile | refused, `profile_so_sha256_mismatch`, stays on the vendor |
 | champion, no profile | stays on the vendor |
 
 `scripts/merge_mma_profiles.py` now carries the shared-object digest into a
@@ -406,7 +411,7 @@ identity check.
 
 The build is byte reproducible: two consecutive builds of the champion from
 the same source give the same SHA-256
-(`8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51`), so the
+(`47f532888dd538c7dbf067c8dcddb3053f0c9ce3e5f202a1ca55a62b6a1196a4`), so the
 digest in the profile identifies the source commit, not a random build.
 
 ### Four variants re-tested under the branch-free staging path
