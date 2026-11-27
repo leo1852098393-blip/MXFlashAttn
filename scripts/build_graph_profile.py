@@ -454,12 +454,14 @@ def build_payload(
     min_kv_len: int | None = None,
     mode: str = "envelope",
     profiles: list[tuple[int, int]] | None = None,
+    so_sha256: dict[str, str] | None = None,
+    build_recipe: dict[str, str] | None = None,
 ) -> dict:
     cases: list[dict] = []
     provenance: list[dict] = []
     digests: set[str] = set()
     devices: set[str] = set()
-    builds: dict[str, str] = {}
+    builds: dict[str, object] = {}
     for path in sources:
         loaded, payload = load_cases(path)
         cases.extend(loaded)
@@ -478,6 +480,22 @@ def build_payload(
         for label, so_name in (source.get("mma_so") or {}).items():
             builds[str(label)] = str(so_name)
 
+    # A file name is not an identity.  The file is rebuilt, and the hash of a
+    # rebuilt file moves even when the code is identical - the same source and
+    # the same flags produced two different files with the same behaviour in
+    # this session.  The table therefore carries the hash of the artifact that
+    # was measured and the recipe hash of the build, so that the adapter can
+    # tell a rebuilt artifact from the measured one, and a table without a
+    # hash keeps working.
+    for label, sha in (so_sha256 or {}).items():
+        entry = builds.get(label)
+        if entry is None:
+            continue
+        builds[label] = {
+            "file": str(entry),
+            "sha256": str(sha).strip().lower(),
+            "recipe": (build_recipe or {}).get(label),
+        }
     if mode == "lifetime":
         if not profiles:
             raise SystemExit(
@@ -567,6 +585,13 @@ def main() -> None:
                         help="one served request profile of the lifetime rule: "
                              "the prompt length and the number of generated "
                              "tokens, separated by a colon (repeatable)")
+    parser.add_argument("--so-sha256", action="append", default=None,
+                        metavar="LABEL=SHA256",
+                        help="the hash of the shared object that was "
+                             "measured for a build (repeatable)")
+    parser.add_argument("--build-recipe", action="append", default=None,
+                        metavar="LABEL=RECIPE",
+                        help="the recipe hash of a build (repeatable)")
     args = parser.parse_args()
 
     profiles = None
@@ -576,6 +601,13 @@ def main() -> None:
             prompt, _, tokens = item.partition(":")
             profiles.append((int(prompt), int(tokens)))
 
+    def _pairs(values):
+        result = {}
+        for item in values or []:
+            label, _, value = item.partition("=")
+            result[label.strip()] = value.strip()
+        return result
+
     payload = build_payload(
         args.sweep,
         args.minimum_improvement_pct,
@@ -584,6 +616,8 @@ def main() -> None:
         args.min_kv_len,
         args.mode,
         profiles,
+        _pairs(args.so_sha256),
+        _pairs(args.build_recipe),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

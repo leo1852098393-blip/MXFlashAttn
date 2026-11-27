@@ -1301,6 +1301,165 @@ Three things follow, and they are open:
   The routing table now says so per class instead of hiding it in a single
   envelope.
 
+### 4.11 What can be advanced without a device
+
+The device of this session is rented out, so this section is the record of
+what was still possible, what was produced, and what is still missing.  The
+boundary is narrow and it is worth writing down exactly, because the
+difference between a claim and a measurement is the whole point of this
+document.
+
+| can be done without a device | cannot be done without a device |
+| --- | --- |
+| compile a candidate and read its resource usage | time anything |
+| prove the arithmetic and the addressing of a kernel on the host | claim that a change is faster |
+| hash the artifacts that a measurement refers to | rebuild a routing table from a new sweep |
+| decide what the next session has to measure first | say anything about the long KV end or the serving regime |
+
+#### 4.11.1 The static screen: a candidate is filtered before it costs a GPU hour
+
+The cooperative merge of section 4.9 had one knob left, the warp count, and
+section 4.9 measured it: eight warps is the optimum and sixteen is slower.
+**The compiler can say why, without a device.**  `mxcc -resource-usage`
+reports the registers, the shared memory, the stack frame and the static warp
+limit of every kernel a build instantiates, and those are properties of the
+code and not of the device.
+
+The cooperative merge at head dim 128, over the eight instantiations of the
+split count:
+
+| the build | registers | shared memory | stack frame |
+| --- | --- | --- | --- |
+| four warps | 30 to 46 | 2576 bytes | 0 |
+| **eight warps** | **24 to 34** | **4640 bytes** | 0 |
+| sixteen warps | 34 to 36 | 8768 bytes | 0 |
+
+Two things are settled by the compiler alone.  **No variant spills a
+register**: the stack frame is zero everywhere, so the merge is not losing
+anything to the register file.  And the sixteen warp build is **worse on both
+resources** - it doubles the shared memory of the cross warp reduction and it
+uses more registers than the eight warp build, in exchange for a load chain
+that is only half as long.  The extra parallelism is not free.
+
+What the static report cannot say is whether a CTA of 1024 threads is
+co-resident: the compiler reports the same limit of eight warps per PEU for
+every variant, so the question stays open, and it is the occupancy probe of
+section 4.4, which needs the device.
+
+`csrc_native/static_build_ledger.py` turns this into a pipeline: it compiles
+a list of candidates, records for every one of them the source hash, the
+flags, the compiler version, the recipe hash and the resource table of every
+kernel, and it **refuses a flag that the build does not know**, because a
+ledger that quietly measured a different build is worse than no ledger.  The
+first version of the ledger did exactly that - it ignored the overrides
+because the names did not match - and the five builds it measured came out
+with the same recipe hash.  The guard is the fix and it has a test.
+
+#### 4.11.2 The identity of a build, and the hole it closes
+
+Section 4.9 produced an accident that is worth keeping: the shipped
+`mxmmadecv16_v7b8.so` and a rebuild from **the same source and the same
+flags**, `mxmmadecv16_v7b8c.so`, have **different hashes** and **the same
+behaviour** - 0.076544 ms flushed, the same 3.05e-05 error, bit for bit the
+same output.
+
+The hash of a file is therefore not the identity of a build, and the routing
+table of section 4.10 named a build by **file name**.  A deployment that
+rebuilt that file would have kept the routing decision and lost the
+measurement behind it, silently.
+
+Two things fix it, and both of them work without a device:
+
+* **The recipe hash is the stable identity.**  It is the hash of the source
+  content, the ordered list of the flags and the compiler version.  It is the
+  same across rebuilds and it changes when the code or the flags change.
+  The ledger computes it for every candidate.
+* **The hash of the artifact is the link to the measurement.**  The routing
+  table now carries the hash of the shared object that was measured next to
+  its file name, and the adapter **checks it while the graph is captured** -
+  a host side check, so it is legal during a capture.  A file that does not
+  match makes the class fall back to the vendor with the reason
+  `graph_profile_build_sha_mismatch`, because the measurement behind the
+  table does not describe that file.  A table without a hash keeps working,
+  so the old tables are unaffected.
+
+Evidence: `docs/results/static_ledger.json`,
+`docs/results/graph_profile_v10.json`, `docs/results/v7b8_repro.json`.
+
+#### 4.11.3 The merge on the host: the arithmetic and the addressing, proved
+
+`csrc_native/sim_merge.py` models the merge in float32 on the host, in the
+exact order the kernels use - the weights are `2^(m_s - M)` with the global
+maximum over the splits, the normaliser is the sum of the weighted split
+sums, and the output is `a * (1/l)` rather than `a / l`, because that is what
+the kernel writes.  It answers three questions that a new merge family has to
+answer before it is worth a GPU hour.
+
+**What error does the merge itself add?**  Against a float64 reference, with
+8192 keys and 64 splits:
+
+| the order | the worst element, against the float64 reference |
+| --- | --- |
+| the v3 order, the splits in the order of the index | 3.0e-07 |
+| the v7 order, the splits warp by warp | **1.5e-07** |
+| a butterfly order, the order a shuffle based family would use | 8.7e-08 |
+
+The order that the cooperative merge introduced is **more accurate** than the
+one it replaced, not less: a warp that sums eight splits has a shorter chain
+than a warp that sums sixty four.  The whole contribution of the merge to the
+error of the backend is around 1e-7, which is **two orders below** the
+3.05e-05 that the partial results of the decode already carry and **four
+orders below** the 1e-3 gate of the routing table.
+
+There is also a sharp property here: **with as many warps as splits the
+cooperative merge degenerates into the v3 merge bit for bit.**  Warp *w* then
+takes exactly one split, and the partial sums of the warps are added in the
+order of the warp index, which is the order of the split index.  The two
+merges differ only when a warp takes more than one split, which is the
+production case of eight warps and sixty four splits.
+
+**Can the merge amplify the error of the partials?**  No, and it cannot:
+the merged output is a **convex combination** of the partial results, the
+weights are non negative and they sum to one, so a weighted average of
+perturbed terms cannot amplify their relative error.  The model injects a
+known relative error into the partials and measures the relative error of the
+merged output, and the amplification is one.  The condition number of the
+reduction is one, which means **the next merge family is free to restructure
+the layout and the reduction order**: the numerics do not constrain it.
+
+**Is the addressing correct?**  The model enumerates the whole address space
+of the scratch and proves that every partial is addressed exactly once and
+that every output element is written exactly once.  Two of the bugs of the
+last session were of this kind - the 32 lane butterfly and the one warp
+variant that wrote half of the output - and both of them were found by the
+device, because nothing else was looking.
+
+#### 4.11.4 What still needs the device
+
+The static work removes the guesswork and it does not remove the work:
+
+* **The cost of the merge.**  It is 7.2 us against a floor of about 1 us, and
+  the static report says the next knob in that direction is the wrong one.
+  The next family has to change the data layout, and only the device can say
+  whether it is faster.
+* **The long KV end** (16384 keys and above) and **the serving regime**
+  (two or more concurrent requests) are losses that no static argument can
+  turn into wins.
+* **The routing table** has to be rebuilt from a new sweep whenever the
+  kernel changes, and a sweep needs the device.
+* **The recipe hash of the measured builds** is known for the champion of the
+  cooperative merge family, and the other builds need their recipes
+  confirmed the same way.
+
+`scripts/run_ceiling_campaign.sh` is the answer to the last point and to the
+quota: it runs the whole chain - the builds, the static screen, the sweep,
+the table and the end to end run - in one command, in the order of the cost,
+so that the next device hour is spent on measurement and not on preparation.
+
+Evidence: `docs/results/static_ledger.json`,
+`docs/results/graph_profile_v10.json`, `docs/results/v7b8_repro.json`,
+`docs/results/v7b16_prod.json`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -1525,6 +1684,19 @@ python scripts/validate_graph_worker.py --mode mma_graph --graphs \
   --mma-mode auto --mma-so mxmmadecv16_v7b8.so --graph-profile graph_profile_v10.json \
   --output v10_table_1.json --model /mnt/moark-models/Qwen3-4B \
   --prompt-tokens 8128 --max-tokens 64 --max-model-len 16384
+
+# the static screen of section 4.11: the recipe hash of a build and the
+# resource table of every kernel it instantiates.  No device is involved.
+python csrc_native/static_build_ledger.py --output static_ledger.json \
+  --source mma_decode_kernel_v16.cpp \
+  --recipe "v7b8:MXFA_V10_NOPRED=1,MXFA_V12_VFRAG_EARLY=1,MXFA_COMBINE_V7=1,MXFA_COMBINE_V7_WARPS=8"
+
+# the merge on the host: the arithmetic and the addressing, without a device
+python csrc_native/sim_merge.py --keys 8192 --splits 64 --dim 128 --warps 8 \
+  --trials 8 --output merge_model.json
+
+# the whole campaign in one command, for the day the device is back
+bash scripts/run_ceiling_campaign.sh session11
 ```
 
 Evidence: `docs/results/ab_round11_ladder.json`,

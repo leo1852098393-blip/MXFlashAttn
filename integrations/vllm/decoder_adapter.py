@@ -177,16 +177,51 @@ def _mma_extension_path_for_build(build: str) -> Path:
 
     The table maps a build name to a file name next to the selected research
     build.  A name that the table does not know falls back to the selected
-    build, so a table without builds keeps working.
+    build, so a table without builds keeps working.  A table that carries a
+    fingerprint names the file and the hash of the artifact that was
+    measured, and the hash is checked by the caller.
     """
     default = _mma_extension_path()
-    so_name = _GRAPH_PROFILE_BUILDS.get(build)
+    entry = _GRAPH_PROFILE_BUILDS.get(build)
+    if not entry:
+        return default
+    so_name = entry.get("file") if isinstance(entry, dict) else entry
     if not so_name:
         return default
-    candidate = default.parent / so_name
+    candidate = default.parent / str(so_name)
     if candidate.is_file():
         return candidate
     return default
+
+
+def _build_fingerprint_mismatch(build: str | None) -> str | None:
+    """The reason the named build is not the build that was measured.
+
+    A shared object is rebuilt, and the hash of a rebuilt file moves even
+    when the code is identical, so the hash of the artifact is the only thing
+    that ties a deployed file to a measurement.  When the table carries the
+    hash and the deployed file does not match it, the build is not the
+    measured one and the request has to go to the vendor.
+    """
+    if not build:
+        return None
+    entry = _GRAPH_PROFILE_BUILDS.get(build)
+    if not isinstance(entry, dict):
+        return None
+    expected = str(entry.get("sha256") or "").strip().lower()
+    if not expected:
+        return None
+    path = _mma_extension_path_for_build(build)
+    try:
+        actual = _sha256_file(str(path.resolve()))
+    except OSError:
+        actual = None
+    if actual is None:
+        return None
+    if actual != expected:
+        return ("graph_profile_build_sha_mismatch:expected=%s,actual=%s"
+                % (expected, actual))
+    return None
 
 
 def _load_graph_profile():
@@ -228,10 +263,20 @@ def _load_graph_profile():
             )
             table[key] = entry
         _GRAPH_PROFILE = table
-        _GRAPH_PROFILE_BUILDS = {
-            str(name): str(value)
-            for name, value in (payload.get("builds") or {}).items()
-        }
+        # A build is either a file name or a record with the file name and
+        # the fingerprint of the artifact that was measured.  The record has
+        # to survive the load as a record, or the fingerprint is lost.
+        builds = {}
+        for name, value in (payload.get("builds") or {}).items():
+            if isinstance(value, dict):
+                builds[str(name)] = {
+                    "file": str(value.get("file") or ""),
+                    "sha256": str(value.get("sha256") or "").strip().lower(),
+                    "recipe": value.get("recipe"),
+                }
+            else:
+                builds[str(name)] = str(value)
+        _GRAPH_PROFILE_BUILDS = builds
         _GRAPH_PROFILE_ERROR = None
     except Exception as exc:
         _GRAPH_PROFILE = None
@@ -277,6 +322,11 @@ def _graph_mma_selection(query, key_cache):
     splits = entry.get("splits")
     if not splits or int(splits) < 1:
         return None, "graph_profile_no_splits", None
+    mismatch = _build_fingerprint_mismatch(build)
+    if mismatch:
+        # The build that the table names is not the artifact that was
+        # measured, so the measurement behind the table does not describe it.
+        return None, mismatch, None
     return int(splits), "graph_profile_class_match", build
 
 

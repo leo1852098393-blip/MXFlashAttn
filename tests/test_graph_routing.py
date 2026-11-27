@@ -201,6 +201,120 @@ def test_a_label_without_a_build_is_the_default_build():
     assert build_graph_profile._parse_arm("vendor") is None
 
 
+def _profile_with_build(tmp_path, build_entry, sha_of):
+    """A routing table that names one build, with its fingerprint."""
+    so = tmp_path / "mxmmadec_test.so"
+    so.write_bytes(b"the measured artifact")
+    path = tmp_path / "graph_profile.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "kind": "c500_graph_routing",
+                "builds": {
+                    "v7b8": {
+                        "file": "mxmmadec_test.so",
+                        "sha256": sha_of(so),
+                        "recipe": "723ac97c06c0fe57",
+                    }
+                },
+                "classes": [
+                    {
+                        "batch": 1,
+                        "gqa": 4,
+                        "head_dim": 128,
+                        "kv_heads": 8,
+                        "page_size": 16,
+                        "route": "mma",
+                        "splits": 64,
+                        "build": "v7b8",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path, so
+
+
+def _reset_profile_cache(monkeypatch):
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_PATH", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_ERROR", None)
+    monkeypatch.setattr(decoder_adapter, "_GRAPH_PROFILE_BUILDS", {})
+    monkeypatch.delenv("MXFA_GRAPH_SPLITS", raising=False)
+
+
+def test_the_capture_refuses_a_build_whose_fingerprint_does_not_match(
+    monkeypatch, tmp_path
+):
+    """A rebuilt file is not the artifact the table was measured with."""
+    path, so = _profile_with_build(tmp_path, None, lambda _so: "0" * 64)
+    monkeypatch.setenv("MXFA_MMA_SO", str(so))
+    monkeypatch.setenv("MXFA_MMA_GRAPH_PROFILE", str(path))
+    _reset_profile_cache(monkeypatch)
+
+    query, key, _value, _table, _seqlens = _shapes()
+    splits, reason, build = decoder_adapter._graph_mma_selection(query, key)
+    assert splits is None
+    assert "sha_mismatch" in reason
+    assert build is None
+
+
+def test_the_capture_accepts_a_build_whose_fingerprint_matches(
+    monkeypatch, tmp_path
+):
+    import hashlib
+
+    path, so = _profile_with_build(
+        tmp_path, None,
+        lambda target: hashlib.sha256(target.read_bytes()).hexdigest(),
+    )
+    monkeypatch.setenv("MXFA_MMA_SO", str(so))
+    monkeypatch.setenv("MXFA_MMA_GRAPH_PROFILE", str(path))
+    _reset_profile_cache(monkeypatch)
+
+    query, key, _value, _table, _seqlens = _shapes()
+    splits, reason, build = decoder_adapter._graph_mma_selection(query, key)
+    assert splits == 64
+    assert reason == "graph_profile_class_match"
+    assert build == "v7b8"
+
+
+def test_a_table_without_a_fingerprint_still_works(monkeypatch, tmp_path):
+    """The fingerprint is a guard, not a requirement."""
+    path = tmp_path / "graph_profile.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "kind": "c500_graph_routing",
+                "builds": {"v7b8": "mxmmadecv16_v7b8.so"},
+                "classes": [
+                    {
+                        "batch": 1,
+                        "gqa": 4,
+                        "head_dim": 128,
+                        "kv_heads": 8,
+                        "page_size": 16,
+                        "route": "mma",
+                        "splits": 64,
+                        "build": "v7b8",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MXFA_MMA_GRAPH_PROFILE", str(path))
+    _reset_profile_cache(monkeypatch)
+
+    query, key, _value, _table, _seqlens = _shapes()
+    splits, reason, _build = decoder_adapter._graph_mma_selection(query, key)
+    assert splits == 64
+    assert reason == "graph_profile_class_match"
+
+
 def _timed_case(batch, kv, gq, head_dim, vendor_ms, arms, err=1e-4):
     """One swept shape whose times are given per arm."""
     timing = {"vendor": [vendor_ms] * 5}

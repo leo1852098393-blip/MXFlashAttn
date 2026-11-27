@@ -6,8 +6,16 @@
   ],
   "candidate_so_sha256": [],
   "builds": {
-    "v3": "mxmmadecv16_nw1.so",
-    "v7b8": "mxmmadecv16_v7b8.so"
+    "v3": {
+      "file": "mxmmadecv16_nw1.so",
+      "sha256": "5acd0a97f37f63b6d3aead2b5427ec5e54daee2e0b9afc80cf76dcbe0f9a1f63",
+      "recipe": null
+    },
+    "v7b8": {
+      "file": "mxmmadecv16_v7b8.so",
+      "sha256": "660426a0c85f1dde23e3b836d770213ae13a53f12f0ff9f83108f7a951c50e0e",
+      "recipe": "723ac97c06c0fe57"
+    }
   },
   "sources": [
     {

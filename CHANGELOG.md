@@ -1172,6 +1172,70 @@ Evidence: `docs/results/v10_vendor_1.json`, `docs/results/v10_vendor_2.json`,
 `docs/results/v10_vendor_3.json`, `docs/results/v10_table_1.json`,
 `docs/results/v10_table_2.json`, `docs/results/v10_table_3.json`.
 
+### Ceiling session eleven (2026-11-28): what can be advanced without a device
+
+The C500 of this session is rented out, so this session did not measure
+anything.  It established what can still be established without a device, and
+it closed a hole in the product that only a rebuild could expose.
+
+**The static screen of a candidate.**  `mxcc -resource-usage` reports the
+registers, the shared memory, the stack frame and the static warp limit of
+every kernel a build instantiates.  Those are properties of the code and not
+of the device, and they settle the one question the cooperative merge of
+session nine left open.  At head dim 128 the merge of four, eight and
+sixteen warps uses 2576, 4640 and 8768 bytes of shared memory, and 30 to 46,
+24 to 34 and 34 to 36 registers, and **none of them spills a register**.  The
+sixteen warp build is worse on both resources for a chain that is only half
+as long, which is why it lost by 1.7 % on the device.  The compiler cannot
+say whether a CTA of 1024 threads is co-resident, and that question stays
+open.
+
+`csrc_native/static_build_ledger.py` turns this into a pipeline: it compiles
+a list of candidates and records the source hash, the flags, the compiler
+version, the **recipe hash** and the resource table of every kernel.  It
+refuses a flag that the build does not know, because a ledger that quietly
+measured a different build is worse than no ledger - the first version did
+exactly that, and all five of its builds came out with the same recipe hash.
+
+**The identity of a build.**  The shipped `mxmmadecv16_v7b8.so` and a
+rebuild from the same source and the same flags have **different hashes and
+the same behaviour**: 0.076544 ms flushed, the same 3.05e-05 error, bit for
+bit the same output.  A file name is therefore not an identity, and the
+routing table named its builds by file name: a deployment that rebuilt the
+file would have kept the routing decision and lost the measurement behind
+it, silently.  The routing table now carries the hash of the artifact that
+was measured next to its file name, and the adapter checks it while the
+graph is captured - a host side check, so it is legal during a capture.  A
+mismatch falls back to the vendor with the reason
+`graph_profile_build_sha_mismatch`.  A table without a hash keeps working.
+
+**The merge on the host.**  `csrc_native/sim_merge.py` models the merge in
+float32, in the exact order the kernels use, and answers the three questions
+that a new merge family has to answer before it is worth a GPU hour:
+
+* the order the cooperative merge introduced is **more accurate** than the
+  order it replaced - 1.5e-07 against 3.0e-07 against a float64 reference -
+  because a warp that sums eight splits has a shorter chain than a warp that
+  sums sixty four; the whole contribution of the merge to the error of the
+  backend is around 1e-07, two orders below the 3.05e-05 that the partial
+  results already carry;
+* the merged output is a **convex combination** of the partial results, so
+  the reduction has a condition number of one and cannot amplify their error:
+  the next family is free to restructure the layout and the reduction order;
+* the addressing is a bijection over the whole scratch, which is the bug
+  class of the last session and which only the device was looking at.
+
+One sharp property fell out of the model: **with as many warps as splits the
+cooperative merge degenerates into the v3 merge bit for bit.**
+
+**The next session.**  `scripts/run_ceiling_campaign.sh` runs the whole chain
+- the builds, the static screen, the sweep, the table and the end to end run
+- in one command, in the order of the cost, so that the next device hour is
+spent on measurement and not on preparation.
+
+Evidence: `docs/results/static_ledger.json`,
+`docs/results/graph_profile_v10.json`, `docs/results/v7b8_repro.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
