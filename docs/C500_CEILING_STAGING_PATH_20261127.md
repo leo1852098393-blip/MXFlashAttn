@@ -525,9 +525,10 @@ cannot be changed.
 
 The probe says the same addressing with the same pipeline reaches 1502 GB/s
 without the real fragment reads, and 1366 GB/s with them.  The champion is at
-1359 GB/s, so the branch-free staging path removed the gap to the probe
-almost completely.  What is left is the fragment-read layer itself (9 %) and
-the arithmetic (5 %).
+1433 GB/s at the operator level, so the branch-free staging path removed the
+gap to the probe almost completely.  What is left is the fragment-read layer
+itself and, next to it, the split merge (1.6 %) - not the arithmetic, which
+section 4.5 measures at 0.8 %.
 
 The fragment reads are narrow - 32 two-byte reads for the PV products - and
 the address arithmetic says the default shared-memory stride puts four lanes
@@ -582,6 +583,21 @@ python scripts/summarize_head_to_head.py \
   --sweep artifacts/v16_ceiling_v6/v6_hd128_sweep.json \
   --sweep artifacts/v16_ceiling_v6/v6_hd64_sweep.json \
   --output docs/results/head_to_head_v6.json
+
+# the occupancy throttle: the champion source plus unused shared memory
+MXFA_NWARP=1 MXFA_V10_NOPRED=1 MXFA_V12_VFRAG_EARLY=1 MXFA_COMBINE_V3=1 \
+  MXFA_SMEM_PAD_BYTES=3584 \
+  bash build_mma_v16.sh _pad5 -DMXFA_WARP_BARRIER=1
+
+# the swizzled 128-column layout: eight CTAs per PEU without the conflict
+MXFA_NWARP=1 MXFA_V10_NOPRED=1 MXFA_V12_VFRAG_EARLY=1 MXFA_COMBINE_V3=1 \
+  MXFA_SWIZZLE=1 \
+  bash build_mma_v16.sh _swz -DMXFA_WARP_BARRIER=1
+
+# the three probes of section 4.5
+MXFA_VFRAG_WIDE_PROBE=1 bash build_mma_v16.sh _vw  -DMXFA_WARP_BARRIER=1
+MXFA_NO_QK_MMA=1        bash build_mma_v16.sh _nqk -DMXFA_WARP_BARRIER=1
+MXFA_NO_PV_MMA=1        bash build_mma_v16.sh _npv -DMXFA_WARP_BARRIER=1
 ```
 
 Evidence: `docs/results/ab_round11_ladder.json`,
