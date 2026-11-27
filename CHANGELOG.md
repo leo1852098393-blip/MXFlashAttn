@@ -221,6 +221,12 @@ and a higher occupancy reading did not predict better latency.
 
 ### Not established
 
+- **The dispatch profile has not been regenerated.** It still carries the
+  previous sweep set, and the recorded shared-object digests no longer match
+  any current build, so which variant produced each profile point cannot be
+  re-derived from the digests alone. The ceiling sweep and the profile refresh
+  are still open work; the numbers quoted here are the ones measured in this
+  session, with the build flag they were measured with.
 - **The remaining 1.72x gap to the vendor is not explained.** The CTA-wide
   barrier was removed (+20%), and the in-flight bytes per thread, the
   occupancy, the shared-memory bank conflicts, the shared-memory write

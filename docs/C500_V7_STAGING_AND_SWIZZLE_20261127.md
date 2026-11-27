@@ -111,6 +111,23 @@ staging buffer**（`cur = warp`）。也就是说 tile 循环里**根本不需�
 
 复现：`bash build_mma_v4.sh _a3 -DMXFA_WARP_BARRIER=1`（**一个宏**）。
 
+### 3.1 与上一轮口径的对齐（必须说清楚）
+
+上一轮报出来的"自家冠军 665 GB/s"是在 **head-to-head 的 base 构建**上测的，
+那个构建**没有** `-DMXFA_WARP_BARRIER`；本轮的 798 GB/s 是**同一份源码**加上这个
+宏之后测的。今天三次独立复现：798.0 / 798.1 / 797.7 GB/s（无屏障的对照三次：
+592.7 / 665.0 / 665.0 附近）。
+
+而**天花板 sweep 的准备脚本**（`_cache/ceiling_v2_prep_v4.sh`）本来就传了
+`-DMXFA_WARP_BARRIER=1`。但 dispatch profile 里记录的 `.so` 摘要
+（nwarp2/3/4/6 四条 SHA256）与今天任何一个构建都对不上，**无法用摘要反推
+每个 profile 点是由哪个变体产生的**。
+
+⇒ 结论只写实测到的：**同一源码，加宏 = 798 GB/s，不加宏 = 665 GB/s**；
+引用"自家冠军"数字时必须带构建宏。**天花板 sweep 与 dispatch profile 的
+重跑尚未完成**，profile 里的大形状仍是 vendor 获胜（b64/s8192/gq8/hd128：
+vendor 1.57 ms）。
+
 ---
 
 ## 4. 批量拷贝语义：8 字节版探针 #7
