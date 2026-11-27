@@ -19,6 +19,8 @@ extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
                                 void *O, int B, int Hkv, int GQ, int D,
                                 int num_splits, void *stream);
 
+extern "C" int mxfa_v4_occupancy(int nwarp, int stage, int *out);
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, mxmmadec) {
   mxmmadec.def("decode", [](int64_t Q, int64_t K, int64_t V, int64_t O,
                             int64_t B, int64_t S, int64_t Hq, int64_t Hkv,
@@ -50,4 +52,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, mxmmadec) {
                     (void *)O, (int)B, (int)Hkv, (int)GQ, (int)D, (int)num_splits,
                     (void *)stream);
   });
+  mxmmadec.def("occupancy_probe", [](int64_t nwarp, int64_t stage) {
+    int out[4] = {-1, 0, 0, -1};
+    mxfa_v4_occupancy((int)nwarp, (int)stage, out);
+    return std::vector<int64_t>{out[0], out[1], out[2], out[3]};
+  }, "resident CTAs per PEU, threads per CTA, dynamic shared bytes, error code");
 }

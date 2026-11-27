@@ -83,7 +83,7 @@ static torch::Tensor paged_decode_split_impl(at::Tensor q, at::Tensor k, at::Ten
                                              at::Tensor bt, at::Tensor sl, double scale,
                                              int64_t stream, int64_t np, int64_t c_len,
                                              bool allow_strided, bool qhead,
-                                             bool unroll_combine) {
+                                             bool unroll_combine, int um_override = -1) {
   TORCH_CHECK(q.is_cuda() && k.is_cuda() && v.is_cuda(), "tensors must be on device");
   const bool cache_shape_ok =
       k.dim() == 4 && v.sizes() == k.sizes() &&
@@ -120,6 +120,8 @@ static torch::Tensor paged_decode_split_impl(at::Tensor q, at::Tensor k, at::Ten
     int v = atoi(e);
     if (v == 0 || v == 1) um = v;
   }
+  /* um_override: 3 = 厂商几何（256 线程/CTA，高占用率布局）+ online softmax。 */
+  if (um_override >= 0) um = um_override;
   int rc = mxfa_paged_decode_split_launch(
       q.data_ptr(), k.data_ptr(), v.data_ptr(), bt.data_ptr(), sl.data_ptr(),
       out.data_ptr(), ows.data_ptr(), mdws.data_ptr(), (float)scale,
@@ -163,10 +165,19 @@ static torch::Tensor paged_decode_split_unrolled(at::Tensor q, at::Tensor k, at:
                                  false, false, true);
 }
 
+static torch::Tensor paged_decode_split_vgeom(at::Tensor q, at::Tensor k, at::Tensor v,
+                                              at::Tensor bt, at::Tensor sl, double scale,
+                                              int64_t stream, int64_t np, int64_t c_len) {
+  return paged_decode_split_impl(q, k, v, bt, sl, scale, stream, np, c_len,
+                                 false, false, false, 3);
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("paged_decode", &paged_decode, "paged-KV decode (M1 cp_async pipeline)");
   m.def("paged_decode_split", &paged_decode_split,
         "split-KV paged decode: np chunks + combine, c_len = per-chunk position length");
+  m.def("paged_decode_split_vgeom", &paged_decode_split_vgeom,
+        "split-KV paged decode with the vendor geometry (256 threads/CTA, 6 CTA/PEU)");
   m.def("paged_decode_split_strided", &paged_decode_split_strided,
         "split-KV paged decode with element-stride-aware K/V cache views");
   m.def("paged_decode_split_qhead", &paged_decode_split_qhead,

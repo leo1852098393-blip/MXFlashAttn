@@ -164,6 +164,36 @@ failures, 0 non-finite results, maximum absolute error `2.441406e-04`).
 
 Full report: [`V1_6_CEILING_V4_20261127.md`](docs/V1_6_CEILING_V4_20261127.md).
 
+### Ceiling session three (2026-11-27): the CTA barrier, and three routes closed by measurement
+
+The ceiling was re-calibrated against the vendor's real decode kernel, and the
+self written champion was pushed further. The vendor's decode path was
+identified correctly this time: `flash_attn_with_kvcache` reaches MetaX's own
+FA2 port, and the instantiated template is
+`run_flash_splitkv_fwd_template<128, 16, 16, 1, true, true, mctlass::half_t, 128>`
+(head_dim 128, block_m 16, block_n 16, one wave), not the `mcflashinfer` decode
+kernel. The earlier derivation of the vendor geometry from
+`mcflashinfer/attention/decode.cuh` is withdrawn.
+
+| Measurement | Result |
+| --- | --- |
+| Hardware read peak (`torch.sum`, 2 GiB) | 1611.4 GB/s |
+| Vendor FA2, same shape, split 0 / split 8 | 1369.7 / 1372.2 GB/s |
+| Self v4 champion, before this session | 665.0 GB/s (split 2) |
+| **Self v4 champion, after this session** | **798.1 GB/s** (split 2), `max_abs_err <= 3.05e-05` |
+| Gap to the vendor | 2.06x -> **1.72x** |
+
+The gain is one build flag. Every warp of a CTA owns its own key tile and its
+own staging buffer, so the tile loop never needed the CTA-wide
+`__syncthreads()`; replacing it with `__syncwarp()` (NWARP = 3) measured
+665.0 -> 798.1 GB/s on b64 / s8192 / gq8 / hd128. The double buffer and the
+scalar page ids changed nothing (798.6 and 797.8), and NWARP = 1 and 2 are
+clearly worse (630.9 and 630.4).
+
+The full record, including the three routes this session closed by measurement
+and the 8-byte bulk-copy probe, is in
+`docs/C500_V7_STAGING_AND_SWIZZLE_20261127.md`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -181,12 +211,25 @@ are kept because they bound the remaining search space.
 | Warp count W1 | Median -36.44% versus W4 | Stopped |
 | Warp count W2 | Median +1.85% versus W4, with large regressions on long-KV batch-one cases | Stopped |
 | Warp count W3 | Median +11.09% versus W4, faster in 10 of 16 cases, but slower than vendor in 16 of 16 | Kept as the only follow-up candidate |
+| Bulk shared-memory copy (`bsm`) as the staging path of the MMA kernel (`v7`) | 559 GB/s at best, 30% slower than the register staging of the same tile; two tiles in flight is worse than one | Rejected on speed, kept as the negative record |
+| Unpadded tile with an XOR-swizzled unit index (`v7`) | 704.3 GB/s versus 798.1 GB/s for the padded layout of v4, 12% slower | Rejected on speed, kept as the negative record |
+| 8-byte bulk-copy unit | One instruction still writes 1024 bytes but carries only 512 bytes of data, so the shared-memory footprint doubles | Rejected, the 16-byte unit is kept |
+| Two tiles in flight in the register file (`MXFA_V4_PREFETCH_DEPTH=2`) | 649.9 versus 664.7 GB/s, which also refutes "bandwidth scales linearly with the bytes in flight per thread" | Rejected, kept as the negative record |
 
 Reducing shared memory did not by itself admit a second block per multiprocessor,
 and a higher occupancy reading did not predict better latency.
 
 ### Not established
 
+- **The remaining 1.72x gap to the vendor is not explained.** The CTA-wide
+  barrier was removed (+20%), and the in-flight bytes per thread, the
+  occupancy, the shared-memory bank conflicts, the shared-memory write
+  conflicts, the bulk-copy engine, the per-warp MLP, the page-table dependent
+  load, the double buffer, the matrix arithmetic and the exponent were each
+  measured and each ruled out. The one direction that is still open is reading
+  the vendor's FA2 SASS instruction by instruction: the instance has no
+  `cuobjdump` or `nvdisasm`, only `objdump`, so the MetaX ISA disassembly path
+  has to be established first.
 - No general parity with the vendor tensor-core path. Long-KV and large-batch
   shapes remain materially slower than vendor; the worst per-shape best-split
   result in the three-way audit was `-238.26%`.

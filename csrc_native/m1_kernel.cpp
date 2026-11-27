@@ -134,8 +134,22 @@ static __device__ __forceinline__ float exp2_fast(float x) {
 static __device__ __forceinline__ float m1_exp2(float x) {
 #if MXFA_EXP_MODE == 0
   return exp2_fast(x);
+#elif defined(MXFA_EXP_NOP)
+  /* Diagnostic build only: removes the exponent from the softmax to measure
+   * how much of the kernel time it accounts for.  Results are not correct. */
+  (void)x;
+  return 1.0f;
+#elif defined(MXFA_NAT_DOMAIN)
+  /* Natural-domain variant: the scores stay in the base-e domain, so the
+   * exponent is a plain __expf(s - m).  That is the exact source shape the
+   * compiler turns into the fused hardware llvm.mxc.expadd.f32.i32 (the
+   * exponential and the running-maximum subtraction in one instruction). */
+  return __expf(x);
 #else
-  return __builtin_exp2f(x);
+  /* The libdevice exp2f lowers to a software expansion on C500.  The hardware
+   * only exposes an exponential, so exp2(x) = exp(x * ln2) via __expf.  All call
+   * sites pass a non-positive argument (score minus running maximum). */
+  return __expf(x * 0.6931471805599453f);
 #endif
 }
 
@@ -240,13 +254,13 @@ __global__ void paged_decode_reg(const unsigned short *__restrict__ Q,
         m = fmaxf(m, sacc);
         s[jj] = sacc;
       }
-      float os = (m > -INFINITY) ? exp2f(m_prev - m) : 1.f;
+      float os = (m > -INFINITY) ? __builtin_exp2f(m_prev - m) : 1.f;
       d *= os;
 #pragma unroll
       for (int i = 0; i < VEC; ++i) o[i] *= os;
 #pragma unroll
       for (int jj = 0; jj < GQ; ++jj) {
-        float p = (s[jj] > -INFINITY) ? exp2f(s[jj] - m) : 0.f;
+        float p = (s[jj] > -INFINITY) ? __builtin_exp2f(s[jj] - m) : 0.f;
         d += p;
         s[jj] = p;
       }
@@ -288,8 +302,8 @@ __global__ void paged_decode_reg(const unsigned short *__restrict__ Q,
     int u = j * GQ + ty;
     float mz = mdm[u * 2], dz = mdm[u * 2 + 1];
     float mn = fmaxf(m2, mz);
-    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
-    float f2 = (mz > -INFINITY) ? exp2f(mz - mn) : 0.f;
+    float f1 = (m2 > -INFINITY) ? __builtin_exp2f(m2 - mn) : 0.f;
+    float f2 = (mz > -INFINITY) ? __builtin_exp2f(mz - mn) : 0.f;
 #pragma unroll
     for (int i = 0; i < VEC; ++i)
       o2[i] = o2[i] * f1 + osm[(size_t)u * HD + tx * VEC + i] * f2;
@@ -391,13 +405,13 @@ __global__ void paged_decode_bsm(const unsigned short *__restrict__ Q,
         m = fmaxf(m, sacc);
         s[jj] = sacc;
       }
-      float os = (m > -INFINITY) ? exp2f(m_prev - m) : 1.f;
+      float os = (m > -INFINITY) ? __builtin_exp2f(m_prev - m) : 1.f;
       d *= os;
 #pragma unroll
       for (int i = 0; i < VEC; ++i) o[i] *= os;
 #pragma unroll
       for (int jj = 0; jj < GQ; ++jj) {
-        float p = (s[jj] > -INFINITY) ? exp2f(s[jj] - m) : 0.f;
+        float p = (s[jj] > -INFINITY) ? __builtin_exp2f(s[jj] - m) : 0.f;
         d += p;
         s[jj] = p;
       }
@@ -439,8 +453,8 @@ __global__ void paged_decode_bsm(const unsigned short *__restrict__ Q,
     int u = j * GQ + ty;
     float mz = mdm[u * 2], dz = mdm[u * 2 + 1];
     float mn = fmaxf(m2, mz);
-    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
-    float f2 = (mz > -INFINITY) ? exp2f(mz - mn) : 0.f;
+    float f1 = (m2 > -INFINITY) ? __builtin_exp2f(m2 - mn) : 0.f;
+    float f2 = (mz > -INFINITY) ? __builtin_exp2f(mz - mn) : 0.f;
 #pragma unroll
     for (int i = 0; i < VEC; ++i)
       o2[i] = o2[i] * f1 + osm[(size_t)u * HD + tx * VEC + i] * f2;
@@ -524,13 +538,13 @@ __global__ void paged_decode_dir(const unsigned short *__restrict__ Q,
         m = fmaxf(m, sacc);
         s[jj] = sacc;
       }
-      float os = (m > -INFINITY) ? exp2f(m_prev - m) : 1.f;
+      float os = (m > -INFINITY) ? __builtin_exp2f(m_prev - m) : 1.f;
       d *= os;
 #pragma unroll
       for (int i = 0; i < VEC; ++i) o[i] *= os;
 #pragma unroll
       for (int jj = 0; jj < GQ; ++jj) {
-        float p = (s[jj] > -INFINITY) ? exp2f(s[jj] - m) : 0.f;
+        float p = (s[jj] > -INFINITY) ? __builtin_exp2f(s[jj] - m) : 0.f;
         d += p;
         s[jj] = p;
       }
@@ -571,8 +585,8 @@ __global__ void paged_decode_dir(const unsigned short *__restrict__ Q,
     int u = j * GQ + ty;
     float mz = mdm[u * 2], dz = mdm[u * 2 + 1];
     float mn = fmaxf(m2, mz);
-    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
-    float f2 = (mz > -INFINITY) ? exp2f(mz - mn) : 0.f;
+    float f1 = (m2 > -INFINITY) ? __builtin_exp2f(m2 - mn) : 0.f;
+    float f2 = (mz > -INFINITY) ? __builtin_exp2f(mz - mn) : 0.f;
 #pragma unroll
     for (int i = 0; i < VEC; ++i)
       o2[i] = o2[i] * f1 + osm[(size_t)u * HD + tx * VEC + i] * f2;
@@ -596,8 +610,16 @@ __global__ void paged_decode_dir(const unsigned short *__restrict__ Q,
  *  4. K 块在 QK 后立刻发射（与 Vupdate 重叠），V 块在 Vupdate 后发射。
  * mode 3: NS=1（vendor 默认，7 blocks/SM）；mode 4: NS=2（双缓冲真流水）。
  * MF=1：数学剥离（定位用）——保留全部加载/barrier/GQ 循环/merge，softmax 换假累加。 */
-template <int HD, int GQ, int NS, int MF = 0, int UM = 0, bool QH = false>
-__global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
+/* NTHV: CTA 线程数覆盖（0 = 历史默认：GQ==8 用 512，否则 256）。
+ * NTHV=256 是厂商 paged decode 的几何（num_threads = max(256, bdx*bdy)，
+ * bdz = num_threads/(bdx*bdy)）。真机 C500 每 PEU 只有 64 KB 共享内存：
+ * 历史 512 线程 + 32 行 tile 需要约 51 KB -> 每 PEU 只能驻留 1 个 CTA
+ * （8 warp/PEU）；256 线程 + 16 行 tile 只需约 10 KB -> 6 个 CTA
+ * （24 warp/PEU），内存并行度差 3 倍。 */
+template <int HD, int GQ, int NS, int MF = 0, int UM = 0, bool QH = false, int NTHV = 0,
+          int MINB = 1, int SHF = 0>
+__global__ __launch_bounds__((NTHV > 0) ? NTHV : ((GQ == 8) ? 512 : 256), MINB)
+void paged_decode_v3(const unsigned short *__restrict__ Q,
                                 const unsigned short *__restrict__ Kp,
                                 const unsigned short *__restrict__ Vp,
                                 const int *__restrict__ bt,
@@ -612,7 +634,7 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
    * 部分状态写 ows[B,HQ,NP,HD] / mdws[B,HQ,NP,2]；ows==nullptr 时整段直写 out。 */
   constexpr int VEC = 8;
   constexpr int BDX = HD / VEC;
-  constexpr int NTH = (GQ == 8) ? 512 : 256;
+  constexpr int NTH = (NTHV > 0) ? NTHV : ((GQ == 8) ? 512 : 256);
   constexpr int BDZ = NTH / (BDX * GQ);
   constexpr int ROWS = BDZ * GQ;
   constexpr float LOG2E = 1.4426950408889634f;
@@ -637,7 +659,10 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
   unsigned short *v_smem = smem + (size_t)NS * ROWS * HD;
   float *mdm = (float *)(smem + 2 * (size_t)NS * ROWS * HD);  /* 2*GQ*BDZ floats */
   int *bt_smem = (int *)(mdm + 2 * GQ * BDZ);         /* BTW ints：页表预存 */
-  float *red = (float *)(bt_smem + BTW);              /* ROWS*GQ*BDX floats：部分和归约区 */
+  /* 历史布局在页表之后还预留了 ROWS*GQ*BDX floats 的 "red" 归约区，但内核从未
+   * 使用它（唯一引用就是这一行声明）。C500 每 PEU 只有 64 KB 共享内存：这
+   * 16 KB 死区把 HD=128/GQ=8 的每 PEU CTA 数从 6 压到 1。归并缓冲区改为
+   * 覆盖 K/V 区（见下方 osm），red 区随之移除。 */
 
   float q_vec[VEC];
   {
@@ -681,7 +706,14 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
       size_t g = (size_t)phys * s0 + (size_t)(posg % PS) * s1 +
                  (size_t)kvh * s2 + (size_t)(tx * 8) * s3;
       unsigned short *dst = base + ((size_t)(it % NS) * ROWS + row) * HD + tx * 8;
+#ifdef MXFA_BSM_NOPRED
+      /* Constant predicate: posg is already clamped to the last valid token
+       * above, so the out-of-range rows read a valid (but masked) token and
+       * the bsm never needs a runtime predicate. */
+      bsm128(dst, src + g, true);
+#else
       bsm128(dst, src + g, ok);
+#endif
     };
 
     /* prologue：发射前 NS 个 stage 的 K/V */
@@ -736,13 +768,13 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
           s[jj] = sacc;
         }
         if (MF != 3) {
-          float os = (m > -INFINITY) ? exp2f(m_prev - m) : 1.f;
+          float os = (m > -INFINITY) ? __builtin_exp2f(m_prev - m) : 1.f;
           d *= os;
 #pragma unroll
           for (int i = 0; i < VEC; ++i) o[i] *= os;
 #pragma unroll
           for (int jj = 0; jj < GQ; ++jj) {
-            float p = (s[jj] > -INFINITY) ? exp2f(s[jj] - m) : 0.f;
+            float p = (s[jj] > -INFINITY) ? __builtin_exp2f(s[jj] - m) : 0.f;
             d += p;
             s[jj] = p;
           }
@@ -763,12 +795,21 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
           float x = 0.f;
 #pragma unroll
           for (int i = 0; i < VEC; ++i) x += q_vec[i] * cvt_fast(kr[i], bf16);
+          if (SHF == 1) {
+            /* 64-lane xor 归约：与 MF==3 分支同一条 shuffle 路径。
+             * 数值上与下面的 scan+broadcast 等价（都是组内 16 lane 求和），
+             * 只是浮点加法次序不同。 */
 #pragma unroll
-          for (int dd = 1; dd < BDX; dd <<= 1) {
-            float o2 = shfl_up_g(x, dd);
-            if (tx >= dd) x += o2;
+            for (int off = BDX / 2; off > 0; off >>= 1) x += shfl_xor_f(x, off);
+          } else {
+#pragma unroll
+            for (int dd = 1; dd < BDX; dd <<= 1) {
+              float o2 = shfl_up_g(x, dd);
+              if (tx >= dd) x += o2;
+            }
+            x = shfl_bcast_g(x, ty * BDX + BDX - 1);
           }
-          float sum = shfl_bcast_g(x, ty * BDX + BDX - 1) * slog2;
+          float sum = x * slog2;
           if (iter * ROWS + tz * GQ + jj >= sl) sum = -INFINITY;
           s[jj] = sum;
         }
@@ -884,8 +925,8 @@ __global__ void paged_decode_v3(const unsigned short *__restrict__ Q,
     int u = j * GQ + ty;
     float mz = mdm[u * 2], dz = mdm[u * 2 + 1];
     float mn = fmaxf(m2, mz);
-    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
-    float f2 = (mz > -INFINITY) ? exp2f(mz - mn) : 0.f;
+    float f1 = (m2 > -INFINITY) ? __builtin_exp2f(m2 - mn) : 0.f;
+    float f2 = (mz > -INFINITY) ? __builtin_exp2f(mz - mn) : 0.f;
 #pragma unroll
     for (int i = 0; i < VEC; ++i)
       o2[i] = o2[i] * f1 + osm[(size_t)u * HD + tx * VEC + i] * f2;
@@ -926,8 +967,8 @@ __global__ void split_combine(const float *__restrict__ ows, const float *__rest
     float mz = mw[p * 2], dz = mw[p * 2 + 1];
     if (mz <= -INFINITY) continue;
     float mn = fmaxf(m2, mz);
-    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
-    float f2 = exp2f(mz - mn);
+    float f1 = (m2 > -INFINITY) ? __builtin_exp2f(m2 - mn) : 0.f;
+    float f2 = __builtin_exp2f(mz - mn);
 #pragma unroll
     for (int i = 0; i < 8; ++i) o[i] = o[i] * f1 + ow[(size_t)p * HD + tx * 8 + i] * f2;
     d2 = d2 * f1 + dz * f2;
@@ -956,8 +997,8 @@ __global__ void split_combine_unrolled(const float *__restrict__ ows,
     float mz = mw[p * 2], dz = mw[p * 2 + 1];
     if (mz <= -INFINITY) continue;
     float mn = fmaxf(m2, mz);
-    float f1 = (m2 > -INFINITY) ? exp2f(m2 - mn) : 0.f;
-    float f2 = exp2f(mz - mn);
+    float f1 = (m2 > -INFINITY) ? __builtin_exp2f(m2 - mn) : 0.f;
+    float f2 = __builtin_exp2f(mz - mn);
 #pragma unroll
     for (int i = 0; i < 8; ++i)
       o[i] = o[i] * f1 + ow[(size_t)p * HD + tx * 8 + i] * f2;
@@ -1026,6 +1067,36 @@ static void launch_cp(const void *q, const void *k, const void *v, const void *b
         bf16, nullptr, nullptr, 0, 0,
         (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1,
         (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1);
+  } else if (LM >= 20) {
+    /* 厂商几何：256 线程/CTA，BDZ = 256/(BDX*GQ)，tile 行数 BDZ*GQ。
+     * 共享预算（HD=128, GQ=8, BTW=512）：
+     *   NS=1 -> K/V 8192 B + md 256 B + 页表 2048 B = 10496 B -> 6 CTA/PEU
+     *   NS=2 -> 16384 + 256 + 2048 = 18688 B              -> 3 CTA/PEU
+     *   NS=3 -> 24576 + 256 + 2048 = 26880 B              -> 2 CTA/PEU
+     * 历史布局（512 线程、32 行 tile、含已删除的 16 KB red 死区）约 51 KB
+     * -> 1 CTA/PEU（8 warp/PEU）；本布局 4 warp/CTA * 6 = 24 warp/PEU。
+     * LM 映射：20=NS1 21=NS2 22=NS3；30=NS1/MF3 31=NS2/MF3 32=NS1/MF1
+     * 33=NS3/MF3。MF>0 是数学剥离诊断（MF=3 保留点积/shuffle/PV 但去掉
+     * softmax，MF=1 只读 smem），用来把搬运路径和 softmax 路径分开测。 */
+    constexpr int NTHG = 256;
+    constexpr int BDZG = NTHG / (BDX * GQ);
+    constexpr int ROWSG = BDZG * GQ;
+    constexpr int NSG = (LM == 21 || LM == 31 || LM == 42) ? 2 : 1;
+    constexpr int MFG = (LM == 30 || LM == 31 || LM == 33 || LM == 43) ? 3 : (LM == 32) ? 1 : 0;
+    /* SHFG=1 用 64-lane xor 归约（与 MF==3 同路径）替代 16-lane scan；
+     * MINBG 用 __launch_bounds__ 的 minBlocksPerMultiprocessor 反压寄存器，
+     * 把每 PEU 的 CTA 数从 2 提到 6（186 寄存器 -> 需 <=85）。 */
+    constexpr int SHFG = (LM >= 40) ? 1 : 0;
+    constexpr int MINBG = (LM == 41 || LM == 43) ? 6 : (LM == 42) ? 4 : 1;
+    size_t sm = (size_t)2 * NSG * ROWSG * HD * sizeof(unsigned short) +
+                (size_t)2 * GQ * BDZG * sizeof(float) + (size_t)BTW * sizeof(int);
+    dim3 thrg(BDX, GQ, BDZG);
+    paged_decode_v3<HD, GQ, NSG, MFG, 0, false, NTHG, MINBG, SHFG><<<grid, thrg, sm, st>>>(
+        (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
+        (const int *)bt, (const int *)sl, (unsigned short *)out, scale, HQ, HKV, PS, BTW,
+        bf16, nullptr, nullptr, 0, 0,
+        (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1,
+        (long long)PS * HKV * HD, (long long)HKV * HD, HD, 1);
   } else {
     size_t sm = (size_t)2 * ROWS * HD * sizeof(unsigned short) +
                 (size_t)2 * GQ * BDZ * sizeof(float);
@@ -1077,6 +1148,7 @@ static int launch_cp_dispatch(const void *q, const void *k, const void *v, const
   if (mode == 0) lm = 1;
   else if (mode == 2) lm = 2;
   else if (mode >= 3 && mode <= 11 && v3_ok) lm = mode;
+  else if (mode >= 20 && mode <= 43 && (256 % BLK == 0)) lm = mode;
   else lm = 1;
   if (lm == 0)
     launch_cp<HD, GQ, 0>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
@@ -1096,6 +1168,28 @@ static int launch_cp_dispatch(const void *q, const void *k, const void *v, const
     launch_cp<HD, GQ, 10>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
   else if (lm == 11)
     launch_cp<HD, GQ, 11>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
+  else if (lm == 20)
+    launch_cp<HD, GQ, 20>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
+  else if (lm == 21)
+    launch_cp<HD, GQ, 21>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
+  else if (lm == 22)
+    launch_cp<HD, GQ, 22>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
+  else if (lm >= 30 && lm <= 33) {
+    switch (lm) {
+      case 30: launch_cp<HD, GQ, 30>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+      case 31: launch_cp<HD, GQ, 31>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+      case 32: launch_cp<HD, GQ, 32>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+      default: launch_cp<HD, GQ, 31>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+    }
+  }
+  else if (lm >= 40 && lm <= 43) {
+    switch (lm) {
+      case 40: launch_cp<HD, GQ, 40>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+      case 41: launch_cp<HD, GQ, 41>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+      case 42: launch_cp<HD, GQ, 42>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+      default: launch_cp<HD, GQ, 43>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st); break;
+    }
+  }
   else
     launch_cp<HD, GQ, 1>(q, k, v, bt, sl, out, scale, B, HQ, HKV, PS, BTW, bf16, st);
   return 0;
@@ -1122,7 +1216,21 @@ static int launch_split(const void *q, const void *k, const void *v, const void 
               (size_t)ROWS * GQ * BDX * sizeof(float);
   dim3 grid(B, HKV, NP);
   dim3 thr(BDX, GQ, BDZ);
-  if (um == 1)
+  if (um == 3) {
+    /* 厂商几何（256 线程/CTA）+ online softmax（UM=0 语义）：split 后每 chunk
+     * 更短，用 6 CTA/PEU 的高占用率布局换吞吐。 */
+    constexpr int NTHG = 256;
+    constexpr int BDZG = NTHG / (BDX * GQ);
+    constexpr int ROWSG = BDZG * GQ;
+    size_t smg = (size_t)2 * NS * ROWSG * HD * sizeof(unsigned short) +
+                 (size_t)2 * GQ * BDZG * sizeof(float) + (size_t)BTW * sizeof(int);
+    dim3 thrg(BDX, GQ, BDZG);
+    paged_decode_v3<HD, GQ, NS, 0, 0, false, NTHG><<<grid, thrg, smg, st>>>(
+        (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
+        (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
+        (float *)ows, (float *)mdws, NP, c_len,
+        k_s0, k_s1, k_s2, k_s3, v_s0, v_s1, v_s2, v_s3);
+  } else if (um == 1)
     paged_decode_v3<HD, GQ, NS, 0, 1><<<grid, thr, sm, st>>>(
         (const unsigned short *)q, (const unsigned short *)k, (const unsigned short *)v,
         (const int *)bt, (const int *)sl, nullptr, scale, HQ, HKV, PS, BTW, bf16,
@@ -1309,12 +1417,12 @@ __global__ void opcost_probe(const float *__restrict__ in, float *__restrict__ o
       for (int k = 0; k < 8; ++k) acc1 += __shfl_xor_sync((unsigned long long)-1, acc1, 1);
     } else if (variant == 3) {
 #pragma unroll
-      for (int k = 0; k < 8; ++k) acc1 += exp2f(acc2 - w);
+      for (int k = 0; k < 8; ++k) acc1 += __builtin_exp2f(acc2 - w);
     } else {
 #pragma unroll
       for (int k = 0; k < 8; ++k) acc1 += __shfl_xor_sync((unsigned long long)-1, acc1, 1);
 #pragma unroll
-      for (int k = 0; k < 8; ++k) acc1 += exp2f(acc2 - w);
+      for (int k = 0; k < 8; ++k) acc1 += __builtin_exp2f(acc2 - w);
     }
   }
   out[variant * 256 + t] = acc1 + acc2;

@@ -67,6 +67,36 @@
 #include <string.h>
 #include <math.h>
 
+/* Softmax exponent in the log2 domain.
+ *
+ * Measured on C500 (b64/s8192/gq8/hd128, MXFA_EXP2_NOP diagnostic build): the
+ * exponent accounts for < 0.1% of the kernel time (3.196 ms without it vs
+ * 3.198 ms with it), because the four exponents of a key tile are independent
+ * and the compiler pipelines them behind the memory traffic.  The exponent is
+ * therefore *not* the bottleneck of the decode kernel and must not be traded
+ * against the staging path.
+ *
+ * __builtin_exp2f measured faster than __expf(x*ln2) on this device
+ * (2.88 ms vs 3.20 ms), so the libdevice expansion is kept.
+ */
+static __device__ __forceinline__ float fa_exp2(float x) {
+#if defined(MXFA_EXP2_NOP)
+  /* Diagnostic build only: removes the exponent from the hot loop to measure
+   * how much of the kernel time it accounts for.  Results are not correct. */
+  (void)x;
+  return 1.0f;
+#elif defined(MXFA_NAT_DOMAIN)
+  /* Natural-domain variant: the softmax scores stay in the base-e domain, so
+   * the exponent becomes __expf(s - m) with no scaling in between.  That is
+   * the exact shape the compiler turns into the fused hardware
+   * llvm.mxc.expadd.f32.i32 (exp and the running-maximum subtraction in one
+   * instruction). */
+  return __expf(x);
+#else
+  return __builtin_exp2f(x);
+#endif
+}
+
 #ifndef MXFA_NATIVE_HALF_CONVERT
 #define MXFA_NATIVE_HALF_CONVERT 0
 #endif
@@ -118,6 +148,26 @@ typedef __NATIVE_VECTOR__(2, unsigned int) V2U;
  * head_dim 64 against the same build without it). */
 #ifndef MXFA_V4_REGPREFETCH
 #define MXFA_V4_REGPREFETCH 1
+#endif
+/* v4: prefetch depth of the register staging pipeline.
+ *
+ * Depth 1 (default) keeps one tile in flight: the loads of tile t+1 are issued
+ * before the MMA of tile t and are published into shared memory at the end of
+ * the iteration, so the HBM latency of a tile overlaps with the arithmetic of
+ * the previous one.  One tile is 4 K loads + 4 V loads of 16 B per thread, i.e.
+ * 128 B of outstanding memory traffic per thread.
+ *
+ * Depth 2 keeps two tiles in flight (256 B per thread) and needs a third set of
+ * page ids, because the page id of tile t+3 is resolved while tile t+2 is
+ * still in flight.  The extra staging registers cost 32 registers per thread,
+ * which on head_dim 128 leaves the resident CTA count per PEU unchanged
+ * (2 CTAs of 192 threads at 286 registers).  The motivation is the measured
+ * scaling of the achieved bandwidth with the bytes in flight: the C500 read
+ * peak is 1611 GB/s at roughly 128 KB in flight per PEU, while the depth-1
+ * kernel keeps about 49 KB per PEU (6 warps/PEU) and reaches 41 % of the peak.
+ */
+#ifndef MXFA_V4_PREFETCH_DEPTH
+#define MXFA_V4_PREFETCH_DEPTH 1
 #endif
 
 #if MXFA_V2_LOAD16
@@ -438,6 +488,11 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 
   /* ---- per warp staging registers ---- */
   MXFA_V2_LDTYPE kreg[NLD], vreg[NLD];
+#if MXFA_V4_PREFETCH_DEPTH >= 2
+  /* second staging set: holds the tile one step further ahead, so that two
+   * tiles are in flight at the same time (see MXFA_V4_PREFETCH_DEPTH). */
+  MXFA_V2_LDTYPE kreg_b[NLD], vreg_b[NLD];
+#endif
 #if MXFA_STRIP_COMPUTE
   uint32_t strip_checksum =
       0x9e3779b9u ^ (uint32_t)tid ^ ((uint32_t)bid << 8)
@@ -523,6 +578,21 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       __syncthreads();
 #endif
     }
+#if MXFA_V4_PREFETCH_DEPTH >= 2
+    /* depth 2: stage the tile after next as well, so that from the first
+     * iteration on two tiles are in flight.  The page ids of that tile are
+     * already in p_cur/blk_cur0/blk_cur1 (loaded above). */
+    if ((tb0 + NWARP) < tile_hi) {
+      const int k0b = (tb0 + NWARP) * KT;
+      const int remb = k0b - p_cur * page_size;
+      MXFA_V2_LDTYPE initb = MXFA_V2_LDINIT;
+      load_kv_tile<MXFA_V2_LDTYPE, D, KT, VPR, VPT, NLD>(
+          kbase, vbase, block_table, bt_base, bt_stride, paged, page_size,
+          ps_shift, seq_len, Hkv, k0b, remb, blk_cur0, blk_cur1, two_page, lane,
+          initb, kreg_b, vreg_b);
+      asm volatile("" ::: "memory");
+    }
+#endif
 #else
     /* Without the pipeline the loop stages and publishes the tile itself, so
      * the prologue only has to prime the page ids. */
@@ -541,6 +611,41 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 
 #if MXFA_V4_REGPREFETCH
     if constexpr (STAGE >= 2) {
+#if MXFA_V4_PREFETCH_DEPTH >= 2
+      /* depth 2: the tile two steps ahead is issued into the staging set that
+       * was published two iterations ago.  The tile one step ahead - the one
+       * this iteration publishes into shared memory - was staged earlier, so
+       * two tiles are in flight at any time.  The page ids of the far tile
+       * are in p_nxt at this point (the prologue primes them for the first
+       * iteration and every iteration rotates them). */
+      const int tb_far = tb + 2 * NWARP;
+      const bool has_far = (tb_far < tile_hi);
+      if (has_far) {
+        const int k0f = tb_far * KT;
+        const int remf = k0f - p_nxt * page_size;
+        MXFA_V2_LDTYPE initf = MXFA_V2_LDINIT;
+        if (it & 1) {
+          load_kv_tile<MXFA_V2_LDTYPE, D, KT, VPR, VPT, NLD>(
+              kbase, vbase, block_table, bt_base, bt_stride, paged, page_size,
+              ps_shift, seq_len, Hkv, k0f, remf, blk_nxt0, blk_nxt1, two_page,
+              lane, initf, kreg_b, vreg_b);
+        } else {
+          load_kv_tile<MXFA_V2_LDTYPE, D, KT, VPR, VPT, NLD>(
+              kbase, vbase, block_table, bt_base, bt_stride, paged, page_size,
+              ps_shift, seq_len, Hkv, k0f, remf, blk_nxt0, blk_nxt1, two_page,
+              lane, initf, kreg, vreg);
+        }
+        /* keep the compiler from sinking the loads into the shared-memory
+         * store at the end of the iteration */
+        asm volatile("" ::: "memory");
+      }
+      /* the page ids of the tile three steps ahead */
+      if (has_far && (tb_far + NWARP) < tile_hi) {
+        load_page_ids(block_table, bt_base, bt_stride, paged, page_size,
+                      ps_shift, (tb_far + NWARP) * KT, p_nxt, blk_nxt0,
+                      blk_nxt1);
+      }
+#else
       if (has_next) {
         /* v4: issue the loads of the NEXT tile before the MMA of this one.
          * The results stay in the staging registers until the tile is
@@ -565,6 +670,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
                       ps_shift, (tb_next + NWARP) * KT, p_nxt, blk_nxt0,
                       blk_nxt1);
       }
+#endif
     }
 #else
     if constexpr (STAGE >= 2) {
@@ -693,8 +799,13 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
         int key = k0 + 4 * q4 + j;
         /* The softmax must use base e.  exp2(s - m) equals exp(s - m) only
          * after the score has been scaled by log2(e): changing the base is NOT
-         * a harmless rescaling of the reference point m. */
+         * a harmless rescaling of the reference point m.  With MXFA_NAT_DOMAIN
+         * the scores stay in the base-e domain and fa_exp2() is a plain exp. */
+#ifdef MXFA_NAT_DOMAIN
+        s[j] = (key < seq_len) ? acc_s[j] * scale : -3.0e38f;
+#else
         s[j] = (key < seq_len) ? acc_s[j] * (scale * 1.4426950408889634f) : -3.0e38f;
+#endif
       }
       float m_tile = s[0];
 #pragma unroll
@@ -707,7 +818,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
         m_tile = fmaxf(m_tile, __shfl_xor_sync(FULL_MASK64, m_tile, 32));
       }
       if (m_tile > m_prev) {
-        float corr = __builtin_exp2f(m_prev - m_tile);
+        float corr = fa_exp2(m_prev - m_tile);
         m_prev = m_tile;
         l_prev *= corr;
 #ifndef MXFA_NO_RESCALE
@@ -720,7 +831,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       float lsum = 0.f;
 #pragma unroll
       for (int j = 0; j < 4; ++j) {
-        p[j] = (s[j] > -1.0e38f) ? __builtin_exp2f(s[j] - m_prev) : 0.f;
+        p[j] = (s[j] > -1.0e38f) ? fa_exp2(s[j] - m_prev) : 0.f;
         lsum += p[j];
       }
       l_prev += lsum;
@@ -771,7 +882,27 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
           const int i = lane + j * 64;
           const int row = i / VPT;
           const int col = (i - row * VPT) * VPR;
+#if MXFA_V4_PREFETCH_DEPTH >= 2
+          /* depth 2: the staging sets alternate, so the tile one step ahead
+           * lives in the set that was filled two iterations ago. */
+          if (it & 1) {
 #if MXFA_V2_LOAD16
+            *(V4U *)(cK + row * STRIDE + col) = kreg[j];
+            store_v_fragment16<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg[j]);
+#else
+            *(V2U *)(cK + row * STRIDE + col) = kreg[j];
+            store_v_fragment<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg[j]);
+#endif
+          } else {
+#if MXFA_V2_LOAD16
+            *(V4U *)(cK + row * STRIDE + col) = kreg_b[j];
+            store_v_fragment16<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg_b[j]);
+#else
+            *(V2U *)(cK + row * STRIDE + col) = kreg_b[j];
+            store_v_fragment<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg_b[j]);
+#endif
+          }
+#elif MXFA_V2_LOAD16
           *(V4U *)(cK + row * STRIDE + col) = kreg[j];
           store_v_fragment16<MXFA_V_TRANSPOSE>(
               cV, row, col, V_STRIDE, vreg[j]);
@@ -814,7 +945,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   if constexpr (STAGE >= 5) {
     m_g = fmaxf(m_prev, __shfl_xor_sync(FULL_MASK64, m_prev, 16));
     m_g = fmaxf(m_g, __shfl_xor_sync(FULL_MASK64, m_prev, 32));
-    l_g = l_prev * __builtin_exp2f(m_prev - m_g);
+    l_g = l_prev * fa_exp2(m_prev - m_g);
     l_g += __shfl_xor_sync(FULL_MASK64, l_g, 16);
     l_g += __shfl_xor_sync(FULL_MASK64, l_g, 32);
   }
@@ -857,14 +988,14 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
     for (int w = 0; w < NWARP; ++w) {
       float mw = ml[(w * 16 + cq) * 2 + 0];
       float lw = ml[(w * 16 + cq) * 2 + 1];
-      l_all += lw * __builtin_exp2f(mw - m_all);
+      l_all += lw * fa_exp2(mw - m_all);
     }
     float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
     if constexpr (NWARP == 2) {
       const int other_warp = (warp + 1) % NWARP;
       float m_other = ml[(other_warp * 16 + cq) * 2 + 0];
-      float my_scale = __builtin_exp2f(m_g - m_all);
-      float other_scale = __builtin_exp2f(m_other - m_all);
+      float my_scale = fa_exp2(m_g - m_all);
+      float other_scale = fa_exp2(m_other - m_all);
       float *mine = ex + (warp * 64 + lane) * DT * 4;
 #pragma unroll
       for (int dt = 0; dt < DT; ++dt)
@@ -919,7 +1050,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 #pragma unroll
           for (int w = 0; w < NWARP; ++w) {
             float mw = ml[(w * 16 + cq) * 2 + 0];
-            float weight = __builtin_exp2f(mw - m_all);
+            float weight = fa_exp2(mw - m_all);
             float *src = ex + (w * 64 + lane) * DT * 4;
 #pragma unroll
             for (int j = 0; j < 4; ++j)
@@ -1023,14 +1154,14 @@ __global__ void mma_combine_kernel(const float *__restrict__ op,
       const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
       float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
       float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
-      l_all += l * __builtin_exp2f(m - m_all);
+      l_all += l * fa_exp2(m - m_all);
     }
   } else {
     for (int sp = 0; sp < num_splits; ++sp) {
       const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
       float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
       float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
-      l_all += l * __builtin_exp2f(m - m_all);
+      l_all += l * fa_exp2(m - m_all);
     }
   }
   float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
@@ -1041,14 +1172,14 @@ __global__ void mma_combine_kernel(const float *__restrict__ op,
       const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
       float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
       float v = op[(slot * GQ + (size_t)q) * D + d];
-      acc += v * __builtin_exp2f(m - m_all);
+      acc += v * fa_exp2(m - m_all);
     }
   } else {
     for (int sp = 0; sp < num_splits; ++sp) {
       const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
       float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
       float v = op[(slot * GQ + (size_t)q) * D + d];
-      acc += v * __builtin_exp2f(m - m_all);
+      acc += v * fa_exp2(m - m_all);
     }
   }
   out[((size_t)b * Hkv + kvh) * GQ * D + (size_t)q * D + d] = fast_f2h(acc * inv_l);
@@ -1097,14 +1228,14 @@ __global__ void mma_combine_shared_kernel(const float *__restrict__ op,
       const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
       const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
       const float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
-      l_all += l * __builtin_exp2f(m - m_all);
+      l_all += l * fa_exp2(m - m_all);
     }
   } else {
     for (int sp = 0; sp < num_splits; ++sp) {
       const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
       const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
       const float l = lp[slot * GQ * 4 + (size_t)q * 4 + 1];
-      l_all += l * __builtin_exp2f(m - m_all);
+      l_all += l * fa_exp2(m - m_all);
     }
   }
 
@@ -1115,13 +1246,13 @@ __global__ void mma_combine_shared_kernel(const float *__restrict__ op,
       for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
         const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
         const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
-        weights[sp] = __builtin_exp2f(m - m_all) * inv_l;
+        weights[sp] = fa_exp2(m - m_all) * inv_l;
       }
     } else {
       for (int sp = 0; sp < num_splits; ++sp) {
         const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
         const float m = lp[slot * GQ * 4 + (size_t)q * 4 + 0];
-        weights[sp] = __builtin_exp2f(m - m_all) * inv_l;
+        weights[sp] = fa_exp2(m - m_all) * inv_l;
       }
     }
   }
@@ -1282,4 +1413,57 @@ extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
   }
 #undef LAUNCH_STAGE
 #undef LAUNCH
+}
+
+/* ---- occupancy probe -----------------------------------------------------
+ * The compiler's -resource-usage report states registers and staticMaxWarps,
+ * but only the runtime occupancy API reflects the real register file, the
+ * 64 KiB shared-memory budget per PEU and the per-PEU thread cap.  This probe
+ * reports the ground truth for the decode kernel so that the shared-memory
+ * footprint and the register pressure can be separated.
+ *
+ * out[0] = resident CTAs per PEU, out[1] = threads per CTA,
+ * out[2] = dynamic shared bytes, out[3] = runtime error code.
+ */
+template <int D, int GQ, int STAGE, int NWARP>
+static int v4_occupancy_one(int *out) {
+  constexpr int STRIDE = D + MXFA_STRIDE_PAD;
+  constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (16 + 16) : STRIDE;
+  constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : 16;
+  constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+  constexpr int Q_ROWS = MXFA_Q_IN_K_BUFFER ? 0 : 16;
+  constexpr int DT = D / 16;
+  constexpr int STAGING_SMEM =
+      (BUFFER_COUNT * NWARP * 16 * STRIDE + BUFFER_COUNT * NWARP * V_ROWS * V_STRIDE +
+       Q_ROWS * STRIDE)
+      * (int)sizeof(uint16_t);
+  constexpr int REDUCTION_SMEM =
+      NWARP > 1 ? (64 * NWARP * DT * 4 + NWARP * 16 * 2) * (int)sizeof(float) : 0;
+  constexpr int SMEM =
+      STAGING_SMEM > REDUCTION_SMEM ? STAGING_SMEM : REDUCTION_SMEM;
+  int nb = 0;
+  mcError_t e = mcOccupancyMaxActiveBlocksPerMultiprocessor(
+      &nb, (const void *)mma_decode_kernel<D, GQ, STAGE, NWARP>, 64 * NWARP, SMEM);
+  out[0] = nb;
+  out[1] = 64 * NWARP;
+  out[2] = SMEM;
+  out[3] = (int)e;
+  return 0;
+}
+
+extern "C" int mxfa_v4_occupancy(int nwarp, int stage, int *out) {
+  out[0] = -1;
+  out[1] = 0;
+  out[2] = 0;
+  out[3] = -1;
+  if (stage != 5) return -1;
+  switch (nwarp) {
+    case 1: return v4_occupancy_one<128, 8, 5, 1>(out);
+    case 2: return v4_occupancy_one<128, 8, 5, 2>(out);
+    case 3: return v4_occupancy_one<128, 8, 5, 3>(out);
+    case 4: return v4_occupancy_one<128, 8, 5, 4>(out);
+    case 6: return v4_occupancy_one<128, 8, 5, 6>(out);
+    case 8: return v4_occupancy_one<128, 8, 5, 8>(out);
+    default: return -1;
+  }
 }
