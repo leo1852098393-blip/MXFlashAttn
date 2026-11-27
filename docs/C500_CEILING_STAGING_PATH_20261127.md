@@ -218,6 +218,28 @@ two numbers is the price of the interleaving, not of the kernel.
 | 4 | 1452.4 GB/s | 23.9 us | 1428.5 GB/s |
 | 12 | 1473.2 GB/s | 41.8 us | 1432.6 GB/s |
 
+## 4.1.1 After the instance restart
+
+The C500 instance was restarted after the measurements above.  The volume is
+persistent, so nothing was lost: the champion binary is still
+`47f532888dd538c7dbf067c8dcddb3053f0c9ce3e5f202a1ca55a62b6a1196a4`, the
+artifacts are in place, and the runtime check still passes in all three
+states - the champion with the profile selects the MMA backend and reports
+errors of at most 2.44e-04 with finite outputs, a build whose digest does not
+match is refused with `profile_so_sha256_mismatch`, and a missing profile is
+refused with `profile_unavailable` (`docs/results/runtime_profile_check.json`).
+
+The performance was measured again on the restarted instance
+(`docs/results/ab_round27_after_restart.json`):
+
+| arm | operator only | before the restart |
+| --- | --- | --- |
+| champion, split 12 | 1364.6 GB/s | 1368.9 GB/s |
+| vendor FA2, split 8 | 1371.7 GB/s | 1374.4 GB/s |
+
+Both arms are 0.2 % to 0.3 % lower, which is the run to run spread of the
+machine, and the ratio between them is unchanged at 1.005x.
+
 ## 4.2 The merge is a launch cost, and it cannot be fused
 
 Two attacks on the split merge were implemented and measured.  Both were
