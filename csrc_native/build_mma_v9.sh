@@ -23,7 +23,7 @@
 #   MXFA_V8_QK_INDEP    1 = independent QK accumulators (default 1)
 #   MXFA_V9_QREG        1 = Q fragments straight from global, no shared Q tile (default 1)
 #   MXFA_V9_WIDE_KFRAG  1 = 8-byte K fragment loads (default 1)
-#   MXFA_V9_ALT_BUF      1 = alternate two shared staging buffers per warp (default 0)
+#   MXFA_V9_ALT_BUF      1 = alternate two shared staging buffers per warp, needs MXFA_SINGLE_BUFFER=0 (default 0)
 #   MXFA_V10_QFRAG_LATE  1 = re-read the Q fragment per dim tile (default 0)
 #   MXFA_V10_NOPRED      1 = branch-free staging, needs a page size of at least 16 keys (default 0)
 #   MXFA_V12_VFRAG_EARLY 1 = read the V fragments before the QK products (default 0)

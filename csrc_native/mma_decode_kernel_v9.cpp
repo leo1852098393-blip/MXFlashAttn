@@ -526,6 +526,14 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   constexpr int V_STRIDE = MXFA_V_TRANSPOSE ? (KT + 16) : STRIDE;
   constexpr int V_ROWS = MXFA_V_TRANSPOSE ? D : KT;
   constexpr int BUFFER_COUNT = MXFA_SINGLE_BUFFER ? 1 : 2;
+#if MXFA_V9_ALT_BUF
+  /* The alternating buffers are addressed as warp * BUFFER_COUNT + (it & 1),
+   * so the staging area needs two buffers per warp.  With a single buffer per
+   * warp the index runs past the allocation and the kernel writes outside the
+   * shared-memory window. */
+  static_assert(BUFFER_COUNT >= 2,
+                "MXFA_V9_ALT_BUF needs two shared staging buffers per warp");
+#endif
   constexpr int VPR = MXFA_V2_LDHALVES;    /* halves per staging load             */
   constexpr int VPT = D / VPR;             /* load chunks per key row            */
   constexpr int NLD = KT * VPT / 64;       /* loads per thread per tile           */
