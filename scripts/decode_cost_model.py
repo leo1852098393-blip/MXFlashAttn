@@ -245,11 +245,20 @@ def fit(rows, terms, time_key="time_us"):
     return out
 
 
-def collect_ours(cases, variants=None):
-    """Every measured arm of this implementation, with its traffic."""
+def collect_ours(cases, variants=None, quality_gate=1e-2):
+    """Every measured arm of this implementation, with its traffic.
+
+    An arm whose output is wrong is not data.  The merge of v7 keeps the
+    maxima and the sums of the splits in sixty four shared floats, so an arm
+    that asks for more splits than that silently drops the rest and returns
+    a wrong answer that still has a time.  The quality that the sweep
+    recorded against the vendor is the gate, and an arm that fails it is
+    left out instead of being regressed.
+    """
     rows = []
     for case in cases.values():
         timing = case.get("timing_samples_ms", {})
+        quality = case.get("quality", {})
         for label, samples in timing.items():
             if not samples:
                 continue
@@ -259,6 +268,13 @@ def collect_ours(cases, variants=None):
             splits, variant = parsed
             if variants is not None and variant not in variants:
                 continue
+            verdict = quality.get(label)
+            if verdict is not None:
+                error = verdict.get("max_abs_err_vs_vendor")
+                if verdict.get("all_finite") is False:
+                    continue
+                if error is not None and error > quality_gate:
+                    continue
             row = traffic(case, splits)
             row["arm"] = label
             row["variant"] = variant

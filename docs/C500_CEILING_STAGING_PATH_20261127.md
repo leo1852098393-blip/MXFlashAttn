@@ -1546,11 +1546,11 @@ KV cache.  No code is needed to measure them: the harness only calls the
 merge when the number of splits is above one, and the adapter already does
 the same.
 
-The last row is above that range, and it cannot be measured yet: the merge of
-v7 keeps the maxima and the sums of the splits in sixty four shared floats
-and gives one split to each lane, so a hundred and twenty eight splits would
-silently drop the rest.  The ask of the law - more CTAs at one request and a
-long KV - needs a merge that can answer it.
+The last row is above that range, and it needed a merge that did not exist:
+the merge of v7 keeps the maxima and the sums of the splits in sixty four
+shared floats and gives one split to each lane, so a hundred and twenty
+eight splits would silently drop the rest.  The merge of v8 answers it, and
+section 4.12.7 is about that merge.
 
 #### 4.12.5 The arms do not order the same way everywhere
 
@@ -1565,8 +1565,52 @@ the batched classes are measured.
 #### 4.12.6 What this changes in the campaign
 
 `scripts/run_ceiling_campaign.sh` now runs the batched sweep with the
-number of splits that was never probed, and the model over both sweeps, so
-the campaign produces the next list of probes instead of only the numbers.
+number of splits that was never probed, the sweep with the counts above
+sixty four, and the model over both sweeps, so the campaign produces the
+next list of probes instead of only the numbers.
+
+#### 4.12.7 The merge above sixty four splits
+
+The law of the CTA count asks for a hundred and twenty eight splits at one
+request and a long KV, and the merge of v7 cannot take them: it keeps the
+maxima and the sums of the splits in sixty four shared floats and gives one
+split to each lane, so the splits it cannot stage are dropped and the result
+is wrong with a time attached to it.
+
+The merge of v8 gives every lane the splits `{lane, lane + 64, ...}` and
+stages every split, indexed by the split, in the same shared arrays that the
+reduction already reads.  The change is the staging loop and the size of the
+two arrays; the order of the arithmetic is the order of v7, so for sixty four
+splits or fewer the two are bit for bit the same kernel.
+
+| what | value |
+|---|---|
+| shared memory, 64 splits, D=128 | 4640 B (the merge of v7: the same kernel) |
+| shared memory, 128 splits, D=128 | 5152 B |
+| shared memory, 256 splits, D=128 | 6176 B |
+| shared memory, 256 splits, D=256 | 10272 B |
+| register spills | none (the stack frame is 0) |
+
+The shared memory grows slowly with the number of splits, because the array
+of the partial sums of the warps is the larger part of it.  At 256 splits and
+D=128 the merge of v8 uses 6176 B against the 4640 B of the merge of v7,
+which is ten CTAs per PEU against fourteen.  The price is paid only where
+the merge is used: above sixty four splits, which is one request and a long
+KV.
+
+The build is `mxmmadecv17`: the decode kernel of the champion compiled from
+the source of the champion, unchanged, plus the merge of v8 in a new
+translation unit, plus a new binding that sends the counts above sixty four
+to the new merge.  Nothing that is frozen is touched, so the champion stays
+reproducible, and the evidence of the champion keeps its identity.
+
+What can be proved without a device is proved: every split is staged exactly
+once, the butterfly over the per lane maxima recovers the maximum of the
+group for every count up to 256, and the order of the arithmetic is the
+order of v7.  What needs the device is the time.
+
+Evidence: `docs/results/static_ledger_v8.json`,
+`tests/test_combine_v8.py`.
 
 Evidence: `docs/results/decode_cost_model.json`,
 `docs/results/decode_traffic_model.json`,

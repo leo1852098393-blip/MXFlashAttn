@@ -166,6 +166,8 @@ def _flags_from_env(overrides: dict[str, int]) -> list[str]:
         ("MXFA_COMBINE_V7", 0),
         ("MXFA_COMBINE_V7_WARPS", 4),
         ("MXFA_COMBINE_V7_MAX_GROUPS", 0),
+        ("MXFA_COMBINE_V8_WARPS", 8),
+        ("MXFA_COMBINE_V8_MAX_SPLITS", 256),
         ("MXFA_COMBINE_WARPS", 4),
         ("MXFA_CLAMP_PAGE", 0),
         ("MXFA_SMEM_PAD_BYTES", 0),

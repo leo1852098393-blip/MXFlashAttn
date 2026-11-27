@@ -1273,23 +1273,37 @@ requests want four (4.3 %).  The sweep stopped at eight.  Measuring those
 needs no code: the harness and the adapter already skip the merge when there
 is only one split.
 
-**The ask in the other direction needs a merge.**  At one request and a long
-KV the law asks for 128 splits, and the merge of v7 keeps the maxima and the
-sums of the splits in sixty four shared floats and gives one split to each
-lane, so 128 splits would silently drop the rest.  A merge above sixty four
-is a kernel task, and it is now named.
+**The ask in the other direction needs a merge, and the merge is built.**  At
+one request and a long KV the law asks for 128 splits, and the merge of v7
+keeps the maxima and the sums of the splits in sixty four shared floats and
+gives one split to each lane, so 128 splits would silently drop the rest.
+The merge of v8 gives every lane the splits `{lane, lane + 64, ...}` and
+stages every split, indexed by the split, in the same shared arrays that
+the reduction already reads: the change is the staging loop and the size of
+the two arrays, the order of the arithmetic is the order of v7, and at 64
+splits the two kernels have the same 4640 bytes of shared memory.  It is
+built as `mxmmadecv17`, the decode of the champion compiled from the source
+of the champion plus the new merge in a new translation unit and a new
+binding, so nothing frozen is touched and the champion stays reproducible.
+The static screen says 5152 bytes of shared memory at 128 splits, 6176 at
+256, and no register spills.
 
 **The arms do not order the same way everywhere.**  At one request the eight
 warp merge of v7 is the champion; at sixty four requests and a short KV it is
 not (123.1 us against 100.4 us for the one warp merge of v3).  The routing
 table has to name an arm per shape, not per family.
 
+**The model does not regress a wrong answer.**  An arm whose output fails the
+quality gate against the vendor is left out of the fit, because a merge that
+cannot stage every split returns a wrong result that still has a time.
+
 `scripts/run_ceiling_campaign.sh` now runs the batched sweep with the number
-of splits that was never probed and the model over both sweeps, so the
-campaign produces the next list of probes and not only numbers.
+of splits that was never probed, the sweep with the counts above sixty four,
+and the model over both sweeps, so the campaign produces the next list of
+probes and not only numbers.
 
 Evidence: `docs/results/decode_cost_model.json`,
-`docs/results/decode_traffic_model.json`.
+`docs/results/decode_traffic_model.json`, `docs/results/static_ledger_v8.json`.
 
 ### Rejected by measurement
 

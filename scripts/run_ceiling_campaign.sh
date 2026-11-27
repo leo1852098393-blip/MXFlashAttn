@@ -56,6 +56,26 @@ build _v7b8 8 0
 build _v7b8g256 8 256
 sha256sum mxmmadecv16_v7b8.so mxmmadecv16_v7b8g256.so | tee "$ART/build_sha256.txt"
 
+echo "=== 1b. the merge above sixty four splits ==="
+# The law of the CTA count says that one request needs 2048 CTAs to reach
+# the bandwidth of the vendor, and at one request that is 256 splits.  The
+# merge of v7 cannot take them: it keeps the maxima and the sums of the
+# splits in sixty four shared floats.  The v17 build is the decode of the
+# champion with the merge of v8, and the decode of the champion is compiled
+# from the source of the champion, unchanged.
+MXFA_NWARP=1 MXFA_V10_NOPRED=1 MXFA_V12_VFRAG_EARLY=1 \
+  MXFA_COMBINE_V8_WARPS=8 MXFA_COMBINE_V8_MAX_SPLITS=256 \
+  bash build_mma_v17.sh _v7b8 -DMXFA_WARP_BARRIER=1 \
+  > "$ART/build_v17_v7b8.log" 2>&1
+test -s mxmmadecv17_v7b8.so || { echo "BUILD FAILED: v17"; exit 1; }
+sha256sum mxmmadecv17_v7b8.so | tee -a "$ART/build_sha256.txt"
+
+echo "=== 1c. the static screen of the new merge ==="
+python static_build_ledger.py --output "$ART/static_ledger_v8.json" \
+  --source mma_combine_v8.cpp \
+  --recipe "v8w8:MXFA_NATIVE_HALF_CONVERT=1,MXFA_COMBINE_V8_WARPS=8,MXFA_COMBINE_V8_MAX_SPLITS=256" \
+  --recipe "v8w4:MXFA_NATIVE_HALF_CONVERT=1,MXFA_COMBINE_V8_WARPS=4,MXFA_COMBINE_V8_MAX_SPLITS=256"
+
 echo "=== 2. the static screen (no device, but it is the cheap filter) ==="
 python static_build_ledger.py --output "$ART/static_ledger.json" \
   --source mma_decode_kernel_v16.cpp \
@@ -85,12 +105,24 @@ python bench_route_table.py --output "$ART/route_table_batched_$TAG.json" \
   --gq 4 8 --splits 1 2 4 8 16 32 --head-dims 128 --kv-heads 8 --page-size 16 \
   --rounds 9 --flush-mb 512 --pages scatter 2>&1 | tail -40
 
-echo "=== 3c. the cost model over the sweeps ==="
+echo "=== 3c. the number of splits above sixty four ==="
+# Only the v17 build is asked for these counts.  The merge of v7 would drop
+# the splits it cannot stage and return a wrong answer that still has a
+# time, so it is never asked.
+python bench_route_table.py --output "$ART/route_table_ns256_$TAG.json" \
+  --so v17b8=mxmmadecv17_v7b8.so \
+  --batches 1 \
+  --seqlens 8192 16384 24576 32768 \
+  --gq 4 8 --splits 64 128 256 --head-dims 128 --kv-heads 8 --page-size 16 \
+  --rounds 15 --flush-mb 512 --pages scatter 2>&1 | tail -20
+
+echo "=== 3d. the cost model over the sweeps ==="
 # The model is what turns the sweeps into the next campaign: it says which
 # number of splits a shape should use, and where the sweep never looked.
 python "$REPO/scripts/decode_cost_model.py" \
   --sweep "$ART/route_table_$TAG.json" \
   --sweep "$ART/route_table_batched_$TAG.json" \
+  --sweep "$ART/route_table_ns256_$TAG.json" \
   --output "$ART/decode_cost_model_$TAG.json" | tail -60
 
 echo "=== 4. the routing table of the served request ==="
