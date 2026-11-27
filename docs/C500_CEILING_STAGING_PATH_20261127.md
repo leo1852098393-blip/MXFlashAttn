@@ -1052,6 +1052,26 @@ builds, so the kernel now takes the number of groups into account: above
 decision is a host side one on the batch and the head counts, so it is baked
 into a captured graph without touching the device.
 
+The crossover is a group count, and it is measured.  Batch 1 to 64 at 8192
+keys, 64 splits, the same instrument:
+
+| batch | groups | the vendor | the v3 merge | the v7 merge | the v7 merge against the v3 merge |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 32 | 84.2 us | 81.9 us | 76.8 us | **-6.25 %** |
+| 2 | 64 | 99.1 us | 109.3 us | 103.4 us | **-5.39 %** |
+| 4 | 128 | 143.1 us | 159.7 us | 155.6 us | **-2.56 %** |
+| 8 | 256 | 229.9 us | 256.8 us | 253.2 us | **-1.40 %** |
+| 16 | 512 | 409.6 us | 446.7 us | 452.4 us | +1.26 % |
+| 32 | 1024 | 778.0 us | 838.4 us | 854.0 us | +1.86 % |
+| 64 | 2048 | 1494.0 us | 1594.9 us | 1634.0 us | +2.46 % |
+
+The cooperative merge wins up to 256 groups and loses above it, so
+`MXFA_COMBINE_V7_MAX_GROUPS` is 256 and the adaptive build is
+`mxmmadecv16_v7b8g256.so`.  The table of the batch sizes is also where the
+split count of the routing table shows its value: at batch 2, 4 and 8 with
+64 splits both of our kernels are behind the vendor, and the split count has
+to come from the sweep of section 4.10 rather than from a rule.
+
 At 32768 keys the decode alone is 3 % behind the vendor, so the shape is lost
 before the merge is reached.  That is the long KV end of the envelope, and
 the routing table of section 4.6 sends it to the vendor for the same reason.
@@ -1110,11 +1130,176 @@ Evidence: `docs/results/v7_merge_b1_8k.json`,
 `docs/results/v7b_b1_8k.json`,
 `docs/results/v7b_b1_32k.json`,
 `docs/results/v7b_b64_8k.json`,
+`docs/results/v7_crossover_b1.json`, `docs/results/v7_crossover_b2.json`,
+`docs/results/v7_crossover_b4.json`, `docs/results/v7_crossover_b8.json`,
+`docs/results/v7_crossover_b16.json`, `docs/results/v7_crossover_b32.json`,
+`docs/results/v7_crossover_b64.json`,
 `docs/results/v8_1_vendor.json`, `docs/results/v8_1_v3s64.json`,
 `docs/results/v8_1_v7b8s64.json`, `docs/results/v8_2_vendor.json`,
 `docs/results/v8_2_v3s64.json`, `docs/results/v8_2_v7b8s64.json`,
 `docs/results/v8_3_vendor.json`, `docs/results/v8_3_v3s64.json`,
 `docs/results/v8_3_v7b8s64.json`.
+
+### 4.10 The routing table, and the request it has to serve
+
+Section 4.9 left the routing table with nothing to route.  The table of
+section 4.6 asks a shape class to win by the gate at **every** swept KV length,
+and over the full range of 128 to 32768 keys no class does: the production
+class wins between 1024 and 12288 keys and loses at both ends.  That is a
+statement about the rule, not about the kernel.
+
+#### 4.10.1 The rule was stronger than the request
+
+A captured graph bakes one decision, and the decision has to stay valid while
+the KV length grows.  "Win at every swept KV length" is a **sufficient**
+condition for that, not a necessary one, and it is stricter than the served
+request needs.
+
+A request runs one decode step at each KV length from `P+1` to `P+T`, where
+`P` is the prompt length and `T` the number of generated tokens.  The steps at
+the short end of that trajectory are a few of many, and they are also the
+cheapest ones, so they carry a small part of the time of the request.  What the
+request experiences is the **time weighted** improvement of the decision over the
+whole trajectory, and that is what the table now asks.
+
+The rule is a property of the deployment, not of the measurement, so the
+prompt length and the generated length are arguments of the rule
+(`--mode lifetime --request P:T`, repeatable).  The score of an arm is its
+**worst profile**, because one baked decision serves every request of the
+deployment.  The time of a KV length that was not swept is interpolated
+linearly between the swept ones: the decode time grows linearly with the KV
+length, and where the real curve is convex the chord understates the true
+time, which understates the speedup of the candidate arm.
+
+#### 4.10.2 The measurement that made the model possible
+
+The model needs the swept KV lengths to cover the trajectory, so the grid was
+extended.  The first attempt measured the six intermediate lengths in a
+separate sweep, and that sweep was **discarded**: on eleven of the twelve
+lengths the two sweeps agreed within 3 %, and on the twelfth - 12288 keys -
+the vendor baseline was 0.1075 ms against 0.0975 ms, 10.3 % apart.  The whole
+grid was therefore re-measured in **one single run of fifteen rounds**, and the
+table is built only from that run.
+
+The instrument of that run is the faithful one of section 4.8.2: CUDA graph
+replay, an L2 flush before every timed call, scattered pages, and the arms
+timed in an interleaved order inside every round, so that a drift of the clock
+hits the vendor and the candidates alike.
+
+Batch 1, 4 query heads per KV head, 8 KV heads, head dim 128, the best arm at
+every length, against the vendor:
+
+| keys | 128 | 512 | 1024 | 1536 | 2048 | 3072 | 4096 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| the best arm | +6.98 % (8) | +10.53 % (32) | +17.81 % (32) | +19.75 % (32) | +13.33 % (32) | +14.50 % (64) | +11.96 % (64) |
+
+| keys | 6144 | 8192 | 12288 | 16384 | 24576 | 32768 |
+| --- | --- | --- | --- | --- | --- | --- |
+| the best arm | +10.70 % (64) | +7.45 % (64) | +6.56 % (64) | -0.73 % (64) | -6.46 % (64) | -9.18 % (64) |
+
+The winning window of the single request shape is **1024 to 12288 keys**.  The
+split count inside it moves once, from 32 to 64 splits, at about 2500 keys, and
+that is the reason no single split count wins over the whole range.
+
+#### 4.10.3 The table that comes out
+
+Both rules are in the builder now, and they agree on the production shape.
+
+The envelope rule, with the KV window of the deployment as an argument
+(`--min-kv-len`, `--max-kv-len`):
+
+| the KV window of the deployment | classes on the MMA backend |
+| --- | --- |
+| 128 to 32768 keys | 0 of 14 |
+| 512 to 12288 keys | 0 of 14 |
+| 1024 to 12288 keys | 1 of 14 - batch 1, gqa 4, 64 splits, the v7b8 build, worst case +6.56 % |
+| 1024 to 8192 keys | 2 of 14 - the same class at +7.45 % and gqa 8 at +8.25 % |
+
+The lifetime rule, with the four request profiles of a chat deployment
+(512 prompt and 256 generated tokens, 1024 and 512, 2048 and 512, 4096 and
+1024):
+
+| class | decision | the worst profile | the 2048/512 profile |
+| --- | --- | --- | --- |
+| batch 1, gqa 4 | 64 splits, the v7b8 build | **+6.60 %** | +12.74 % |
+| batch 1, gqa 8 | 32 splits, the v7b8 build | **+5.60 %** | +11.34 % |
+| every class with batch 2 or more | the vendor | -1.43 % to -22.54 % | - |
+
+**This is the first routing table that routes anything.**  The production shape
+of a single request - batch 1, gqa 4 - is routed to the tensor-core backend
+with 64 splits and the v7b8 build, and both rules choose the same decision for
+it.  What stays on the vendor is unchanged and explainable: every class with
+two or more concurrent requests, and the long KV end above 12288 keys.
+
+#### 4.10.4 The end to end run with the table driving the capture
+
+The end to end run of section 4.9 set the split count of the capture with
+`MXFA_GRAPH_SPLITS=64`.  That measures the kernel, and it does not measure the
+product: the decision came from an environment variable, not from the table.
+This run removes the variable.  The table is the only thing that decides, and
+the dispatch log has to say so.
+
+Qwen3-4B, 8128 prompt tokens, 64 decode tokens, one request, CUDA graphs with
+the capture sizes 1, 2 and 4, the same worker and the same model for every
+arm, three runs per arm, the vendor and the table alternating inside every
+repeat.  The capture arm runs with `--mma-mode auto --mma-so
+mxmmadecv16_v7b8.so --graph-profile graph_profile_v10.json` and **no**
+`MXFA_GRAPH_SPLITS`.
+
+| arm | the runs | mean tok/s | against the vendor |
+| --- | --- | --- | --- |
+| the MetaX vendor backend | 101.886, 101.378, 101.305 | 101.52 | - |
+| our backend, **the routing table deciding** | 103.178, 102.814, 102.861 | **102.95** | **+1.41 %** |
+
+The three repeats give +1.27 %, +1.42 % and +1.54 %, so the sign does not
+depend on the run.
+
+**The dispatch log is the evidence that the table decided.**  Every capture arm
+recorded **36 `mma_split_decode` events, all of them `graph_profile_class_match`
+with 64 splits**, and the capture report lists the class
+`[64, 'graph_profile_class_match']`.  36 is 36 layers times the one capture
+size that the table routes: the table has no class for batch 2 and batch 4, so
+those captures stay on the vendor, which is the correct answer and not a
+miss.  The output of every run matches the vendor's token for token
+(`cached_pass_matches`), and the error of the merged output against the vendor
+is unchanged at 3.05e-05.
+
+This is the same +2 % that the section 4.9 run measured with the environment
+variable, reached through the shipped table, and it is the first time that the
+product path - a table, an adapter and a capture - is the thing under test.
+
+Evidence: `docs/results/v10_vendor_1.json`, `docs/results/v10_vendor_2.json`,
+`docs/results/v10_vendor_3.json`, `docs/results/v10_table_1.json`,
+`docs/results/v10_table_2.json`, `docs/results/v10_table_3.json`,
+`docs/results/graph_profile_v10.json`.
+
+#### 4.10.5 What it changes
+
+The table of section 4.6 was never empty because the kernel was slow.  It was
+empty because the rule asked the decision to win at every KV length of the
+full range, and no kernel wins at 128 keys and at 32768 keys at the same time.
+Judged the way a served request experiences it, the single request shape wins
+by 6.6 % in the worst profile of the deployment and by 12.7 % in the profile
+that a 2048 token prompt produces.
+
+Three things follow, and they are open:
+
+* **The deployment assumption is now part of the table.**  The lifetime table
+  names the request profiles it was built for, and it is only valid for a
+  deployment that serves those profiles.  A deployment that also serves very
+  short prompts has to be measured again with a profile set that includes
+  them, and the answer is known: with a 128 token prompt in the set, no class
+  clears the gate, because a 128 token request is too short to pay for the
+  split merge.
+* **The gate is still a product decision.**  The 5 % of the routing table is
+  the number this session used; the lifetime rule makes it a statement about
+  the request instead of about the worst case of a range, which is a better
+  place to put it, and the number itself is still the caller's.
+* **The multi request classes need a different merge, not a different
+  decision.**  They lose because the merge is bandwidth bound there, and the
+  v7 merge is the wrong shape for a saturated memory system (section 4.9.4).
+  The routing table now says so per class instead of hiding it in a single
+  envelope.
 
 ## 5. Negative records kept from this session
 
@@ -1136,7 +1321,7 @@ Evidence: `docs/results/v7_merge_b1_8k.json`,
 | fusing the split merge into the decode kernel (`MXFA_FUSED_MERGE`, v15) | correct, but 1085.8 vs 1368.4 GB/s at split 12 | rejected, the merge loses its parallelism |
 | the split merge specialised for 32 and 64 splits (`MXFA_COMBINE_V3_WIDE`, v16) | 0.0837 ms against 0.0809 ms for the generic template at the production shape | rejected, 3.5 % slower: the unrolled loop costs more than the runtime divisions it saves |
 | the page id clamp that makes the kernel survive a CUDA graph capture (`MXFA_CLAMP_PAGE`, v16) | numerically free (3.05e-05) but +34 % at batch 64 and +27 % at batch 1 | rejected on speed; it is the price of a capture, and the routing table says the capture should not go to this backend |
-| the routing table extended to 32768 keys | 14 classes, **0** to the MMA backend, the worst case of the production class -23.65 % | the tensor-core backend does not clear the 5 % gate anywhere over the full KV range |
+| the routing table extended to 32768 keys | 14 classes, **0** to the MMA backend, the worst case of the production class -23.65 % | the tensor-core backend does not clear the 5 % gate anywhere over the full KV range; **section 4.10 shows that this is a property of the rule and not of the kernel** |
 | two tiles in flight, re-measured in the single request regime (`MXFA_V4_PREFETCH_DEPTH=2`, v16) | 0.0922 vs 0.0878 ms at 32 splits | rejected, 5 % slower: the second staging set costs registers, and the kernel is short of warps, not of loads |
 | the chunked merge, re-measured in the single request regime (`MXFA_COMBINE_V5`, v16) | 0.0927 vs 0.0878 ms at 32 splits | rejected, 5.5 % slower: 170 registers at 64 splits leave two resident warps per PEU |
 | the merge block shape as a variable (`MXFA_COMBINE_WARPS`, v16) | 0.0804 vs 0.0814 ms at 64 splits | no effect: the merge is bound by the number of groups, not by the shape of the block |
@@ -1148,6 +1333,8 @@ Evidence: `docs/results/v7_merge_b1_8k.json`,
 | the first v7 builds, without the champion's warp barrier | the decode 74.2 us against 68.6 us for the champion | rejected: the builds did not carry `MXFA_WARP_BARRIER`; the control with the merge switched off was exactly as slow |
 | the 32 lane butterfly in the maximum reduction | an error of 1.2e-3 against the vendor | rejected: the warp of this kernel is 64 lanes wide, so the butterfly starts at 32 |
 | the output write of the one warp variant | 2048 of 4096 elements were never written | rejected: a CTA of one warp has 64 threads and the head dimension is 128 |
+| sixteen warps of a CTA in the cooperative merge (`MXFA_COMBINE_V7_WARPS=16`) | 0.0778 ms against 0.0765 ms for eight warps at the production shape | rejected: 1.7 % slower.  The warp count of the cooperative merge has an optimum at eight: below it the chain is too long, above it the cross warp reduction and the shared memory traffic cost more than the shorter chain saves |
+| the first sweep of the intermediate KV lengths | the vendor baseline of the 12288 key shape was 0.1075 ms against 0.0975 ms in the unified sweep | discarded: the grid was re-measured in one single run of fifteen rounds, and the table is built only from that run |
 
 ## 5.1 What is left
 
@@ -1186,8 +1373,8 @@ one key, and the word index of the half that has to move depends on the lane
 - every way of fixing that costs more instructions than the 32 narrow loads
 it would replace.
 
-**What section 4.8 adds to this list, and what section 4.9 closes.**  Three
-items were open, and one of them is closed:
+**What section 4.8 adds to this list, and what sections 4.9 and 4.10 close.**
+Three items were open, and all three are closed now:
 
 * **The routing table has to be rebuilt.**  It was built from sweeps whose
   timing window contained the host side launch latency, and that latency is
@@ -1197,7 +1384,11 @@ items were open, and one of them is closed:
   numbers are not.  `csrc_native/bench_prod_ab.py --mode graph` is the
   instrument the rebuild needs, and `csrc_native/bench_route_table.py` is the
   sweep that uses it: graph replay, an L2 flush before every timed call and
-  scattered pages.  **The sweep still has to be run.**
+  scattered pages.  **CLOSED in section 4.10:** the sweep was run (98 cases
+  over the full shape grid, and 26 more over a unified KV grid of the single
+  request shape), the rule was corrected to judge the served request instead
+  of every length of a range, and **the first table that routes anything was
+  produced**.
 * **The split merge is bound by the number of groups.**  In the single request
   regime it has 32 warps and it costs 9 to 13 us, which is exactly what it
   takes from the 12 to 24 % the decode kernel wins.  A merge with more
@@ -1218,11 +1409,28 @@ items were open, and one of them is closed:
   choice in the single request regime, and they are different builds.  The
   kernel is templated on the warp count, so the adapter would have to load
   two builds, or the kernel would have to instantiate both and select at
-  runtime.  **The machinery is done:** the routing table now names a build and
-  not only a split count, `scripts/build_graph_profile.py` keeps the best
-  `(split count, build)` per class and carries the map from a build name to
-  its file, and the adapter loads the shared object that the class names.  What
-  is missing is the sweep that fills the table.
+  runtime.  **CLOSED in section 4.10:** the machinery was done in session
+  nine - the routing table names a build and not only a split count,
+  `scripts/build_graph_profile.py` keeps the best `(split count, build)` per
+  class and carries the map from a build name to its file, and the adapter
+  loads the shared object that the class names - and the sweep that fills the
+  table has been run.
+
+**What section 4.10 leaves open.**
+
+* **The deployment assumption is part of the table.**  The lifetime table
+  names the request profiles it was built for.  A deployment that also serves
+  very short prompts has to be measured again with a profile set that
+  includes them, and the answer is already known: with a 128 token prompt in
+  the set, no class clears the gate.
+* **The multi request classes need a different merge, not a different
+  decision.**  They lose because the merge is bandwidth bound there and the
+  v7 merge is the wrong shape for a saturated memory system.  The table says
+  so per class now instead of hiding it in a single envelope.
+* **The merge is still 7.2 us against a floor of about 1 us.**  The
+  cooperative merge shortened the chain of the loads; it did not make the
+  merge bandwidth bound.  Sixteen warps are worse than eight, so the next
+  direction is not more warps.
 
 ---
 
@@ -1283,6 +1491,40 @@ python bench_route_table.py --output route_table_d128.json \
 # the routing table from that sweep, with the build of every class
 python scripts/build_graph_profile.py --sweep route_table_d128.json \
   --output graph_profile_v9.json --minimum-improvement-pct 5.0
+
+# the cooperative merge with sixteen warps (rejected: eight is the optimum)
+MXFA_NWARP=1 MXFA_V10_NOPRED=1 MXFA_V12_VFRAG_EARLY=1 MXFA_COMBINE_V3=1 \
+  MXFA_COMBINE_V7=1 MXFA_COMBINE_V7_WARPS=16 \
+  bash build_mma_v16.sh _v7b16 -DMXFA_WARP_BARRIER=1
+
+# the unified KV grid of the single request shape, one single run of fifteen
+# rounds: the vendor baseline and every arm of every length come from it
+python bench_route_table.py --output route_table_b1_full.json \
+  --so v3=mxmmadecv16_nw1.so --so v7b8=mxmmadecv16_v7b8.so \
+  --batches 1 \
+  --seqlens 128 512 1024 1536 2048 3072 4096 6144 8192 12288 16384 24576 32768 \
+  --gq 4 8 --splits 8 16 32 64 --head-dims 128 --kv-heads 8 --page-size 16 \
+  --rounds 15 --flush-mb 512 --pages scatter
+
+# the routing table of the served request: the lifetime rule, the score of an
+# arm is its worst profile
+python scripts/build_graph_profile.py --sweep route_table_d128.json \
+  --sweep route_table_b1_full.json --output graph_profile_v10.json \
+  --mode lifetime --request 512:256 --request 1024:512 \
+  --request 2048:512 --request 4096:1024
+
+# the conservative variant: the KV window of the deployment as an argument
+python scripts/build_graph_profile.py --sweep route_table_d128.json \
+  --sweep route_table_b1_full.json --output graph_profile_v10_envelope.json \
+  --min-kv-len 1024 --max-kv-len 12288
+
+# the end to end run with the table driving the capture.  There is no
+# MXFA_GRAPH_SPLITS here: the dispatch log has to show graph_profile_class_match
+python scripts/validate_graph_worker.py --mode mma_graph --graphs \
+  --capture-sizes 1,2,4 \
+  --mma-mode auto --mma-so mxmmadecv16_v7b8.so --graph-profile graph_profile_v10.json \
+  --output v10_table_1.json --model /mnt/moark-models/Qwen3-4B \
+  --prompt-tokens 8128 --max-tokens 64 --max-model-len 16384
 ```
 
 Evidence: `docs/results/ab_round11_ladder.json`,

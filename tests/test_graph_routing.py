@@ -201,6 +201,109 @@ def test_a_label_without_a_build_is_the_default_build():
     assert build_graph_profile._parse_arm("vendor") is None
 
 
+def _timed_case(batch, kv, gq, head_dim, vendor_ms, arms, err=1e-4):
+    """One swept shape whose times are given per arm."""
+    timing = {"vendor": [vendor_ms] * 5}
+    quality = {"vendor": {"max_abs_err_vs_vendor": 0.0, "all_finite": True}}
+    for label, ms in arms.items():
+        timing[label] = [ms] * 5
+        quality[label] = {
+            "max_abs_err_vs_vendor": err,
+            "all_finite": True,
+        }
+    return {
+        "batch": batch,
+        "seqlen": kv,
+        "gq": gq,
+        "head_dim": head_dim,
+        "kv_heads": 8,
+        "page_size": 16,
+        "timing_samples_ms": timing,
+        "quality": quality,
+    }
+
+
+def test_the_lifetime_rule_judges_the_request_and_not_the_shortest_step():
+    """A decision that loses at the short end can still win the request.
+
+    A captured graph bakes one decision for a request whose KV length only
+    grows, so the steps at the short end of the trajectory are a few of many.
+    The envelope rule asks the decision to win at every length, which is
+    stronger than the request needs.
+    """
+    cases = [
+        _timed_case(1, 128, 4, 128, 1.0, {"mma_s64": 1.10}),
+        _timed_case(1, 4096, 4, 128, 4.0, {"mma_s64": 3.0}),
+    ]
+    envelope = build_graph_profile.build_classes(cases, 5.0, 1e-3)
+    assert envelope[0]["route"] == "vendor"
+
+    lifetime = build_graph_profile.build_lifetime_classes(
+        cases, 5.0, 1e-3, [(128, 2048)]
+    )
+    entry = lifetime[0]
+    assert entry["route"] == "mma"
+    assert entry["splits"] == 64
+    # the request spends almost all of its steps at the long end
+    assert entry["lifetime_improvement_pct"] > 8.0
+    # the single worst step of the request is the one that loses
+    assert entry["worst_case_improvement_pct"] < 0.0
+
+
+def test_the_lifetime_rule_judges_the_worst_profile():
+    """One decision serves every request of the deployment."""
+    cases = [
+        _timed_case(1, 128, 4, 128, 1.0, {"mma_s64": 1.10}),
+        _timed_case(1, 4096, 4, 128, 4.0, {"mma_s64": 3.0}),
+    ]
+    classes = build_graph_profile.build_lifetime_classes(
+        cases, 5.0, 1e-3, [(128, 64), (2048, 64)]
+    )
+    entry = classes[0]
+    # the short profile is the one that fails, and it decides the class
+    assert entry["route"] == "vendor"
+    assert entry["lifetime_improvement_pct"] < 0.0
+    assert entry["request_profiles"][0]["lifetime_improvement_pct"] < 0.0
+    assert entry["request_profiles"][1]["lifetime_improvement_pct"] > 0.0
+
+
+def test_a_request_that_leaves_the_swept_lengths_stays_on_the_vendor():
+    cases = [
+        _timed_case(1, 128, 4, 128, 1.0, {"mma_s64": 0.50}),
+        _timed_case(1, 512, 4, 128, 1.5, {"mma_s64": 0.75}),
+    ]
+    classes = build_graph_profile.build_lifetime_classes(
+        cases, 5.0, 1e-3, [(512, 4096)]
+    )
+    entry = classes[0]
+    assert entry["route"] == "vendor"
+    assert "do not cover" in entry["note"]
+
+
+def test_the_kv_bounds_skip_the_lengths_outside_the_deployment():
+    cases = [
+        _timed_case(1, 128, 4, 128, 1.0, {"mma_s64": 2.0}),
+        _timed_case(1, 1024, 4, 128, 2.0, {"mma_s64": 1.0}),
+        _timed_case(1, 8192, 4, 128, 8.0, {"mma_s64": 4.0}),
+    ]
+    classes = build_graph_profile.build_classes(
+        cases, 5.0, 1e-3, max_kv_len=1024, min_kv_len=1024
+    )
+    entry = classes[0]
+    assert entry["route"] == "mma"
+    assert entry["kv_lens"] == [1024]
+
+
+def test_the_interpolation_between_the_swept_lengths_is_linear():
+    points = [(128, 1.0), (1024, 2.0)]
+    assert build_graph_profile._interpolate(points, 128) == pytest.approx(1.0)
+    assert build_graph_profile._interpolate(points, 576) == pytest.approx(1.5)
+    assert build_graph_profile._interpolate(points, 1024) == pytest.approx(2.0)
+    # the ends of the series are held, the model never extrapolates
+    assert build_graph_profile._interpolate(points, 64) == pytest.approx(1.0)
+    assert build_graph_profile._interpolate(points, 4096) == pytest.approx(2.0)
+
+
 def test_the_capture_loads_the_build_the_routing_table_names(
     monkeypatch, tmp_path
 ):
