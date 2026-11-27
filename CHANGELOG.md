@@ -659,6 +659,84 @@ source.
 Evidence: `docs/results/ab_round24_mergechunk.json`,
 `docs/results/ab_round25_fusedmerge.json`.
 
+### Ceiling session seven (2026-11-27): the occupancy curve, and the last route closed by measurement
+
+The last open direction of the ceiling work was a register-level transpose of
+V. The MMA wants four keys at one dimension, the shared tile holds one key
+with many dimensions, so the V fragment costs 32 two-byte loads per key tile.
+The route was open because it would also take the V tile out of shared memory
+and give the kernel more resident warps.
+
+**The occupancy half of that argument does not hold.** `csrc_native/mma_decode_kernel_v16.cpp`
+is the champion source plus one switch, `MXFA_SMEM_PAD_BYTES`, which adds
+unused dynamic shared memory to the launch and changes nothing else: the same
+addresses, the same staging, the same fragments, the same MMA, the same
+output, and one variable - the number of resident CTAs per PEU.
+
+| resident CTAs per PEU | shared bytes | GB/s (operator, split 12) | against the champion |
+| --- | --- | --- | --- |
+| **7 (the champion)** | 9216 | **1433.0** | - |
+| 5 | 12288 | 1297.9 | **-9.4 %** |
+| 4 | 16384 | 1154.3 | **-19.4 %** |
+
+Seven resident warps saturate the memory system, the eighth buys nothing, and
+a missing warp costs about 4.7 %. The shared-memory footprint is not what the
+kernel is short of, so the transpose of V could not have paid for itself.
+
+**The eight-CTA configuration exists, and it does not pay.** The only way to
+eight CTAs is a row stride of exactly 128, which puts the sixteen rows of the
+K fragment read on one bank and costs 23.7 %. The conflict is removable
+without changing the footprint: the element (row, col) can be stored at the
+column `col ^ (8 * (row & 15))`, a permutation that only touches the bits
+above the two that a four-half group needs, so the 16-byte staging stores,
+the 8-byte K fragment reads and the 2-byte V fragment reads all stay aligned
+(`MXFA_SWIZZLE`, v16). The swizzled build is correct (error 3.05e-05 against
+the vendor) and it removes the conflict, but the extra resident warp is worth
+about one per cent: +0.95 % at split 8 and -0.4 % at the champion's own split
+count. The padding of the stride and the seventh CTA are the same decision,
+and the champion holds the better side of it.
+
+**Where the last 9.7 % goes.** Three probes decompose the gap between the
+champion (1433.3 GB/s, operator level, split 12) and the arithmetic-free
+bound of 1586.0 GB/s. Every probe is wrong by construction; what is left is
+the cost of the thing it removed:
+
+| probe | GB/s (operator, split 12) | what it removes |
+| --- | --- | --- |
+| the champion | 1433.3 | - |
+| the V fragment read as one 8-byte load per dim tile | 1441.6 | 24 of the 32 narrow loads: **+0.6 %** |
+| the QK product replaced by a constant | 1442.4 | the eight QK MMAs and the softmax: **+0.6 %** |
+| the PV product replaced by a constant | 1435.5 | the eight PV MMAs: **+0.2 %** |
+
+The tensor core is nearly free (0.8 % for sixteen MMAs per key tile), and
+the fragment reads are not the instruction count either - widening them is
+worth 0.6 %. What is left is their latency: the fragment read is issued at
+the top of the tile loop, the QK products and the softmax that would cover
+its latency cost almost no time, and the single shared staging buffer means
+the next tile cannot be read before the current tile's MMA has consumed it.
+
+Two earlier records were wrong and are corrected here:
+
+- **The shared-memory stride is load bearing.** The stride sweep of the
+  earlier ceiling session (padding 8 to 56, all at seven CTAs or fewer)
+  concluded that the bank conflicts are free - "halving the conflict degree
+  changes nothing (1359.0 vs 1359.9 GB/s)" - and the ceiling document
+  repeated that conclusion, although this changelog had already recorded the
+  opposite for the v1.5 candidate ("removing shared-memory stride padding,
+  median -17.28 %, slower in 16 of 16 cases"). The sweep never built the one
+  stride that matters, the unpadded 128, and that build is 23.7 % slower
+  than the champion.
+- **Two tiles in flight is not free.** `MXFA_V4_PREFETCH_DEPTH=2` had already
+  been rejected here on speed (649.9 versus 664.7 GB/s), but the ceiling
+  document recorded it as "no effect" - a build that never enabled the
+  switch. Measured properly on the champion build it is 1242.7 against
+  1433.3 GB/s, **-13.3 %**.
+
+Evidence: `docs/results/ab_round31_occupancy.json`,
+`docs/results/ab_round32_occupancy_up.json`,
+`docs/results/ab_round34_probes.json`,
+`docs/results/ab_round35_swizzle.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -666,6 +744,10 @@ are kept because they bound the remaining search space.
 
 | Direction | Result | Decision |
 | --- | --- | --- |
+| The swizzled 128-column shared layout: eight CTAs per PEU without the bank conflict (`MXFA_SWIZZLE`, v16) | 1437.6 GB/s at split 8 (+0.95 %) and 1426.9 at split 12 (-0.4 %) against the champion's 1432.8; correct to 3.05e-05 | Rejected: the extra resident warp is worth about one per cent, and the padding of the stride and the seventh CTA are the same decision |
+| The V fragment read widened to one 8-byte load per dim tile (probe, v16) | 1441.6 against 1433.3 GB/s, +0.6 % | Rejected: the narrow reads are not the cost, their latency is - and this probe is the ceiling of every widening route |
+| The Q fragments re-read per dim tile instead of kept in registers, re-tested on the champion build | 1253.3 against 1432.5 GB/s, -12.5 % | Rejected, the Q fragments have to stay in registers |
+| The shared-memory throttle: seven resident warps is the plateau | five CTAs -9.4 %, four CTAs -19.4 %, eight CTAs at best +0.95 % | Measured, not a direction: the shared footprint is not what the kernel is short of |
 | Reading the split partials in chunks of sixteen (`MXFA_COMBINE_V4`) | Bit for bit the same merged value (524288 elements, difference 0.0), and 1359.6 versus 1368.2 GB/s at split 12 | Rejected on speed. The merge is not waiting for the partials, so the load-latency direction is closed |
 | Scalar page ids in two registers instead of the per-element page lookup | 5.9% slower on hd128, 13.4% slower on hd64; costs 6 vector registers and one warp of occupancy | Rejected, off by default, kept in the source as the negative record |
 | 64-bit shared-memory fragment load instead of four 16-bit loads (`v5`) | 7.5% / 10.2% slower than the same build without it | Rejected, kept as the negative record |

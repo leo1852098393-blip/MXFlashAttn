@@ -15,12 +15,20 @@ recalibration moved the number by 60 %:
 
 | what | before | after |
 | --- | --- | --- |
-| our champion, paged decode | 857 GB/s | **1368 GB/s** |
-| gap to the vendor FA2 | 1.60x | **1.004x** |
+| our champion, paged decode, operator level | 857 GB/s | **1433 GB/s** |
+| gap to the vendor FA2 | 1.60x | **1.001x** |
 
 The reason was not the memory system, not the tensor core and not the shared
 memory.  It was a **per-element branch in the staging loop**, and after that
 the **split merge**.
+
+Two numbers travel with every measurement in this file, and they must not be
+mixed.  The **operator level** is the decode kernel and the split merge, which
+is what the library actually does.  The **harness level** additionally pays
+for the benchmark's own `output.float().clone()`, about 68 us, 4.3 % of the
+arm, paid by every arm that is checked for quality - including the vendor's.
+On the harness level the same two arms read 1367.9 GB/s and 1373.3 GB/s
+(1.004x).  Section 4.2 separates the two.
 
 The single shape above is the shape where the two implementations are
 closest.  Over the 140 shapes of the dispatch sweep the self written kernel
@@ -215,6 +223,14 @@ matter: it moved a few megabytes at 100 GB/s while the decode kernel reads
 own.  Giving every group one warp and computing the weights once took the
 merge from 6.5 % to 3.5 % of the arm and the champion from 1360 to 1368 GB/s.
 
+**Correction (section 4.2).**  The 6.5 % above is not the merge.  It was the
+merge *and* the harness's own `output.float().clone()`, which had never been
+separated: the merge is **1.6 %** of the arm (24 us at split 4, 42 us at split
+12) and the copy is **4.3 %** (about 68 us), paid by every arm that is checked
+for quality.  The one-warp merge is what took the merge from 6.5 % to 1.6 %;
+the remaining difference to the earlier numbers is the copy, which is not part
+of the operator.
+
 Measured on its own, the new merge is 18.6 us at split 1 and 43.3 us at split
 16 (`docs/results/split_parts_v3.json`), which is 1.0 % to 2.9 % of the arm.
 The interleaved harness measures more, because the merge runs right after a
@@ -388,6 +404,104 @@ The sweep was measured against the champion digest
 `47f532888dd538c7dbf067c8dcddb3053f0c9ce3e5f202a1ca55a62b6a1196a4`, so this
 table is anchored to the same binary the dispatch profile is bound to.
 
+## 4.4 The occupancy curve, and the last open route
+
+The champion keeps 7 CTAs per PEU: the staging tiles take 9216 bytes of the
+64 KiB shared budget, and the register file would allow 9.  The obvious
+question is whether the shared footprint is the ceiling - a smaller footprint
+buys more resident warps, and a resident warp is a warp that can hide the
+latency of the fragment reads.
+
+The question is answered by a throttle that changes nothing else.
+`csrc_native/mma_decode_kernel_v16.cpp` is the champion source plus one
+switch, `MXFA_SMEM_PAD_BYTES`, which adds unused dynamic shared memory to
+the launch: the addresses, the staging, the fragments, the MMA and the
+numerical order are the champion's, the output is the champion's output, and
+the only variable is the number of resident CTAs
+(`docs/results/ab_round31_occupancy.json`):
+
+| resident CTAs per PEU | shared bytes | GB/s (operator, split 12) | against the champion |
+| --- | --- | --- | --- |
+| **7 (the champion)** | 9216 | **1433.0** | - |
+| 5 | 12288 | 1297.9 | **-9.4 %** |
+| 4 | 16384 | 1154.3 | **-19.4 %** |
+
+The curve is flat above seven and falls off a cliff below it: seven resident
+warps already saturate the memory system, and a missing warp costs about
+4.7 %.  The shared-memory footprint is therefore **not** what the kernel is
+short of.
+
+That closes the last open direction of this file.  The register-level
+transpose of V - the only untested route left for the fragment reads - was
+worth trying precisely because it would take the V tile out of shared memory
+and give the kernel more resident warps.  It would not: the warps are not
+what the kernel is short of.  And it could not have paid for itself anyway.
+The MMA wants four keys at one dimension, the cache holds one key with many
+dimensions, and the staging register holds eight dimensions of one key, so a
+transpose has to move a single half out of a register that holds eight of
+them; the word index of that half depends on the lane, and every way of
+fixing that costs more instructions than the 32 narrow loads it would
+replace.
+
+### 4.4.1 The eight-CTA configuration exists and does not pay
+
+The only way to eight CTAs is a row stride of exactly 128, and that stride
+puts the sixteen rows of the K fragment read on one bank: measured, it is
+23.7 % slower than the champion.  The conflict is removable without changing
+the footprint.  The element (row, col) can be stored at the column
+`col ^ (8 * (row & 15))`, a permutation that only touches the bits above
+the two that a four-half group needs, so the 16-byte staging stores, the
+8-byte K fragment reads and the 2-byte V fragment reads all stay aligned
+(`MXFA_SWIZZLE`, v16).  The swizzled build is correct - the error against
+the vendor stays at 3.05e-05 - and it does remove the conflict
+(`docs/results/ab_round35_swizzle.json`):
+
+| build | CTAs per PEU | split 4 | split 8 | split 12 |
+| --- | --- | --- | --- | --- |
+| the champion, stride 144 | 7 | 1428.9 | 1424.2 | **1432.8** |
+| swizzled, stride 128 | 8 | 1395.1 | **1437.6** | 1426.9 |
+| unswizzled, stride 128 | 8 | 1085.5 | 1097.4 | 1093.5 |
+
+The swizzle turns a 23.7 % loss into a 0.4 % loss at the champion's own
+split count and into a 0.95 % win at split 8.  The extra resident warp is
+worth about one per cent, and the swizzled layout pays for it: the padding
+of the stride and the seventh CTA are the same decision, and the champion
+already holds the better side of it.
+
+**This is the last measurable lever of the decode kernel, and it is closed.**
+
+## 4.5 Where the last 9.7 % goes
+
+Three probes decompose the gap between the champion (1433.3 GB/s, operator
+level, split 12) and the arithmetic-free bound of section 4.1 (1586.0 GB/s).
+Every probe is a v16 build that changes one thing and is wrong by
+construction; what is left is the cost of the thing that was removed
+(`docs/results/ab_round34_probes.json`):
+
+| build | GB/s (operator, split 12) | what the probe removes |
+| --- | --- | --- |
+| the champion | 1433.3 | - |
+| the V fragment read as one 8-byte load per dim tile | 1441.6 | 24 of the 32 narrow loads: **+0.6 %** |
+| the QK product replaced by a constant | 1442.4 | the eight QK MMAs and the softmax they feed: **+0.6 %** |
+| the PV product replaced by a constant | 1435.5 | the eight PV MMAs: **+0.2 %** |
+
+Two readings follow.  The **tensor core is nearly free**: sixteen MMAs per
+key tile cost 0.8 % of the arm, and the softmax another 0.6 %.  And the
+**fragment reads are not the instruction count**: replacing thirty-two
+two-byte reads with eight 8-byte reads is worth 0.6 %, so the 9.2 % that
+section 4.1 charged to the arithmetic was mostly the fragment reads that the
+compiler deleted together with the dead MMAs.
+
+What is left is the **latency** of the fragment reads.  The fragment read of
+the key tile is issued at the top of the tile loop, and the QK products and
+the softmax that would cover its latency cost almost no time; the single
+shared staging buffer means that the next tile cannot be read before the
+current tile's MMA has consumed the buffer.  The three ways out are all
+closed by measurement: a second shared buffer costs the resident warps that
+are worth 4.7 % each (section 4.4), a register-level transpose cannot move
+a half out of a register that holds eight of them, and the MMA shape itself
+cannot be changed.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -396,10 +510,14 @@ table is anchored to the same binary the dispatch profile is bound to.
 | scalar page table instead of the per-element lookup | 848 vs 857 GB/s | rejected, off by default |
 | re-read the Q fragment per dim tile instead of keeping it in registers | 730 vs 857 GB/s | rejected |
 | the serial QK accumulator chain instead of eight independent ones | 844 vs 857 GB/s | rejected |
-| two tiles in flight (`MXFA_V4_PREFETCH_DEPTH=2`) | 1332.05 vs 1332.11 GB/s | no effect, not integrated |
+| two tiles in flight (`MXFA_V4_PREFETCH_DEPTH=2`) | 1242.7 vs 1433.3 GB/s at split 12 | rejected, -13.3 %; the earlier "no effect" line was a build that never enabled the switch |
 | dropping the fragment hoist | 859 vs 857 GB/s | no effect |
 | V transpose in shared memory, re-tested on the branch-free build | 356 vs 1332 GB/s | rejected, twice |
-| V transpose in registers (shuffle) | not implemented | open, the only untested route left |
+| V transpose in registers (shuffle) | not implemented | closed by the occupancy curve: the warps are not what the kernel is short of |
+| the V fragment read widened to one 8-byte load per dim tile | 1441.6 vs 1433.3 GB/s at split 12 | the ceiling of every widening route is +0.6 %; the narrow reads are not the cost |
+| the shared stride 128, the only way to eight CTAs | 1092.9 vs 1433.3 GB/s at split 12 | rejected, -23.8 %: the unpadded stride puts the K fragment read on one bank |
+| the swizzled 128-column layout, eight CTAs without the conflict (`MXFA_SWIZZLE`, v16) | 1437.6 at split 8, 1426.9 at split 12 | rejected: +0.95 % at split 8, -0.4 % at the champion's split; the extra warp is worth about one per cent |
+| the Q fragments re-read per dim tile, re-tested on the champion build | 1253.3 vs 1432.5 GB/s at split 12 | rejected, -12.5 % |
 | reading the split partials in chunks of sixteen (`MXFA_COMBINE_V4`, v15) | bit for bit the same value, 1359.6 vs 1368.2 GB/s at split 12 | rejected, the merge is not read-latency bound |
 | fusing the split merge into the decode kernel (`MXFA_FUSED_MERGE`, v15) | correct, but 1085.8 vs 1368.4 GB/s at split 12 | rejected, the merge loses its parallelism |
 
@@ -413,15 +531,31 @@ the arithmetic (5 %).
 
 The fragment reads are narrow - 32 two-byte reads for the PV products - and
 the address arithmetic says the default shared-memory stride puts four lanes
-on every bank of the K read and of the V read.  Sweeping the stride (the
-padding was never swept before) shows that this is not what costs the 9 %:
-halving the conflict degree changes nothing (1359.0 vs 1359.9 GB/s) and a
-larger stride only loses occupancy.  The cost is the width of the reads,
-which is fixed by the MMA fragment layout.  The only untested way to make the
-fragment reads cheaper is a register-level transpose of V - the shared-memory
-transpose was measured twice and is 2.7x slower, because the transposing
-store hits a bank conflict.  A shuffle-based transpose avoids the store, at
-the cost of a much larger change to the fragment layout.
+on every bank of the K read and of the V read.
+
+**Correction (sections 4.4 and 4.5).**  The stride sweep of the earlier
+session (padding 8 to 56, all of them at seven CTAs or fewer) concluded that
+the conflict degree is free: "halving the conflict degree changes nothing
+(1359.0 vs 1359.9 GB/s)".  That sweep never built the one stride that
+matters - the unpadded 128, the only one that reaches eight CTAs - and that
+build is **23.8 % slower** than the champion.  The shared-memory layout is
+load bearing, not free.
+
+The narrow reads themselves are not the cost either.  A probe that reads the
+V fragment with one 8-byte load per dim tile instead of four 2-byte loads -
+the ceiling of every route that widens them - is worth **+0.6 %**.  What the
+fragment reads cost is their latency, and widening them does not shorten it.
+
+So the last untested route is closed too: the register-level transpose of V
+was open because it would take the V tile out of shared memory and give the
+kernel more resident warps, and the occupancy curve shows that the warps are
+not what the kernel is short of.  The shared-memory transpose was measured
+twice and is 2.7x slower, because the transposing store hits a bank
+conflict; the shuffle-based transpose avoids the store, but the MMA wants
+four keys at one dimension, the staging register holds eight dimensions of
+one key, and the word index of the half that has to move depends on the lane
+- every way of fixing that costs more instructions than the 32 narrow loads
+it would replace.
 
 ---
 
