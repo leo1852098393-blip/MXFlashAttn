@@ -528,6 +528,86 @@ caught it.
 Evidence: `docs/results/ab_round21_combine.json`,
 `ab_round22_combine_fixed.json`, `tailh_*.json`.
 
+### Ceiling session six (2026-11-27): the split merge is a launch cost, not an arithmetic cost
+
+The session before this one left the champion at **1367.7 GB/s** and pointed at
+the split merge as the last big item: 6.5 % of the arm, for a kernel that moves
+25 MiB.  This session attacked it twice and both attacks were rejected by
+measurement, and the rejection changed the ceiling model.
+
+**The 6.5 % was never only the merge.**  The interleaved harness times
+`output.float().clone()` inside the timed region of every arm that is checked
+for quality, and that copy is 7 MiB of traffic and two kernel launches.  The
+arms that skip the merge also skip the copy, so the difference between the two
+arms is the merge *and* the copy.  Every number below is taken between arms
+that do the same work in the timed region.
+
+**The merge is not read-latency bound.**  `MXFA_COMBINE_V4` reads the split
+partials in chunks of sixteen instead of one load per iteration, so that
+sixteen loads are in flight instead of one.  The merged value is bit for bit
+the old value (524288 elements, maximum difference 0.0) and the speed is
+unchanged: 1359.6 GB/s at split 12 against 1368.2 GB/s for the champion, i.e.
+0.6 % *slower*.  The merge kernel was therefore not waiting for the partials;
+it was paying for the launch, the ramp of a second grid and the tail.
+
+**The merge cannot be fused into the decode kernel.**  All splits of a group
+already run in one launch - the split index is the z dimension of the grid - so
+the CTA that arrives last could merge the group itself.  `MXFA_FUSED_MERGE`
+does exactly that: an arrival counter in the unused third field of the
+log-sum-exp slot of split 0, a release fence before the counter, an acquire
+fence after it, volatile reads of the other splits' partials, and the merge
+kernel turned into a no-op.  The result is correct - the error against the
+vendor stays at 3.05e-05, the same as the champion - and it is much slower:
+
+| split | champion | fused merge | change |
+| --- | --- | --- | --- |
+| 1 | 1140.7 | 1131.1 | -0.8 % |
+| 2 | 1252.0 | 1212.7 | -3.1 % |
+| 4 | 1366.7 | 1249.4 | -8.6 % |
+| 8 | 1364.3 | 1158.8 | -15.0 % |
+| 12 | 1368.4 | 1085.8 | **-20.6 %** |
+| 16 | 1340.9 | 1019.7 | -23.9 % |
+
+The compiler resource report rules out the obvious explanation: the fused
+build uses 210 MTregisters against the champion's 212, has a zero byte stack
+frame and the same static maximum of 8 warps per PEU, so nothing spilled and
+the occupancy did not change.  The reason is the parallelism of the merge
+itself.  The separate merge kernel gives one 64-lane warp to every group -
+4096 warps for this shape, 1.23 waves over the machine - while the fused
+version concentrates the merge of eight groups into the single last CTA of
+each (batch, kv head): 512 CTAs, 32768 threads, and each of them reads
+192 partials per lane.  The in-kernel merge moves the same 25 MiB at an
+effective 76 GB/s against the separate kernel's 600 GB/s, and the cost grows
+with the split count exactly as that picture predicts.
+
+**The ceiling model after this session.**  The four layers stand, with the
+merge priced in:
+
+| Layer | GB/s |
+| --- | --- |
+| Streaming read peak | 1611 |
+| Same-address copy | 1521 |
+| Staging + barrier + fragment reads, no arithmetic, no merge | 1586 |
+| **Self champion, split 12** | **1368.4** |
+| Vendor FA2, same shape | 1367.4 (1369.1 / 1373.7 in the same-day runs) |
+
+The champion is at 86.3 % of the staging ceiling and 84.9 % of the streaming
+peak.  The two attacks on the merge have closed the "make the merge cheaper"
+direction: it is neither arithmetic bound (v3 was already worth only +3.4 %)
+nor read-latency bound (chunking changes nothing) nor fusable (the parallelism
+collapses).
+
+**The champion's source is unchanged.**  The two rejected variants live in
+`csrc_native/mma_decode_kernel_v15.cpp` with their own build script, so
+`csrc_native/mma_decode_kernel_v9.cpp` is still the source of the champion.
+Rebuilding the champion from it on the C500 reproduced
+`47f532888dd538c7dbf067c8dcddb3053f0c9ce3e5f202a1ca55a62b6a1196a4` byte for
+byte, so the digest that the dispatch profile is bound to still anchors to the
+source.
+
+Evidence: `docs/results/ab_round24_mergechunk.json`,
+`docs/results/ab_round25_fusedmerge.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -535,6 +615,7 @@ are kept because they bound the remaining search space.
 
 | Direction | Result | Decision |
 | --- | --- | --- |
+| Reading the split partials in chunks of sixteen (`MXFA_COMBINE_V4`) | Bit for bit the same merged value (524288 elements, difference 0.0), and 1359.6 versus 1368.2 GB/s at split 12 | Rejected on speed. The merge is not waiting for the partials, so the load-latency direction is closed |
 | Scalar page ids in two registers instead of the per-element page lookup | 5.9% slower on hd128, 13.4% slower on hd64; costs 6 vector registers and one warp of occupancy | Rejected, off by default, kept in the source as the negative record |
 | 64-bit shared-memory fragment load instead of four 16-bit loads (`v5`) | 7.5% / 10.2% slower than the same build without it | Rejected, kept as the negative record |
 | `cp.async` / `bsm128` staging, two-stage and single-stage (`v3`) | 0.693x / 0.499x and 1.156x / 1.010x, with non-finite output in 93/192 and 96/192 quality checks | Rejected on correctness and on speed |
@@ -552,6 +633,7 @@ are kept because they bound the remaining search space.
 | One accumulator per dim tile for the QK product, plus hoisted MMA fragments (`v8`) | 762.1 GB/s versus 797.5 GB/s for the same kernel with the serial accumulator chain; 769.7 GB/s for the accumulator change alone | Rejected, kept as the negative record. The `mctlass` `accum[m][n]` pattern does not help here, and the v8 build with both switches off reproduces v4 to 0.6 GB/s |
 | 8-byte staging loads at NWARP = 1 | 627.0 GB/s versus 856.5 GB/s for the 16-byte staging load | Rejected, the 16-byte staging load is kept |
 | Compressing the CTA to the vendor's 8192 bytes (unpadded tiles, 8 CTAs per PEU) | 857.0 GB/s versus 856.5 GB/s for the 9216-byte CTA | No effect. Together with the occupancy probe this closes the occupancy direction |
+| Fusing the split merge into the decode kernel (`MXFA_FUSED_MERGE`) | Correct (error against the vendor unchanged at 3.05e-05) but 1085.8 versus 1368.4 GB/s at split 12; no register spill (210 versus 212 MTregisters, zero stack frame) | Rejected on speed. The merge loses its parallelism: 4096 warps in the separate kernel become 512 CTAs that each merge eight groups |
 
 Reducing shared memory did not by itself admit a second block per multiprocessor,
 and a higher occupancy reading did not predict better latency.

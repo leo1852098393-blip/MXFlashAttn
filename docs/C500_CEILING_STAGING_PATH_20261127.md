@@ -218,6 +218,47 @@ two numbers is the price of the interleaving, not of the kernel.
 | 4 | 1452.4 GB/s | 23.9 us | 1428.5 GB/s |
 | 12 | 1473.2 GB/s | 41.8 us | 1432.6 GB/s |
 
+## 4.2 The merge is a launch cost, and it cannot be fused
+
+Two attacks on the split merge were implemented and measured.  Both were
+rejected, and together they close the direction.
+
+**The merge does not wait for the partials.**  `MXFA_COMBINE_V4` reads the
+split partials in chunks of sixteen instead of one load per iteration.  The
+merged value is bit for bit the old value (524288 elements, maximum difference
+0.0) and the arm is unchanged: 1359.6 GB/s at split 12 against 1368.2 GB/s for
+the champion (`docs/results/ab_round24_mergechunk.json`).  So the merge is not
+read-latency bound, and the load-latency direction is closed.
+
+**The merge cannot be folded into the decode kernel.**  All splits of a group
+already run in one launch, because the split index is the z dimension of the
+grid, so the CTA that arrives last could merge the group itself.  The fused
+build does that with an arrival counter in the unused third field of the
+log-sum-exp slot of split 0, a release fence before the counter and an acquire
+fence after it.  The result is correct - the error against the vendor stays at
+3.05e-05 - and it is much slower:
+
+| split | champion | fused merge | change |
+| --- | --- | --- | --- |
+| 4 | 1366.7 | 1249.4 | -8.6 % |
+| 8 | 1364.3 | 1158.8 | -15.0 % |
+| 12 | 1368.4 | 1085.8 | -20.6 % |
+| 16 | 1340.9 | 1019.7 | -23.9 % |
+
+The compiler resource report rules out spilling: 210 MTregisters against the
+champion's 212, a zero byte stack frame, the same static maximum of 8 warps per
+PEU.  The reason is the parallelism of the merge.  The separate merge kernel
+gives one 64-lane warp to every group - 4096 warps for this shape, 1.23 waves
+over the machine - while the fused version gives the merge of eight groups to
+the single last CTA of each (batch, kv head): 512 CTAs, 32768 threads, and 192
+partials per lane.  The in-kernel merge moves the same 25 MiB at an effective
+76 GB/s against the separate kernel's 600 GB/s, and the loss grows with the
+split count exactly as that picture predicts
+(`docs/results/ab_round25_fusedmerge.json`).
+
+What is left of the merge is its launch, the ramp of the second grid and its
+tail - none of which the kernel itself can remove.
+
 ---
 
 ## 5. Negative records kept from this session
@@ -232,6 +273,8 @@ two numbers is the price of the interleaving, not of the kernel.
 | dropping the fragment hoist | 859 vs 857 GB/s | no effect |
 | V transpose in shared memory, re-tested on the branch-free build | 356 vs 1332 GB/s | rejected, twice |
 | V transpose in registers (shuffle) | not implemented | open, the only untested route left |
+| reading the split partials in chunks of sixteen (`MXFA_COMBINE_V4`, v15) | bit for bit the same value, 1359.6 vs 1368.2 GB/s at split 12 | rejected, the merge is not read-latency bound |
+| fusing the split merge into the decode kernel (`MXFA_FUSED_MERGE`, v15) | correct, but 1085.8 vs 1368.4 GB/s at split 12 | rejected, the merge loses its parallelism |
 
 ## 5.1 What is left
 
