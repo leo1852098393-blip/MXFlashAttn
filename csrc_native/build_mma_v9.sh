@@ -28,6 +28,7 @@
 #   MXFA_V10_NOPRED      1 = branch-free staging, needs a page size of at least 16 keys (default 0)
 #   MXFA_V12_VFRAG_EARLY 1 = read the V fragments before the QK products (default 0)
 #   MXFA_V8_FRAG_HOIST  1 = hoist the MMA fragments     (default 1)
+#   MXFA_COMBINE_V3     1 = warp-per-group split merge  (default 0)
 set -euo pipefail
 export MACA_PATH=/opt/maca
 SRC=${MXFLASHATTN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/csrc_native
@@ -55,6 +56,7 @@ QFRAG_LATE=${MXFA_V10_QFRAG_LATE:-0}
 NOPRED=${MXFA_V10_NOPRED:-0}
 VFRAG_EARLY=${MXFA_V12_VFRAG_EARLY:-0}
 FRAG_HOIST=${MXFA_V8_FRAG_HOIST:-1}
+COMBINE_V3=${MXFA_COMBINE_V3:-0}
 
 compile_logged() {
   local label="$1"
@@ -90,6 +92,7 @@ compile_logged kernel "$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 
   -DMXFA_V10_QFRAG_LATE="$QFRAG_LATE" \
   -DMXFA_V10_NOPRED=$NOPRED \
   -DMXFA_V12_VFRAG_EARLY=$VFRAG_EARLY \
+  -DMXFA_COMBINE_V3=$COMBINE_V3 \
   -c mma_decode_kernel_v9.cpp -o "$KERNEL_OBJ"
 compile_logged binding "$MXCC" -fPIC -O2 -std=c++17 -c mma_decode_binding.cpp \
   -I/opt/conda/lib/python3.10/site-packages/torch/include \

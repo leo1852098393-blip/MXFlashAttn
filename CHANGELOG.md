@@ -447,6 +447,75 @@ index runs past the shared-memory allocation and the kernel writes outside the
 shared window.  The C500 reports `mcErrorIllegalAddress` and the benchmark
 dies.  The kernel now refuses that combination at compile time.
 
+### Where the time actually goes inside the champion
+
+The staged-path probe measured the ceiling in a separate, simplified kernel.
+To find out where the *real* kernel spends its time, the fragment reads and
+the arithmetic were removed from the champion itself (diagnostic builds, the
+results are not attention outputs).  All arms at split 4, all without the
+split merge, so they are directly comparable:
+
+| build | GB/s | what it costs |
+| --- | --- | --- |
+| champion with the merge | 1363.3 | - |
+| champion without the merge (control) | 1451.9 | the merge is **6.5 %** of the arm |
+| V fragment read replaced by a constant | 1501.1 | the V fragment reads are **3.3 %** |
+| K fragment read replaced by a constant | 1485.7 | the K fragment reads are **2.3 %** |
+| both fragment reads replaced | 1513.8 | 4.1 % |
+| no MMA and no softmax | 1586.0 | the arithmetic is **9.2 %** |
+
+Two conclusions, both of them negative for the plans that were still open:
+
+* **The transposed V layout is not worth building.**  The V fragment reads are
+  32 two-byte loads per tile, and removing them entirely buys 3.3 %.  A
+  register-shuffle transpose would have to pay for its shuffles out of that
+  3.3 %, so the route is closed by measurement instead of by argument.
+* **The split merge is the bigger target.**  It is 6.5 % of the arm and moves
+  only a few megabytes, which puts it at roughly 100 GB/s while the decode
+  kernel reads 1360 GB/s: it is instruction bound, not bandwidth bound.
+
+Evidence: `docs/results/ab_round20_fragment_cost.json`.
+
+### The split merge was the next target
+
+The measurement above put the split merge at 6.5 % of the arm while it moves
+only a few megabytes - about 100 GB/s, where the decode kernel reads
+1360 GB/s.  It was instruction bound: v1 gave every output element its own
+thread, and every thread recomputed the split weights - three integer
+divisions with runtime divisors, `num_splits` log-sum-exp loads and
+`num_splits` exponentials - for a value that the 128 threads of its group
+share.
+
+`MXFA_COMBINE_V3` gives every (batch, kv head, query head) group one 64-lane
+warp.  The warp reads the split maxima and sums into shared memory, every
+lane reduces them without overwriting the per-split values it still needs for
+the weights, and the lanes then walk the head dimension with one element each.
+The arithmetic order is the order of v1, so the merged result is bit for bit
+v1's result - checked element by element (524288 elements, maximum difference
+0.0).
+
+| split | merge v1 | merge v3 | gain |
+| --- | --- | --- | --- |
+| 1 | 1138.5 | 1140.7 | +0.2 % |
+| 2 | 1249.2 | 1250.9 | +0.1 % |
+| 4 | 1359.2 | 1366.5 | +0.5 % |
+| 8 | 1337.5 | 1363.6 | +2.0 % |
+| 12 | 1323.1 | **1367.7** | +3.4 % |
+| 16 | 1306.9 | 1343.3 | +2.8 % |
+
+The split curve is flatter now and peaks at split 12: **1367.7 GB/s against
+the vendor's 1373.5**, 0.4 % apart.  The error against the vendor is unchanged
+at 3.05e-05, and at the six tail lengths (1, 17, 33, 4097, 8001, 8191) the
+new merge reports the error of the old one, element for element.
+
+A first version of the merge reduced the split maxima with a warp shuffle and
+then used the reduced value as the per-split maximum, so every weight became
+one and the merge was wrong.  The element-wise comparison against v1 is what
+caught it.
+
+Evidence: `docs/results/ab_round21_combine.json`,
+`ab_round22_combine_fixed.json`, `tailh_*.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results

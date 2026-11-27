@@ -337,6 +337,18 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 #define MXFA_V10_NOPRED 0
 #endif
 
+/* v13: diagnostic - replace the K fragment read with a constant.
+ *
+ * MXFA_VFRAG_REG already removes the V fragment read this way.  The K
+ * fragment is read with one 8-byte load per dim tile, the V fragment with
+ * four 2-byte loads per dim tile, so the two have to be separable to know
+ * what a transposed V layout would be worth.  The build is a diagnostic:
+ * the result is not an attention output.
+ */
+#ifndef MXFA_KFRAG_REG
+#define MXFA_KFRAG_REG 0
+#endif
+
 /* v12: read the V fragments before the QK products.
  *
  * The V fragments are the input of the PV products and they do not depend on
@@ -1005,6 +1017,9 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       for (int v = 0; v < 4; ++v) xv[v] = cK[cq * STRIDE + dt * 16 + 4 * q4 + v];
       xfrag[dt] = {pk2(xv[0], xv[1]), pk2(xv[2], xv[3])};
 #endif
+#if MXFA_KFRAG_REG
+      xfrag[dt] = {pk2(0x3000, 0x3000), pk2(0x3000, 0x3000)};
+#endif
     }
 #pragma unroll
     for (int dt = 0; dt < MXFA_QK_TILES; ++dt) {
@@ -1497,6 +1512,93 @@ __global__ void mma_combine_kernel(const float *__restrict__ op,
 #define MXFA_COMBINE_V2 0
 #endif
 
+#ifndef MXFA_COMBINE_V3
+#define MXFA_COMBINE_V3 0
+#endif
+
+/* Combine v3: one 64-lane warp per (batch, kv head, query head) group.
+ *
+ * v1 gave every output element its own thread.  Every thread then recomputed
+ * the split weights: three integer divisions with runtime divisors to find its
+ * position, num_splits loads of the log-sum-exp values and num_splits
+ * exponentials - all of it for a value that is shared by the 128 threads of
+ * the group.  The merge moves only a few megabytes, so it is instruction
+ * bound, not bandwidth bound: the C500 measured 100 GB/s on it while the
+ * decode kernel reads 1360 GB/s.
+ *
+ * v3 gives every group a warp.  The warp reads the split maxima and sums
+ * into shared memory first, so every lane can reduce them without overwriting
+ * the per-split values it still needs for the weights, and the 64 lanes then
+ * walk the head dimension with one element each: the 128 elements of a group
+ * are two coalesced 512-byte reads per split.
+ *
+ * The arithmetic order is the order of v1 - the same maximum, the same
+ * exponentials, the same sequential sums - so the merged result is bit for bit
+ * the result of v1.  (A first version reduced the maxima with a warp shuffle
+ * and then used the reduced value as the per-split maximum; every weight
+ * became one and the merge was wrong.  The element-wise comparison against v1
+ * is what caught it.)
+ */
+template <int STATIC_SPLITS>
+__global__ void mma_combine_v3_kernel(const float *__restrict__ op,
+                                      const float *__restrict__ lp,
+                                      uint16_t *__restrict__ out,
+                                      int B, int Hkv, int GQ, int D,
+                                      int num_splits) {
+  __shared__ float s_m[8][64];      /* the split maxima, per warp */
+  __shared__ float s_l[8][64];      /* the split sums, per warp */
+  __shared__ float s_w[8][64];      /* the split weights, per warp */
+  const int lane = threadIdx.x & 63;
+  const int warp = threadIdx.x >> 6;
+  const int group = blockIdx.x * (int)(blockDim.x >> 6) + warp;
+  if (group >= B * Hkv * GQ) return;
+  const int q = group % GQ;
+  const int kvh = (group / GQ) % Hkv;
+  const int b = group / (GQ * Hkv);
+
+  const int ns = (STATIC_SPLITS > 0) ? STATIC_SPLITS : num_splits;
+  const size_t lse_row = (size_t)q * 4;
+  if (lane < ns) {
+    const size_t slot = ((size_t)lane * B + b) * Hkv + kvh;
+    s_m[warp][lane] = lp[slot * GQ * 4 + lse_row + 0];
+    s_l[warp][lane] = lp[slot * GQ * 4 + lse_row + 1];
+  }
+  __syncwarp();
+
+  /* every lane reads the same maxima, so every lane gets the same maximum */
+  float m_all = -3.0e38f;
+  for (int sp = 0; sp < ns; ++sp) m_all = fmaxf(m_all, s_m[warp][sp]);
+  float w = 0.f;
+  if (lane < ns) {
+    w = fa_exp2(s_m[warp][lane] - m_all);
+    s_w[warp][lane] = w;
+  }
+  __syncwarp();
+
+  /* the same sequential sum as v1, so the result is bit for bit v1's */
+  float l_all = 0.f;
+  for (int sp = 0; sp < ns; ++sp) l_all += s_l[warp][sp] * s_w[warp][sp];
+  const float inv_l = (l_all > 0.f) ? (1.f / l_all) : 0.f;
+
+  const size_t obase = (size_t)group * D;
+  for (int d = lane; d < D; d += 64) {
+    float acc = 0.f;
+    if constexpr (STATIC_SPLITS > 0) {
+#pragma unroll
+      for (int sp = 0; sp < STATIC_SPLITS; ++sp) {
+        const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+        acc += op[(slot * GQ + (size_t)q) * D + d] * s_w[warp][sp];
+      }
+    } else {
+      for (int sp = 0; sp < ns; ++sp) {
+        const size_t slot = ((size_t)sp * B + b) * Hkv + kvh;
+        acc += op[(slot * GQ + (size_t)q) * D + d] * s_w[warp][sp];
+      }
+    }
+    out[obase + d] = fast_f2h(acc * inv_l);
+  }
+}
+
 /* Combine v2 computes the split weights once per (batch, kv head, query head)
  * instead of recomputing the same max/exp/sum for every output dimension.  One
  * C500 warp then walks the head dimension.  It is intentionally compile-time
@@ -1587,6 +1689,28 @@ __global__ void mma_combine_shared_kernel(const float *__restrict__ op,
 extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
                                 void *O, int B, int Hkv, int GQ, int D,
                                 int num_splits, void *stream) {
+#if MXFA_COMBINE_V3
+  /* The weights of one group live in the shared memory of its warp, so the
+   * kernel needs one warp per group and at most 64 splits. */
+  if (num_splits <= 64) {
+    const int groups = B * Hkv * GQ;
+    const int threads = 256;             /* four warps per block */
+    const int blocks = (groups + 3) / 4;
+#define LAUNCH_COMBINE_V3(NS) \
+  mma_combine_v3_kernel<NS><<<blocks, threads, 0, (mcStream_t)stream>>>( \
+      (const float *)o_scratch, (const float *)lse_scratch, (uint16_t *)O, \
+      B, Hkv, GQ, D, num_splits); return;
+    switch (num_splits) {
+      case 1: LAUNCH_COMBINE_V3(1)
+      case 2: LAUNCH_COMBINE_V3(2)
+      case 4: LAUNCH_COMBINE_V3(4)
+      case 8: LAUNCH_COMBINE_V3(8)
+      case 16: LAUNCH_COMBINE_V3(16)
+      default: LAUNCH_COMBINE_V3(0)
+    }
+#undef LAUNCH_COMBINE_V3
+  }
+#endif
 #if MXFA_COMBINE_V2
   const int blocks = B * Hkv * GQ;
   const int threads = 64;
