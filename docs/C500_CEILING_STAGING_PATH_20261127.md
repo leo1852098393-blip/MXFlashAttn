@@ -182,12 +182,14 @@ the vendor (1358.8 vs 1346.1 GB/s).
 | hardware read peak | 1611 | the streaming peak of the C500 |
 | same addressing, no shared memory, no MMA | 1521 | probe mode 0 |
 | same addressing + staging + barrier + fragment reads | 1366 | probe mode 4 |
-| **our champion** | **1368** | v9 + NOPRED + VFRAG_EARLY + warp-per-group merge, split 12 |
-| MetaX FA2 decode | 1374 | `flash_attn_with_kvcache`, split 8 |
+| **our champion, operator level** | **1433** | v9 + NOPRED + VFRAG_EARLY + warp-per-group merge, split 12 |
+| **our champion, with the harness copy** | **1368** | the copy costs 4.3 % of the arm |
+| MetaX FA2 decode, operator level | 1432 | `flash_attn_with_kvcache`, split 8 |
+| MetaX FA2 decode, with the harness copy | 1373 | the copy costs the same 4.3 % |
 
-The gap to the vendor is 1.004x.  The champion is now above the probe's
-fragment-read layer, because the probe never included the split merge and the
-merge is now four times cheaper than it was.
+The gap to the vendor is 1.001x at the operator level.  The champion is now
+above the probe's fragment-read layer, because the probe never included the
+split merge and the merge is now four times cheaper than it was.
 
 ## 4.1 Where the remaining time goes
 
@@ -197,8 +199,9 @@ the real kernel (21 rounds, split 4, all arms without the merge):
 
 | build | GB/s | what it costs |
 | --- | --- | --- |
-| champion with the merge | 1363.3 | - |
-| champion without the merge | 1451.9 | the merge was 6.5 % |
+| champion with the merge and with the harness copy | 1363.3 | - |
+| champion with the merge, operator only | 1428.5 | the harness copy is 4.3 % |
+| champion without the merge | 1451.9 | the merge is 1.6 % |
 | V fragment read replaced by a constant | 1501.1 | the V fragment reads are 3.3 % |
 | K fragment read replaced by a constant | 1485.7 | the K fragment reads are 2.3 % |
 | no MMA and no softmax | 1586.0 | the arithmetic is 9.2 % |
@@ -253,17 +256,29 @@ rejected, and together they close the direction.
 
 **What the merge really costs.**  The interleaved harness times
 `output.float().clone()` inside the timed region of every arm that is checked
-for quality, and the arms that skip the merge also skip that copy.  The copy
-was measured on its own with the new operator-only arms (`champop`, `vendorop`
-- the operator and nothing else): **0.06 % to 0.17 %** of the arm.  So the
-merge itself is about 6.4 % of the arm at split 4 while it costs 1.5 % when it
-is measured on its own, and the difference is the L2 that the merge inherits
-full of dirty scratch lines.
+for quality, and the arms that skip the merge also skip that copy, so the
+difference between the two arms was the merge *and* the copy - and the two
+had never been separated.  Two new benches separate them
+(`csrc_native/bench_launch_gap.py`, `csrc_native/bench_merge_insitu.py`,
+evidence in `docs/results/launch_gap.json` and
+`docs/results/merge_insitu.json`):
+
+| split | decode | second launch | merge, total | merge, work |
+| --- | --- | --- | --- | --- |
+| 4 | 1480.0 us | 3.1 us | 23.9 us | 20.8 us |
+| 8 | 1478.3 us | 3.8 us | 31.0 us | 27.1 us |
+| 12 | 1457.6 us | 4.1 us | 41.7 us | 37.6 us |
+
+The merge is **1.6 % of the arm** and a second kernel launch costs **3 to
+4 us**.  The rest of the 6.5 % that the earlier sessions charged to the merge
+was the harness's own copy: **about 68 us, 4.3 % of the arm**, paid by every
+arm that is checked for quality.  With the copy out of the timed region the
+operator numbers are:
 
 | arm | with the harness copy | operator only |
 | --- | --- | --- |
-| vendor FA2, split 8 | 1374.9 GB/s | 1374.4 GB/s |
-| champion, split 12 | 1368.1 GB/s | 1368.9 GB/s |
+| vendor FA2, split 8 | 1373.3 GB/s | 1431.9 GB/s |
+| **champion, split 12** | 1367.9 GB/s | **1432.9 GB/s** |
 
 **The merge does not wait for the partials.**  `MXFA_COMBINE_V4` reads the
 split partials in chunks of sixteen instead of one load per iteration.  The
@@ -289,14 +304,28 @@ fence after it.  The result is correct - the error against the vendor stays at
 
 The compiler resource report rules out spilling: 210 MTregisters against the
 champion's 212, a zero byte stack frame, the same static maximum of 8 warps per
-PEU.  The reason is the parallelism of the merge.  The separate merge kernel
-gives one 64-lane warp to every group - 4096 warps for this shape, 1.23 waves
-over the machine - while the fused version gives the merge of eight groups to
-the single last CTA of each (batch, kv head): 512 CTAs, 32768 threads, and 192
-partials per lane.  The in-kernel merge moves the same 25 MiB at an effective
-76 GB/s against the separate kernel's 600 GB/s, and the loss grows with the
-split count exactly as that picture predicts
-(`docs/results/ab_round25_fusedmerge.json`).
+PEU.  Two diagnostic builds of the same branch (`MXFA_FUSED_MERGE_PROBE`,
+`MXFA_FUSED_MERGE_NOMEMSET`) split the cost in two.  At split 12 the arrival
+protocol alone - the fences, the counter, the broadcast and the clearing of
+the counters - costs **276 us**, the clearing **22 us** of that, and the merge
+work inside the kernel **124 us** more:
+
+| build | split 12 | against the champion |
+| --- | --- | --- |
+| champion | 1568.5 us | - |
+| fused, probe without the merge work | 1844.8 us | +276 us |
+| fused, probe without the counter clearing | 1822.8 us | +254 us |
+| fused, complete | 1978.5 us | +410 us |
+
+The separate merge kernel does the same work in **42 us**, so the arrival
+protocol alone costs more than the whole merge it replaces, and the merge
+work inside the kernel costs three times what the separate kernel spends on
+it.  The reason for the second number is the parallelism: the separate kernel
+gives one 64-lane warp to every group - 4096 warps for this shape - while the
+fused version gives the merge of eight groups to the single last CTA of each
+(batch, kv head): 512 CTAs, 32768 threads, and 192 partials per lane.
+(`docs/results/ab_round28_fusedprobe.json`,
+`docs/results/ab_round29_fusedprobe_nomemset.json`.)
 
 What is left of the merge is its launch, the ramp of the second grid and its
 tail - none of which the kernel itself can remove.

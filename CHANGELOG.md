@@ -549,21 +549,35 @@ the split merge as the last big item: 6.5 % of the arm, for a kernel that moves
 25 MiB.  This session attacked it twice and both attacks were rejected by
 measurement, and the rejection changed the ceiling model.
 
-**The harness copy is not the explanation.**  The interleaved harness times
-`output.float().clone()` inside the timed region of every arm that is checked
-for quality, and the arms that skip the merge also skip that copy, so the
-difference between the two arms is the merge *and* the copy.  The copy was
-measured on its own with the new operator-only arms - `champop` and
-`vendorop` run the operator and nothing else - and it is **0.06 % to 0.17 %**
-of the arm.  So the merge itself is about 6.4 % of the arm at split 4, while
-it costs 1.5 % when it is measured on its own; the difference is the L2, which
-the merge inherits full of dirty scratch lines from the decode that ran in
-front of it.
+**The harness copy was hiding in the attribution.**  The interleaved harness
+times `output.float().clone()` inside the timed region of every arm that is
+checked for quality, and the arms that skip the merge also skip that copy, so
+the difference between the two arms was the merge *and* the copy - and the
+two had never been separated.  Two new benches separate them
+(`csrc_native/bench_launch_gap.py`, `csrc_native/bench_merge_insitu.py`):
+
+| split | decode | second launch | merge, total | merge, work |
+| --- | --- | --- | --- | --- |
+| 4 | 1480.0 us | 3.1 us | 23.9 us | 20.8 us |
+| 8 | 1478.3 us | 3.8 us | 31.0 us | 27.1 us |
+| 12 | 1457.6 us | 4.1 us | 41.7 us | 37.6 us |
+
+So the merge is **1.6 % of the arm** and a second kernel launch costs **3 to
+4 us**, and the rest of the 6.5 % that the earlier sessions charged to the
+merge was the harness's own copy: **about 68 us, 4.3 % of the arm**, paid by
+every arm that is checked for quality.
+
+With the copy taken out of the timed region the operator numbers are:
 
 | arm | with the harness copy | operator only |
 | --- | --- | --- |
-| vendor FA2, split 8 | 1374.9 GB/s | 1374.4 GB/s |
-| **champion, split 12** | 1368.1 GB/s | **1368.9 GB/s** |
+| vendor FA2, split 8 | 1373.3 GB/s | 1431.9 GB/s |
+| **champion, split 12** | 1367.9 GB/s | **1432.9 GB/s** |
+
+The champion is level with the vendor at the operator level and ahead by
+0.07 %.  The earlier statement that the copy costs 0.06 % to 0.17 % was wrong:
+the operator-only arms had not been enabled, because the flag that enables
+them was not passed on the command line.
 
 **The merge is not read-latency bound.**  `MXFA_COMBINE_V4` reads the split
 partials in chunks of sixteen instead of one load per iteration, so that
@@ -594,14 +608,28 @@ vendor stays at 3.05e-05, the same as the champion - and it is much slower:
 The compiler resource report rules out the obvious explanation: the fused
 build uses 210 MTregisters against the champion's 212, has a zero byte stack
 frame and the same static maximum of 8 warps per PEU, so nothing spilled and
-the occupancy did not change.  The reason is the parallelism of the merge
-itself.  The separate merge kernel gives one 64-lane warp to every group -
-4096 warps for this shape, 1.23 waves over the machine - while the fused
-version concentrates the merge of eight groups into the single last CTA of
-each (batch, kv head): 512 CTAs, 32768 threads, and each of them reads
-192 partials per lane.  The in-kernel merge moves the same 25 MiB at an
-effective 76 GB/s against the separate kernel's 600 GB/s, and the cost grows
-with the split count exactly as that picture predicts.
+the occupancy did not change.  Two diagnostic builds of the same branch
+(`MXFA_FUSED_MERGE_PROBE`, `MXFA_FUSED_MERGE_NOMEMSET`) split the cost in
+two.  At split 12 the arrival protocol alone - the fences, the counter, the
+broadcast and the clearing of the counters - costs **276 us**, the clearing
+itself **22 us** of that, and the merge work inside the kernel **124 us**
+more:
+
+| build | split 12 | against the champion |
+| --- | --- | --- |
+| champion | 1568.5 us | - |
+| fused, probe without the merge work | 1844.8 us | +276 us |
+| fused, probe without the counter clearing | 1822.8 us | +254 us |
+| fused, complete | 1978.5 us | +410 us |
+
+The separate merge kernel does the same work in **42 us**.  So the arrival
+protocol alone costs more than the whole merge it replaces, and the merge
+work inside the kernel costs three times what the separate kernel spends on
+it, because the separate kernel gives one 64-lane warp to every group - 4096
+warps for this shape - while the fused version gives the merge of eight
+groups to the single last CTA of each (batch, kv head): 512 CTAs, 32768
+threads, and 192 partials per lane.  The fused merge is rejected on both
+counts, and the probe builds are kept so that the split stays reproducible.
 
 **The ceiling model after this session.**  The four layers stand, with the
 merge priced in:

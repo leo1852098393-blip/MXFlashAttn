@@ -61,6 +61,8 @@ FRAG_HOIST=${MXFA_V8_FRAG_HOIST:-1}
 COMBINE_V3=${MXFA_COMBINE_V3:-0}
 COMBINE_V4=${MXFA_COMBINE_V4:-0}
 FUSED_MERGE=${MXFA_FUSED_MERGE:-0}
+FUSED_MERGE_PROBE=${MXFA_FUSED_MERGE_PROBE:-0}
+FUSED_MERGE_NOMEMSET=${MXFA_FUSED_MERGE_NOMEMSET:-0}
 
 compile_logged() {
   local label="$1"
@@ -99,6 +101,8 @@ compile_logged kernel "$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 
   -DMXFA_COMBINE_V3=$COMBINE_V3 \
   -DMXFA_COMBINE_V4=$COMBINE_V4 \
   -DMXFA_FUSED_MERGE=$FUSED_MERGE \
+  -DMXFA_FUSED_MERGE_PROBE=$FUSED_MERGE_PROBE \
+  -DMXFA_FUSED_MERGE_NOMEMSET=$FUSED_MERGE_NOMEMSET \
   -c mma_decode_kernel_v15.cpp -o "$KERNEL_OBJ"
 compile_logged binding "$MXCC" -fPIC -O2 -std=c++17 -c mma_decode_binding.cpp \
   -I/opt/conda/lib/python3.10/site-packages/torch/include \

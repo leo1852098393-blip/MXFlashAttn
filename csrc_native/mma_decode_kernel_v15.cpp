@@ -413,6 +413,19 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 #define MXFA_FUSED_MERGE 0
 #endif
 
+/* The diagnostic twin of the fused merge: the arrival protocol without the
+ * merge work.  It is a measurement, not an attention output. */
+#ifndef MXFA_FUSED_MERGE_PROBE
+#define MXFA_FUSED_MERGE_PROBE 0
+#endif
+
+/* The diagnostic twin that also leaves out the counter clearing.  The
+ * clearing is one memset on the stream; if it synchronises the device it costs a
+ * pipeline drain per iteration, which is what the probe has to separate. */
+#ifndef MXFA_FUSED_MERGE_NOMEMSET
+#define MXFA_FUSED_MERGE_NOMEMSET 0
+#endif
+
 #if MXFA_V9_QREG && defined(MXFA_QFRAG_SMEM)
 #error "MXFA_V9_QREG keeps the Q fragments in registers"
 #endif
@@ -1539,6 +1552,16 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
         if (flag[0] != (unsigned int)(num_splits - 1)) {
           return;                 /* another CTA of this group merges it */
         }
+#if MXFA_FUSED_MERGE_PROBE
+        /* The diagnostic build: the arrival protocol runs - the fences, the
+         * counter and the broadcast - but the merge itself does not.  It
+         * separates the cost of the arrival protocol from the cost of the
+         * merge work, which is what decides whether a fused merge with more
+         * parallelism is worth building.  The output of this build is not an
+         * attention output. */
+        *ctr = 0u;
+        return;
+#endif
         __threadfence();          /* acquire the partials of the other splits */
 
         const int mB = gridDim.x;
@@ -2040,9 +2063,11 @@ static void launch_mma_decode(const void *Q, const void *K, const void *V, void 
      * what a buffer held before, so the counters are cleared before every
      * launch.  The clearing is ordered in front of the kernel on the same
      * stream, and the merging CTA clears its own counter again. */
+#if !MXFA_FUSED_MERGE_NOMEMSET
     mcMemsetAsync(lse_scratch, 0,
                   (size_t)B * Hkv * GQ * 4 * sizeof(float),
                   (mcStream_t)stream);
+#endif
   }
 #endif
   mma_decode_kernel<D, GQ, STAGE, NWARP><<<grid, 64 * NWARP, SMEM, (mcStream_t)stream>>>(
