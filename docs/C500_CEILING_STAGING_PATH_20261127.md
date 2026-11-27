@@ -399,6 +399,12 @@ PYTHONPATH=... python bench_ceiling_ab.py --output ab.json \
   --so champ=mxmmadecv9_w1npfe.so --so old=mxmmadecv9_w1.so \
   --splits 1 2 3 4 6 8 12 16 --vendor-splits 0 1 2 4 8 16 \
   --rounds 21 --iterations 20 --warmup 10
+
+# the head to head over every swept shape (reads the sweep, measures nothing)
+python scripts/summarize_head_to_head.py \
+  --sweep artifacts/v16_ceiling_v6/v6_hd128_sweep.json \
+  --sweep artifacts/v16_ceiling_v6/v6_hd64_sweep.json \
+  --output docs/results/head_to_head_v6.json
 ```
 
 Evidence: `docs/results/ab_round11_ladder.json`,
