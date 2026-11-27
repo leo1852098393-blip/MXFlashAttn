@@ -267,3 +267,20 @@ def test_the_batches_above_one_stay_with_the_vendor(trajectories):
     )
     assert row["route_today"] == "vendor"
     assert row["ceiling_with_a_kv_aware_table"] < 0.0
+
+
+def test_the_price_of_the_class_key_is_the_price_of_the_table(fitted):
+    """A table that re-captures at every band of the KV length is worth more
+    than the table of today, and only at the classes that are on the MMA
+    backend."""
+    banded = model.class_banded_trajectory(
+        fitted["ours"], fitted["ours_series"], fitted["vendor"],
+        list(fitted["cases"].values()), PROFILES,
+    )
+    row = next(r for r in banded if r["batch"] == 1 and r["gqa"] == 4)
+    assert row["banded_score_measured_arms"] is not None
+    assert row["banded_score_measured_arms"] > row["one_arm_score"]
+    assert row["gain_of_a_band_table"] > 2.0
+    # a batch above one gains nothing from it
+    row = next(r for r in banded if r["batch"] == 64 and r["gqa"] == 4)
+    assert abs(row["gain_of_a_band_table"]) < 1.0

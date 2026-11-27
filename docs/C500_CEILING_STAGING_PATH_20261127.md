@@ -1658,11 +1658,33 @@ reached the decision.
 by (batch, gqa, head dim, kv heads, page size) and not by the length of the
 KV cache, because the number of splits is baked into the captured graph.
 The optimum of the number of splits moves with the length of the KV cache,
-so a table that could follow it would score +10.24 % at b1/gq4 where the
-table scores +6.60 %: the class key costs 2.57 points, and 1.38 at b1/gq8.
-Against the 6.60 % that the table already wins, that is a third of the win,
-and it is an architecture question - a table that re-captures when the KV
-length crosses a band - and not a kernel question.
+so a table that re-captures the graph when the KV length crosses a band does
+not have that restriction.  Scored the same way, with the bands at the swept
+KV lengths and only the arms that were measured:
+
+| class | table of today | banded table | the price of the class key |
+|---|---|---|---|
+| b1 gq4 | v7b8/64 +6.60 % | **+11.62 %** | **5.02 points** |
+| b1 gq8 | v7b8/32 +5.60 % | **+10.06 %** | **4.46 points** |
+| b2 gq4 | vendor | vendor | 0 |
+| b16 gq4 | vendor | vendor | 0 |
+| b64 gq4 | vendor | vendor | 0 |
+
+Five points of the operator against the 6.60 % that the table already wins:
+the class key costs three quarters of the win, and it costs it at exactly the
+two classes that are on the MMA backend.  With the arms of the model as well
+the banded table reaches +12.56 % at b1/gq4, so the number of splits that
+was never measured is worth about one point more.
+
+The batches above one gain nothing from it, which is the same conclusion as
+the row above: the lever of the large batch is worth nothing under the rule
+of the table.
+
+This is an architecture question and not a kernel question: the graph has to
+be captured again when the KV length crosses a band, and the table has to
+carry a band in its key.  Against the 28 % that the attention operator is of
+a decode step, five points of the operator are about 1.4 % of the end to
+end, which is the size of the win that the table already has.
 
 **The model publishes its own error.**  Over the 112 measured arms of the
 sweep the model is 2.72 points from the measurement on average and 22.4 at

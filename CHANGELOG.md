@@ -1311,9 +1311,16 @@ source of probes and not a source of decisions.
 **The class key of the table has a price, and it is measured.**  The class is
 keyed without the length of the KV cache, because the number of splits is
 baked into the captured graph, and the optimum of the number of splits moves
-with that length.  A table that could follow it would score +10.24 % at
-b1/gq4 where the table scores +6.60 %: the class key costs 2.57 points, and
-1.38 at b1/gq8.  Against the 6.60 % the table already wins, that is a third
+with that length.  A table that re-captures the graph when the KV length
+crosses a band does not have that restriction, and with the bands at the
+swept KV lengths and only the arms that were measured it scores +11.62 % at
+b1/gq4 where the table scores +6.60 %, and +10.06 % at b1/gq8 where the
+table scores +5.60 %.  The class key therefore costs 5.02 points and 4.46
+points, against the 6.60 % the table already wins: three quarters of the
+win, and it is an architecture question and not a kernel question.  The
+batches above one gain nothing from it.  Against the 28 % that the attention
+operator is of a decode step, five points of the operator are about 1.4 % of
+the end to end, which is the size of the win that the table already has.
 of the win, and it is an architecture question and not a kernel question.
 The request profile of the deployment is a product property: with a clamped
 profile the class b2/gq4 becomes a class on the MMA backend at +8.88 % with

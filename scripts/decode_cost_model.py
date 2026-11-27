@@ -1298,6 +1298,227 @@ def class_trajectory(ours, ours_series, vendor, cases, profiles,
     return out
 
 
+def class_banded_trajectory(ours, ours_series, vendor, cases, profiles,
+                            grid=(1, 2, 4, 8, 16, 32, 64, 128, 256),
+                            include_model_arms=True):
+    """The table that could follow the length of the KV cache.
+
+    The class of the table is keyed without the length of the KV cache,
+    because the number of splits is baked into the captured graph.  A graph
+    that is captured again when the KV length crosses a band does not have
+    that restriction, and the price of the class key is the difference
+    between the two tables.
+
+    The bands are the swept KV lengths: inside a band the arm is fixed, and
+    between two bands the graph is captured again.  The arm of a band is
+    chosen greedily, by the worst profile of that band, which is the rule
+    the table uses for a class; the exact optimum of the bands together is a
+    joint choice and is not searched.
+
+    Two tables are computed: one with the arms that were measured, and one
+    with the arms of the model as well, which is the ceiling of a table that
+    could use a number of splits that was never measured.
+    """
+    curve = bandwidth_curve(ours_series)
+    fixed = fixed_cost_model(ours_series)
+
+    vendor_series = {}
+    for row in vendor:
+        vendor_series.setdefault(
+            (row["batch"], row["gqa"]), []
+        ).append((row["seqlen"], row["time_us"]))
+
+    measured_series = {}
+    for row in ours:
+        measured_series.setdefault(
+            (row["batch"], row["gqa"], row["variant"], row["splits"]), []
+        ).append((row["seqlen"], row["time_us"]))
+
+    classes = {}
+    for case in (cases.values() if hasattr(cases, "values") else cases):
+        key = (
+            int(case["batch"]),
+            int(case["gq"]),
+            int(case["head_dim"]),
+            int(case.get("kv_heads", 8)),
+            int(case.get("page_size", 16)),
+        )
+        entry = classes.setdefault(key, {"variants": set(), "kv_lens": set()})
+        entry["kv_lens"].add(int(case["seqlen"]))
+        for label in case.get("timing_samples_ms", {}):
+            parsed = parse_arm(label)
+            if parsed:
+                entry["variants"].add(parsed[1])
+
+    out = []
+    for key in sorted(classes):
+        batch, gqa, head_dim, kv_heads, page_size = key
+        reference = vendor_series.get((batch, gqa))
+        if not reference:
+            continue
+        swept = sorted(classes[key]["kv_lens"])
+        variants = sorted(classes[key]["variants"])
+
+        def vendor_at(kv):
+            return _interpolate(reference, kv)
+
+        # the arms: the measured ones, and the ones the model predicts
+        arms = []
+        for variant in variants:
+            for (b, g, v, s), series in measured_series.items():
+                if (b, g, v) != (batch, gqa, variant):
+                    continue
+                series = sorted(series)
+                arms.append(
+                    {
+                        "variant": variant,
+                        "splits": s,
+                        "source": "measured",
+                        "at": lambda kv, series=series: _interpolate(series, kv),
+                    }
+                )
+            if not include_model_arms:
+                continue
+            model = fixed.get((batch, gqa, variant))
+            if model is None:
+                continue
+            for splits in grid:
+                ctas = batch * kv_heads * splits
+                bandwidth = curve["at"](ctas)
+                if bandwidth is None:
+                    continue
+
+                def at(kv, model=model, splits=splits, bandwidth=bandwidth):
+                    compulsory = batch * kv_heads * kv * head_dim * 2 * 2
+                    return model["at"](splits) + (
+                        compulsory / (bandwidth * 1000.0)
+                    )
+
+                arms.append(
+                    {
+                        "variant": variant,
+                        "splits": splits,
+                        "source": "model",
+                        "at": at,
+                    }
+                )
+        if not arms:
+            continue
+
+        def band_of(kv):
+            index = 0
+            for i, edge in enumerate(swept):
+                if kv >= edge:
+                    index = i
+            return index
+
+        def score_with_bands(arms_pool):
+            """The score of the table that re-captures at every band."""
+            band_arms = {}
+            for index in range(len(swept)):
+                best = None
+                for arm in arms_pool:
+                    totals = []
+                    for prompt_len, generate_tokens in profiles:
+                        vendor_total = 0.0
+                        arm_total = 0.0
+                        for kv in range(prompt_len + 1,
+                                        prompt_len + generate_tokens + 1):
+                            if band_of(kv) != index:
+                                continue
+                            vendor_us = vendor_at(kv)
+                            vendor_total += vendor_us
+                            arm_total += arm["at"](kv)
+                        if vendor_total <= 0.0:
+                            continue
+                        totals.append(
+                            (vendor_total - arm_total) / vendor_total * 100.0
+                        )
+                    if not totals:
+                        continue
+                    value = min(totals)
+                    if best is None or value > best[0]:
+                        best = (value, arm)
+                if best is not None:
+                    band_arms[index] = best[1]
+            if not band_arms:
+                return None, None, {}
+            scores = []
+            for prompt_len, generate_tokens in profiles:
+                vendor_total = 0.0
+                arm_total = 0.0
+                for kv in range(prompt_len + 1, prompt_len + generate_tokens + 1):
+                    vendor_total += vendor_at(kv)
+                    arm = band_arms.get(band_of(kv))
+                    arm_total += arm["at"](kv) if arm else vendor_at(kv)
+                if vendor_total <= 0.0:
+                    continue
+                scores.append(
+                    (vendor_total - arm_total) / vendor_total * 100.0
+                )
+            if not scores:
+                return None, None, {}
+            return min(scores), scores, {
+                str(i): "%s/%s" % (a["variant"], a["splits"])
+                for i, a in band_arms.items()
+            }
+
+        banded, banded_profiles, band_arms = score_with_bands(arms)
+        measured_pool = [a for a in arms if a["source"] == "measured"]
+        banded_measured, _, band_arms_measured = score_with_bands(
+            measured_pool
+        )
+
+        # the table of today: one arm for the whole class
+        single = None
+        for arm in arms:
+            scores = []
+            for prompt_len, generate_tokens in profiles:
+                vendor_total = 0.0
+                arm_total = 0.0
+                for kv in range(prompt_len + 1, prompt_len + generate_tokens + 1):
+                    vendor_total += vendor_at(kv)
+                    arm_total += arm["at"](kv)
+                if vendor_total <= 0.0:
+                    continue
+                scores.append(
+                    (vendor_total - arm_total) / vendor_total * 100.0
+                )
+            if not scores:
+                continue
+            value = min(scores)
+            if single is None or value > single[0]:
+                single = (value, arm)
+        if single is None:
+            continue
+        out.append(
+            {
+                "batch": batch,
+                "gqa": gqa,
+                "head_dim": head_dim,
+                "kv_heads": kv_heads,
+                "page_size": page_size,
+                "kv_lens": swept,
+                "one_arm_score": round(single[0], 2),
+                "one_arm": "%s/%s" % (
+                    single[1]["variant"], single[1]["splits"]
+                ),
+                "banded_score": round(banded, 2) if banded is not None else None,
+                "banded_score_measured_arms": (
+                    round(banded_measured, 2)
+                    if banded_measured is not None else None
+                ),
+                "band_arms": band_arms,
+                "band_arms_measured": band_arms_measured,
+                "gain_of_a_band_table": (
+                    round(banded - single[0], 2)
+                    if banded is not None else None
+                ),
+            }
+        )
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sweep", action="append", type=Path, required=True)
@@ -1337,6 +1558,10 @@ def main() -> int:
         class_trajectory(ours, ours_series, vendor, cases, profiles)
         if profiles else []
     )
+    banded = (
+        class_banded_trajectory(ours, ours_series, vendor, cases, profiles)
+        if profiles else []
+    )
     campaign = [
         row for row in optimized
         if row["model_best_splits"] not in PROBED_SPLITS
@@ -1370,6 +1595,7 @@ def main() -> int:
         "campaign_shapes": campaign,
         "class_proposal": classes,
         "class_trajectory": trajectories,
+        "class_banded_trajectory": banded,
     }
 
     print("arms: %d, shapes: %d" % (len(ours), len(cases)))
@@ -1456,7 +1682,24 @@ def main() -> int:
                   "it picks the measured arm in %d of %d classes"
                   % (len(errors), sum(errors) / len(errors), max(errors),
                      picked, len(trajectories)))
-        print()
+        if banded:
+            print()
+            print("the price of the class key: the table that re-captures when the "
+                  "KV length crosses a band")
+            print("%5s %4s %14s %14s %14s %8s"
+                  % ("batch", "gqa", "one arm", "banded", "banded measured",
+                     "gain"))
+            for row in banded:
+                print("%5d %4d %14s %14s %14s %8s"
+                      % (row["batch"], row["gqa"],
+                         ("%s %+.2f%%" % (row["one_arm"], row["one_arm_score"])),
+                         ("%+.2f%%" % row["banded_score"])
+                         if row["banded_score"] is not None else "-",
+                         ("%+.2f%%" % row["banded_score_measured_arms"])
+                         if row["banded_score_measured_arms"] is not None else "-",
+                         ("%+.2f" % row["gain_of_a_band_table"])
+                         if row["gain_of_a_band_table"] is not None else "-"))
+            print()
     print("the routing table that the model would build (the score of an arm "
           "is its worst profile over the KV lengths of the class):")
     print("%5s %4s %9s %7s %8s %10s %9s %10s %9s"
