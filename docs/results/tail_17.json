@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "kind": "c500_ceiling_ab",
+  "device": "MetaX C500",
+  "torch": "2.8.0+metax3.5.3.9",
+  "settings": {
+    "output": "/root/mxfa_ceiling_20261126/tail_17.json",
+    "so": [
+      "np=mxmmadecv9_w1np.so",
+      "v9=mxmmadecv9_w1.so"
+    ],
+    "strip_labels": [],
+    "batch": 64,
+    "seqlen": 17,
+    "gq": 8,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "splits": [
+      4
+    ],
+    "vendor_splits": [
+      0,
+      8
+    ],
+    "warmup": 5,
+    "iterations": 10,
+    "rounds": 5,
+    "seed": 20261130
+  },
+  "byte_convention": "2 * B * S * HKV * HD * 2 (K and V, fp16)",
+  "kv_bytes": 4456448,
+  "occupancy": {
+    "np": {
+      "nwarp1": {
+        "blocks_per_peu": 7,
+        "threads": 64,
+        "smem": 9216,
+        "err": 0,
+        "warps_per_peu": 7
+      },
+      "nwarp2": {
+        "blocks_per_peu": 3,
+        "threads": 128,
+        "smem": 18432,
+        "err": 0,
+        "warps_per_peu": 6
+      },
+      "nwarp3": {
+        "blocks_per_peu": 2,
+        "threads": 192,
+        "smem": 27648,
+        "err": 0,
+        "warps_per_peu": 6
+      },
+      "nwarp4": {
+        "blocks_per_peu": 1,
+        "threads": 256,
+        "smem": 36864,
+        "err": 0,
+        "warps_per_peu": 4
+      },
+      "nwarp6": {
+        "blocks_per_peu": 1,
+        "threads": 384,
+        "smem": 55296,
+        "err": 0,
+        "warps_per_peu": 6
+      },
+      "nwarp8": {
+        "blocks_per_peu": 0,
+        "threads": 512,
+        "smem": 73728,
+        "err": 0,
+        "warps_per_peu": null
+      }
+    },
+    "v9": {
+      "nwarp1": {
+        "blocks_per_peu": 7,
+        "threads": 64,
+        "smem": 9216,
+        "err": 0,
+        "warps_per_peu": 7
+      },
+      "nwarp2": {
+        "blocks_per_peu": 3,
+        "threads": 128,
+        "smem": 18432,
+        "err": 0,
+        "warps_per_peu": 6
+      },
+      "nwarp3": {
+        "blocks_per_peu": 2,
+        "threads": 192,
+        "smem": 27648,
+        "err": 0,
+        "warps_per_peu": 6
+      },
+      "nwarp4": {
+        "blocks_per_peu": 1,
+        "threads": 256,
+        "smem": 36864,
+        "err": 0,
+        "warps_per_peu": 4
+      },
+      "nwarp6": {
+        "blocks_per_peu": 1,
+        "threads": 384,
+        "smem": 55296,
+        "err": 0,
+        "warps_per_peu": 6
+      },
+      "nwarp8": {
+        "blocks_per_peu": 0,
+        "threads": 512,
+        "smem": 73728,
+        "err": 0,
+        "warps_per_peu": null
+      }
+    }
+  },
+  "arms": {
+    "vendor@s0": {
+      "median_ms": 0.07147520184516906,
+      "min_ms": 0.07109119892120361,
+      "gbps": 62.34956859098687,
+      "rounds_ms": [
+        0.07367680072784424,
+        0.07449600100517273,
+        0.07147520184516906,
+        0.07109119892120361,
+        0.071424001455307
+      ],
+      "quality": {
+        "max_abs_err_vs_vendor0": 0.0,
+        "all_finite": true
+      }
+    },
+    "vendor@s8": {
+      "median_ms": 0.10278400182723998,
+      "min_ms": 0.10168319940567017,
+      "gbps": 43.357408942788844,
+      "rounds_ms": [
+        0.10296319723129273,
+        0.1026304006576538,
+        0.1028607964515686,
+        0.10168319940567017,
+        0.10278400182723998
+      ],
+      "quality": {
+        "max_abs_err_vs_vendor0": 0.00048828125,
+        "all_finite": true
+      }
+    },
+    "np@s4": {
+      "median_ms": 0.12029440402984619,
+      "min_ms": 0.11991039514541627,
+      "gbps": 37.04617879726402,
+      "rounds_ms": [
+        0.11991039514541627,
+        0.12003840208053589,
+        0.12029440402984619,
+        0.12067840099334717,
+        0.12126719951629639
+      ],
+      "quality": {
+        "max_abs_err_vs_vendor0": 0.00048828125,
+        "all_finite": true
+      }
+    },
+    "v9@s4": {
+      "median_ms": 0.1161728024482727,
+      "min_ms": 0.11581439971923828,
+      "gbps": 38.36051043000607,
+      "rounds_ms": [
+        0.11581439971923828,
+        0.1161728024482727,
+        0.116428804397583,
+        0.11594239473342896,
+        0.1161728024482727
+      ],
+      "quality": {
+        "max_abs_err_vs_vendor0": 0.00048828125,
+        "all_finite": true
+      }
+    }
+  },
+  "status": "complete",
+  "best_per_label": {
+    "vendor": {
+      "arm": "vendor@s0",
+      "gbps": 62.34956859098687,
+      "median_ms": 0.07147520184516906
+    },
+    "np": {
+      "arm": "np@s4",
+      "gbps": 37.04617879726402,
+      "median_ms": 0.12029440402984619
+    },
+    "v9": {
+      "arm": "v9@s4",
+      "gbps": 38.36051043000607,
+      "median_ms": 0.1161728024482727
+    }
+  },
+  "finished_unix": 1795743807.3743427
+}

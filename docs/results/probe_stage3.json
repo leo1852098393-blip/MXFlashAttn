@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "kind": "c500_stage_pipeline_probe",
+  "device": "MetaX C500",
+  "settings": {
+    "output": "/root/mxfa_ceiling_20261126/probe_stage3.json",
+    "so": "mxstageprobe.so",
+    "batch": 64,
+    "seqlen": 8192,
+    "gq": 8,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "modes": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "nwarps": [
+      1
+    ],
+    "splits": [
+      4
+    ],
+    "smem": [
+      0
+    ],
+    "warmup": 10,
+    "iterations": 20,
+    "rounds": 15,
+    "seed": 20261130
+  },
+  "mode_names": {
+    "0": "load",
+    "1": "load+store",
+    "2": "load+store+barrier+readback",
+    "3": "pipeline+barrier+readback",
+    "4": "pipeline+fragment_reads",
+    "5": "pipeline+fragment_reads+pv_mma",
+    "6": "pipeline+fragment_reads+full_mma",
+    "7": "pipeline+kernel_staging"
+  },
+  "byte_convention": "2 * B * S * HKV * HD * 2 (K and V, fp16)",
+  "kv_bytes": 2147483648,
+  "arms": {
+    "split4_nwarp1_mode0_smem0": {
+      "median_ms": 1.412070369720459,
+      "min_ms": 1.4086400032043458,
+      "gbps": 1520.8049783135998
+    },
+    "split4_nwarp1_mode1_smem0": {
+      "median_ms": 1.4224896430969238,
+      "min_ms": 1.4208255767822267,
+      "gbps": 1509.6655771248222
+    },
+    "split4_nwarp1_mode2_smem0": {
+      "median_ms": 1.4379008293151856,
+      "min_ms": 1.4368000030517578,
+      "gbps": 1493.4852280617713
+    },
+    "split4_nwarp1_mode3_smem0": {
+      "median_ms": 1.4297727584838866,
+      "min_ms": 1.426035213470459,
+      "gbps": 1501.975495936267
+    },
+    "split4_nwarp1_mode4_smem0": {
+      "median_ms": 1.5717503547668457,
+      "min_ms": 1.5677824020385742,
+      "gbps": 1366.3007242130122
+    },
+    "split4_nwarp1_mode5_smem0": {
+      "median_ms": 1.4228863716125488,
+      "min_ms": 1.4203264236450195,
+      "gbps": 1509.2446528715216
+    },
+    "split4_nwarp1_mode6_smem0": {
+      "median_ms": 1.4225919723510743,
+      "min_ms": 1.4215423583984375,
+      "gbps": 1509.5569845307923
+    },
+    "split4_nwarp1_mode7_smem0": {
+      "median_ms": 1.4225407600402833,
+      "min_ms": 1.4206720352172852,
+      "gbps": 1509.6113294772574
+    }
+  },
+  "status": "complete",
+  "finished_unix": 1795743381.1998088
+}

@@ -23,6 +23,10 @@
 #   MXFA_V8_QK_INDEP    1 = independent QK accumulators (default 1)
 #   MXFA_V9_QREG        1 = Q fragments straight from global, no shared Q tile (default 1)
 #   MXFA_V9_WIDE_KFRAG  1 = 8-byte K fragment loads (default 1)
+#   MXFA_V9_ALT_BUF      1 = alternate two shared staging buffers per warp (default 0)
+#   MXFA_V10_QFRAG_LATE  1 = re-read the Q fragment per dim tile (default 0)
+#   MXFA_V10_NOPRED      1 = branch-free staging, needs a page size of at least 16 keys (default 0)
+#   MXFA_V12_VFRAG_EARLY 1 = read the V fragments before the QK products (default 0)
 #   MXFA_V8_FRAG_HOIST  1 = hoist the MMA fragments     (default 1)
 set -euo pipefail
 export MACA_PATH=/opt/maca
@@ -46,6 +50,10 @@ REGPREFETCH=${MXFA_V4_REGPREFETCH:-1}
 QK_INDEP=${MXFA_V8_QK_INDEP:-1}
 QREG=${MXFA_V9_QREG:-1}
 WIDE_KFRAG=${MXFA_V9_WIDE_KFRAG:-1}
+ALT_BUF=${MXFA_V9_ALT_BUF:-0}
+QFRAG_LATE=${MXFA_V10_QFRAG_LATE:-0}
+NOPRED=${MXFA_V10_NOPRED:-0}
+VFRAG_EARLY=${MXFA_V12_VFRAG_EARLY:-0}
 FRAG_HOIST=${MXFA_V8_FRAG_HOIST:-1}
 
 compile_logged() {
@@ -78,6 +86,10 @@ compile_logged kernel "$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 
   -DMXFA_V8_FRAG_HOIST="$FRAG_HOIST" \
   -DMXFA_V9_QREG="$QREG" \
   -DMXFA_V9_WIDE_KFRAG="$WIDE_KFRAG" \
+  -DMXFA_V9_ALT_BUF="$ALT_BUF" \
+  -DMXFA_V10_QFRAG_LATE="$QFRAG_LATE" \
+  -DMXFA_V10_NOPRED=$NOPRED \
+  -DMXFA_V12_VFRAG_EARLY=$VFRAG_EARLY \
   -c mma_decode_kernel_v9.cpp -o "$KERNEL_OBJ"
 compile_logged binding "$MXCC" -fPIC -O2 -std=c++17 -c mma_decode_binding.cpp \
   -I/opt/conda/lib/python3.10/site-packages/torch/include \
@@ -85,6 +97,7 @@ compile_logged binding "$MXCC" -fPIC -O2 -std=c++17 -c mma_decode_binding.cpp \
   -I/opt/conda/include/python3.10 \
   -DTORCH_EXTENSION_NAME=mxmmadecv9$SUFFIX -DTORCH_API_INCLUDE_EXTENSION_H -DUSE_MACA -DNV_ARCH_A100 \
   -DMXFA_SINGLE_BUFFER="$SINGLE_BUFFER" \
+  -DMXFA_V10_NOPRED=$NOPRED \
   -o "$BINDING_OBJ"
 compile_logged link "$MXCC" -shared -fPIC "$KERNEL_OBJ" "$BINDING_OBJ" \
   -L/opt/conda/lib/python3.10/site-packages/torch/lib -lc10 -lc10_cuda -ltorch -ltorch_cpu -ltorch_python \

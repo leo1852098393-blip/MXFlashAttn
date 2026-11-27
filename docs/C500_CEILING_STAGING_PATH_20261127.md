@@ -1,0 +1,242 @@
+# C500 decode ceiling — the staging path was the ceiling
+
+**Date:** 2026-11-27
+**Scope:** paged decode, operator level (not end to end), b64 / s8192 / gq8 / hd128 /
+page16, MetaX C500 (104 PEU), fp16 KV.
+**Status:** local research record.  Nothing in this file is released; the v1.6.0
+line stays unpublished.
+
+---
+
+## 1. Headline
+
+The decode ceiling was recalibrated twice in one session, and the second
+recalibration moved the number by 59 %:
+
+| what | before | after |
+| --- | --- | --- |
+| our champion, paged decode | 857 GB/s | **1359 GB/s** |
+| gap to the vendor FA2 | 1.60x | **1.011x** |
+
+The reason was not the memory system, not the tensor core and not the shared
+memory.  It was a **per-element branch in the staging loop**.
+
+---
+
+## 2. What the previous session had measured, and what it had missed
+
+The v9 champion (857 GB/s) was built on four ablations:
+
+* the MMA work accounts for ~18 % of the kernel time,
+* the shared-memory staging path accounts for the rest,
+* the paged access pattern alone can reach 1595 GB/s,
+* occupancy does not matter (6 warps/PEU reach the same bandwidth as 24).
+
+All four were correct **for the kernel as it was written**, and together they
+said "the staging path is the limit".  The missing step was to ask whether the
+staging path could be written differently.  It could, and it was.
+
+### 2.1 The staged-path probe (`csrc_native/probe_stage.cpp`)
+
+A diagnostic that uses the decode kernel's own addressing - paged KV, block
+table, 16-byte staging loads, the same lane-to-element mapping, the same
+shared tile, the same barriers - and switches its stages on and off.  Each
+mode is one measurement:
+
+| mode | what it does | GB/s (split 4, nwarp 1) |
+| --- | --- | --- |
+| 0 | load into registers, consume | 1520.8 |
+| 1 | + store the tile into shared memory | 1509.7 |
+| 2 | + barrier + read the tile back | 1493.5 |
+| 3 | the kernel's pipeline (next tile loaded before the current tile is read) | 1502.0 |
+| 4 | + the kernel's real fragment reads | 1366.3 |
+| 5 | + the PV products | 1509.2 |
+| 6 | + the full arithmetic (QK products that cannot be hoisted, softmax) | 1509.6 |
+| 7 | + the kernel's own staging function verbatim | 1509.6 |
+
+**Reading:** the staging path costs 2 % (mode 0 -> mode 2), the fragment reads
+cost 9 % (mode 3 -> mode 4), the arithmetic is free (mode 4 -> mode 6).  A
+kernel with the same addressing and the same pipeline therefore has a ceiling
+of ~1500 GB/s, while the champion measured 857.
+
+### 2.2 The NWARP=1 ablation ladder (`docs/results/ab_round11_ladder.json`)
+
+| build | GB/s (split 8) | what it removes |
+| --- | --- | --- |
+| v9 full | 856.3 | - |
+| strip diagnostic | 902.6 | every MMA and the softmax |
+| no QK products | 902.5 | the eight QK MMAs |
+| no PV products | 902.8 | the eight PV MMAs |
+| QK accumulator chain | 843.8 | the independent QK accumulators |
+| no fragment hoist | 859.3 | the fragment hoist |
+| Q fragment re-read per tile | 730.1 | the register-resident Q fragments |
+
+**Reading:** the arithmetic is worth ~5 %, and the staging path carries the
+other 40 % - while the probe does the same staging path at 1500 GB/s.
+
+### 2.3 What was ruled out
+
+| hypothesis | measurement | verdict |
+| --- | --- | --- |
+| the split-combine kernel is slow | 23-93 us, 1-4 % of the arm | ruled out |
+| the per-element block-table lookup | scalar page table: 848 vs 857 GB/s | ruled out |
+| the kernel is latency-bound in the MMA | strip diagnostic: 903 vs 857 | ruled out |
+| the register pressure of the Q fragments | re-read per tile: 730 GB/s | ruled out (worse) |
+| the shared memory round trip | probe mode 0 -> 2: -2 % | ruled out |
+
+---
+
+## 3. The bottleneck: a branch in the staging loop
+
+The frozen staging helper guarded every staged element with the sequence
+length and wrote an init value into the staging registers first:
+
+```c
+const int key = k0 + row;
+kreg[j] = init;
+vreg[j] = init;
+if (key < seq_len) {          /* <-- per element, per tile */
+  ... resolve the page, compute the address ...
+  kreg[j] = *(const LD *)(kbase + off);
+  vreg[j] = *(const LD *)(vbase + off);
+}
+```
+
+`key` depends on the lane, so the guard is not uniform across the warp: the
+compiler has to predicate the eight loads of a tile or branch around them.
+In a kernel with this much live state around the staging path, that turns the
+eight independent loads of a tile into a conditional block, and the tile's
+loads lose the memory-level parallelism that the probe's unconditional loads
+keep.
+
+The fix (`MXFA_V10_NOPRED`, `csrc_native/mma_decode_kernel_v9.cpp`) replaces
+the guard with an unconditional load:
+
+```c
+/* dense layout: clamp the key to the last valid key */
+const int keyc = (key < seq_len) ? key : (seq_len - 1);
+off = (size_t)keyc * Hkv * D + (size_t)col;
+
+/* paged layout: address the cache with the two page ids of the tile */
+int slot = rem + row;
+int blk = blk0;
+if (slot >= page_size) { slot -= page_size; blk = blk1; }
+off = ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
+```
+
+**Why the result cannot change:** the keys whose value changes are exactly the
+ones the softmax masks out (`key < seq_len ? score : -3e38f`), their
+probability is exactly zero, and the value that is loaded is finite, so their
+contribution to the PV product is `0 * finite = 0`.  The address stays inside
+the KV cache: the page ids of the tile are already in registers, and the tile
+never crosses more than two pages - so the path needs a page size of at least
+16 keys, and the binding rejects smaller pages instead of returning a wrong
+result.
+
+| build | GB/s (split 4) | GB/s (split 8) |
+| --- | --- | --- |
+| v9 (branch-guarded staging) | 855.9 | 856.3 |
+| **v9 + `MXFA_V10_NOPRED=1`** | **1332.1** | 1330.7 |
+| v9 + NOPRED + scalar page table | 1332.7 | 1330.6 |
+| **v9 + NOPRED + `MXFA_V12_VFRAG_EARLY=1`** | **1358.8** | 1339.2 |
+| MetaX FA2 (`flash_attn_with_kvcache`) | 1346.1 | 1374.0 |
+
+**+58.8 %** over the old champion, and the quality check is unchanged
+(`err = 3.05e-05`, the same value the reference arm reports).
+
+`MXFA_V12_VFRAG_EARLY` is the last two per cent: the V fragments do not depend
+on the softmax, but the frozen code read them after it, so their shared-memory
+latency sat on the critical path between the QK and the PV products.  Reading
+them at the top of the tile lets the loads overlap the QK products and the
+softmax.
+
+### 3.1 The split curve of the new champion
+
+21 rounds, b64 / s8192 / gq8 / hd128 / page16
+(`docs/results/ab_round17_final.json`):
+
+| splits | 1 | 2 | 3 | 4 | 6 | 8 | 12 | 16 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **v9 + NOPRED + VFRAG_EARLY, NWARP=1** | 1141.2 | 1249.6 | 1207.1 | **1358.8** | 1328.7 | 1339.2 | 1320.8 | 1306.9 |
+| MetaX FA2 | 1155.8 | 1157.5 | - | 1346.1 | - | **1374.0** | - | 1331.4 |
+| v9 + NOPRED, NWARP=2 | 1236.5 | 1234.1 | - | 1277.9 | - | 1238.4 | - | 1134.7 |
+| v9 + NOPRED, NWARP=3 | 1214.8 | 1251.0 | - | 1230.6 | - | 1155.3 | - | 1004.4 |
+| v9 + NOPRED, NWARP=4 | 1022.5 | 986.4 | - | 935.2 | - | 851.9 | - | 716.7 |
+
+The champion is **NWARP=1 with splits 4-8**, and at split 4 it is faster than
+the vendor (1358.8 vs 1346.1 GB/s).
+
+---
+
+## 4. The ceiling, recalibrated
+
+| layer | GB/s | what it is |
+| --- | --- | --- |
+| hardware read peak | 1611 | the streaming peak of the C500 |
+| same addressing, no shared memory, no MMA | 1521 | probe mode 0 |
+| same addressing + staging + barrier + fragment reads | 1366 | probe mode 4 |
+| **our champion** | **1359** | v9 + NOPRED + VFRAG_EARLY, NWARP=1, split 4 |
+| MetaX FA2 decode | 1374 | `flash_attn_with_kvcache`, split 8 |
+
+The gap to the vendor is 1.011x.  The champion is at 99.5 % of the probe's
+fragment-read layer, and the probe attributes the distance to the pure-move
+ceiling to the fragment reads (9 %) and the arithmetic (5 %).
+
+---
+
+## 5. Negative records kept from this session
+
+| direction | result | decision |
+| --- | --- | --- |
+| two alternating shared staging buffers per warp (`MXFA_V9_ALT_BUF`) | 509 vs 857 GB/s | rejected |
+| scalar page table instead of the per-element lookup | 848 vs 857 GB/s | rejected, off by default |
+| re-read the Q fragment per dim tile instead of keeping it in registers | 730 vs 857 GB/s | rejected |
+| the serial QK accumulator chain instead of eight independent ones | 844 vs 857 GB/s | rejected |
+| two tiles in flight (`MXFA_V4_PREFETCH_DEPTH=2`) | 1332.05 vs 1332.11 GB/s | no effect, not integrated |
+| dropping the fragment hoist | 859 vs 857 GB/s | no effect |
+| V transpose in shared memory, re-tested on the branch-free build | 356 vs 1332 GB/s | rejected, twice |
+| V transpose in registers (shuffle) | not implemented | open, the only untested route left |
+
+## 5.1 What is left
+
+The probe says the same addressing with the same pipeline reaches 1502 GB/s
+without the real fragment reads, and 1366 GB/s with them.  The champion is at
+1359 GB/s, so the branch-free staging path removed the gap to the probe
+almost completely.  What is left is the fragment-read layer itself (9 %) and
+the arithmetic (5 %).  The only untested way to make the fragment reads
+cheaper is a register-level transpose of V - the shared-memory transpose was
+measured twice and is 2.7x slower, because the transposing store hits a bank
+conflict.  A shuffle-based transpose avoids the store, at the cost of a much
+larger change to the fragment layout.
+
+---
+
+## 6. Reproduction
+
+```bash
+# the champion
+MXFA_NWARP=1 MXFA_V10_NOPRED=1 MXFA_V12_VFRAG_EARLY=1 \
+  bash build_mma_v9.sh _w1npfe -DMXFA_WARP_BARRIER=1
+
+# the staged-path probe
+bash build_probe_stage.sh
+python run_probe_stage.py --output probe_stage.json --so mxstageprobe.so \
+  --modes 0 1 2 3 4 5 6 7 --nwarps 1 --splits 4
+
+# the final A/B against the vendor
+PYTHONPATH=... python bench_ceiling_ab.py --output ab.json \
+  --so champ=mxmmadecv9_w1npfe.so --so old=mxmmadecv9_w1.so \
+  --splits 1 2 3 4 6 8 12 16 --vendor-splits 0 1 2 4 8 16 \
+  --rounds 21 --iterations 20 --warmup 10
+```
+
+Evidence: `docs/results/ab_round11_ladder.json`,
+`docs/results/ab_round12_nopred.json`,
+`docs/results/ab_round13_nopred_sweep.json`,
+`docs/results/ab_round14_vtranspose.json`,
+`docs/results/ab_round15_vfragearly.json`,
+`docs/results/ab_round16_final.json`,
+`docs/results/ab_round17_final.json`,
+`docs/results/probe_stage3.json`,
+`docs/results/split_parts.json`,
+`docs/results/tail_*.json`, `docs/results/tailg_*.json`.

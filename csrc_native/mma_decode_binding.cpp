@@ -6,6 +6,15 @@
 #define MXFA_SINGLE_BUFFER 0
 #endif
 
+/* The branch-free staging path (MXFA_V10_NOPRED) addresses the KV cache with
+ * the two page ids of the key tile, so a key tile never crosses more than two
+ * pages.  A tile holds 16 keys, which means the path is only valid for pages
+ * of at least 16 keys.  Smaller pages are rejected here instead of returning a
+ * silently wrong result. */
+#ifndef MXFA_V10_NOPRED
+#define MXFA_V10_NOPRED 0
+#endif
+
 extern "C" void mma_decode_dispatch(const void *Q, const void *K, const void *V,
                                      void *O, int B, int S, int Hq, int Hkv,
                                      int D, int gq, float scale, int stage,
@@ -34,6 +43,13 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, mxmmadec) {
       throw std::runtime_error(
           "num_splits > 1 needs the partial-result scratch buffers");
     }
+#if MXFA_V10_NOPRED
+    if (page_size < 16) {
+      throw std::runtime_error(
+          "this build uses the branch-free staging path and needs a page size "
+          "of at least 16 keys");
+    }
+#endif
     mma_decode_dispatch((const void *)Q, (const void *)K, (const void *)V,
                         (void *)O, (int)B, (int)S, (int)Hq, (int)Hkv,
                         (int)D, (int)gq, (float)scale, (int)stage,

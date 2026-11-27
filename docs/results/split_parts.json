@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "kind": "c500_split_parts",
+  "device": "MetaX C500",
+  "settings": {
+    "output": "/root/mxfa_ceiling_20261126/split_parts.json",
+    "so": "mxmmadecv9_w1.so",
+    "label": "w1",
+    "batch": 64,
+    "seqlen": 8192,
+    "gq": 8,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "splits": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "warmup": 10,
+    "iterations": 20,
+    "rounds": 15,
+    "seed": 20261130
+  },
+  "byte_convention": "2 * B * S * HKV * HD * 2 (K and V, fp16)",
+  "kv_bytes": 2147483648,
+  "arms": {
+    "w1@s1": {
+      "decode_ms": 2.843174362182617,
+      "combine_ms": 0.023257599771022798,
+      "decode_plus_combine_ms": 2.867148780822754,
+      "decode_gbps": 755.3119768396629,
+      "combined_gbps": 748.996237085318,
+      "combine_share": 0.008111751969965376
+    },
+    "w1@s2": {
+      "decode_ms": 2.812595176696777,
+      "combine_ms": 0.026060798764228822,
+      "decode_plus_combine_ms": 2.8402944564819337,
+      "decode_gbps": 763.5239034015872,
+      "combined_gbps": 756.0778225296866,
+      "combine_share": 0.009175386271924933
+    },
+    "w1@s4": {
+      "decode_ms": 2.3895551681518556,
+      "combine_ms": 0.03261440098285675,
+      "decode_plus_combine_ms": 2.421772766113281,
+      "decode_gbps": 898.6959902084704,
+      "combined_gbps": 886.7403573319186,
+      "combine_share": 0.01346715985876735
+    },
+    "w1@s8": {
+      "decode_ms": 2.377766418457031,
+      "combine_ms": 0.044607999920845035,
+      "decode_plus_combine_ms": 2.4225791931152343,
+      "decode_gbps": 903.1516432104104,
+      "combined_gbps": 886.445179626312,
+      "combine_share": 0.018413433107828718
+    },
+    "w1@s16": {
+      "decode_ms": 2.363417625427246,
+      "combine_ms": 0.09267200231552124,
+      "decode_plus_combine_ms": 2.4556032180786134,
+      "decode_gbps": 908.6348620302724,
+      "combined_gbps": 874.5238775506649,
+      "combine_share": 0.03773899693291347
+    }
+  },
+  "status": "complete",
+  "finished_unix": 1795742574.546872
+}

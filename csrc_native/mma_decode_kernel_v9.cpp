@@ -282,6 +282,73 @@ __device__ __forceinline__ unsigned short fast_f2h(float f) {
 #define MXFA_V9_WIDE_KFRAG 1
 #endif
 
+/* MXFA_V9_ALT_BUF 1 = alternate between two shared staging buffers per warp.
+ *
+ * With one buffer per warp the publish of tile n+1 has to wait for the MMA of
+ * tile n to finish reading the same buffer, so the arithmetic and the memory
+ * movement are serialised instead of overlapped - and the time budget shows
+ * exactly that: removing the QK MMAs and the PV MMAs separately saves more
+ * together than removing both at once.
+ *
+ * Two buffers per warp let the publish of tile n+1 run into the other buffer
+ * while the MMA of tile n still reads the first one.  It costs shared memory,
+ * and the occupancy probe says occupancy is not what limits this kernel.
+ */
+#ifndef MXFA_V9_ALT_BUF
+#define MXFA_V9_ALT_BUF 0
+#endif
+
+/* v10: read the Q fragment of a dim tile from global memory inside the tile
+ * loop instead of keeping all eight fragments alive for the whole sequence.
+ *
+ * The staged-path probe showed that the decode kernel's arithmetic is not the
+ * limit: the same pipeline without the arithmetic runs at 1503 GB/s.  What the
+ * probe also showed is that the register count matters - the probe variant
+ * that keeps two fragment arrays alive drops from 1510 to 1367 GB/s.  The
+ * decode kernel keeps the Q fragments (16 registers), the eight K fragments
+ * (16), the eight V fragments (16), the two QK accumulators (32) and the
+ * output accumulator (32) alive at the same time, and that is what limits the
+ * number of resident warps.
+ *
+ * The Q tile is tiny (B * GQ * D halves) and stays in L2, so re-reading one
+ * 8-byte fragment per dim tile per tile is cheap; it trades eight live
+ * registers for eight L2 loads that the compiler can hoist out of the tile
+ * loop if it wants to. */
+#ifndef MXFA_V10_QFRAG_LATE
+#define MXFA_V10_QFRAG_LATE 0
+#endif
+
+/* v10: branch-free staging.
+ *
+ * The staged-path probe reaches 1503 GB/s with the same addressing, the same
+ * shared layout and the same pipeline as the decode kernel, so the difference
+ * between the two is in the staging code itself.  The frozen staging path
+ * guards every element with `key < seq_len` and writes an `init` value into
+ * the staging registers first, which turns the eight loads of a tile into
+ * predicated loads behind a branch.
+ *
+ * The branch-free form clamps the key to the last valid key instead.  The
+ * out-of-range keys of the last tile are masked out by the softmax and their
+ * probability is zero, so the value that is loaded cannot change the result.
+ * The paged form addresses the cache with the two page ids of the key tile,
+ * so a tile never crosses more than two pages: the path needs a page size of
+ * at least KT = 16 keys, and the binding rejects smaller pages. */
+#ifndef MXFA_V10_NOPRED
+#define MXFA_V10_NOPRED 0
+#endif
+
+/* v12: read the V fragments before the QK products.
+ *
+ * The V fragments are the input of the PV products and they do not depend on
+ * the softmax, but the frozen code reads them after the softmax, so their
+ * shared-memory latency sits on the critical path between the QK products and
+ * the PV products.  Reading them at the top of the tile lets the loads
+ * overlap the QK products and the softmax.  It costs the sixteen registers
+ * that hold the fragments, so it is a measurement, not an assumption. */
+#ifndef MXFA_V12_VFRAG_EARLY
+#define MXFA_V12_VFRAG_EARLY 0
+#endif
+
 #if MXFA_V9_QREG && defined(MXFA_QFRAG_SMEM)
 #error "MXFA_V9_QREG keeps the Q fragments in registers"
 #endif
@@ -361,6 +428,31 @@ static __device__ __forceinline__ void load_kv_tile(
     const int row = i / VPT;
     const int col = (i - row * VPT) * VPR;
     const int key = k0 + row;
+#if MXFA_V10_NOPRED
+    /* branch-free staging: clamp the key to the last valid key instead of
+     * predicating the load.  The out-of-range keys of the last tile are
+     * masked out by the softmax and their probability is zero, so the value
+     * that is loaded cannot change the result.  The paged form uses the two
+     * page ids of the tile, which covers tiles of 16 keys for pages of at
+     * least 16 keys; the binding rejects smaller pages. */
+    {
+      size_t off;
+      if (!paged) {
+        const int keyc = (key < seq_len) ? key : (seq_len - 1);
+        off = (size_t)keyc * Hkv * D + (size_t)col;
+      } else {
+        int slot = rem + row;
+        int blk = blk0;
+        if (slot >= page_size) {
+          slot -= page_size;
+          blk = blk1;
+        }
+        off = ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
+      }
+      kreg[j] = *(const LD *)(kbase + off);
+      vreg[j] = *(const LD *)(vbase + off);
+    }
+#else
     kreg[j] = init;
     vreg[j] = init;
     if (key < seq_len) {
@@ -385,6 +477,7 @@ static __device__ __forceinline__ void load_kv_tile(
       kreg[j] = *(const LD *)(kbase + off);
       vreg[j] = *(const LD *)(vbase + off);
     }
+#endif
   }
 }
 
@@ -511,19 +604,21 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
    * of head_dim - was never needed in the first place.  Only the query slots
    * that exist may be read: with GQ < 16 the slots cq >= GQ belong to the
    * next kv head, and the MMA has to see zeros there.
+   *
+   * v10 (MXFA_V10_QFRAG_LATE): the fragment of a dim tile is read inside the
+   * tile loop instead of being kept alive for the whole sequence.
    */
-  {
-    const bool qvalid = (cq < GQ);
-    const int qrow = qvalid ? cq : 0;
-    const uint16_t *qsrc =
-        Q + (size_t)bid * Hq * D + (size_t)(qbase + qrow) * D;
+  const bool qvalid = (cq < GQ);
+  const int qrow = qvalid ? cq : 0;
+  const uint16_t *qsrc = Q + (size_t)bid * Hq * D + (size_t)(qbase + qrow) * D;
+#if !MXFA_V10_QFRAG_LATE
 #pragma unroll
-    for (int dt = 0; dt < DT; ++dt) {
-      uint64_t w = *(const uint64_t *)(qsrc + dt * 16 + 4 * q4);
-      if (!qvalid) w = 0;
-      qfrag[dt] = {(uint32_t)w, (uint32_t)(w >> 32)};
-    }
+  for (int dt = 0; dt < DT; ++dt) {
+    uint64_t w = *(const uint64_t *)(qsrc + dt * 16 + 4 * q4);
+    if (!qvalid) w = 0;
+    qfrag[dt] = {(uint32_t)w, (uint32_t)(w >> 32)};
   }
+#endif
 #else
 #ifndef MXFA_QFRAG_SMEM
 #pragma unroll
@@ -552,6 +647,12 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   float m_prev = -3.0e38f;
   float l_prev = 0.f;
   float p[4] = {0.f, 0.f, 0.f, 0.f};
+#if MXFA_V12_VFRAG_EARLY
+  /* the V fragments are read before the QK products: they do not depend on
+   * the softmax, so their shared-memory latency can overlap the QK products
+   * and the softmax instead of sitting on the critical path */
+  V2 yfrag_early[(MXFA_PV_TILES > 0) ? MXFA_PV_TILES : 1];
+#endif
 
   /* ---- per warp staging registers ---- */
   MXFA_V2_LDTYPE kreg[NLD], vreg[NLD];
@@ -624,8 +725,11 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
                   (tb0 + 2 * NWARP) * KT, p_nxt, blk_nxt0, blk_nxt1);
 
     if constexpr (STAGE >= 2) {
-      uint16_t *pK = sK + warp * KT * STRIDE;
-      uint16_t *pV = sV + warp * V_ROWS * V_STRIDE;
+      /* The prologue publishes the first tile into the buffer that the first
+       * iteration reads, which is buffer (0 & 1) = 0 of this warp. */
+      const int pub0 = MXFA_V9_ALT_BUF ? (warp * BUFFER_COUNT) : warp;
+      uint16_t *pK = sK + pub0 * KT * STRIDE;
+      uint16_t *pV = sV + pub0 * V_ROWS * V_STRIDE;
 #pragma unroll
       for (int j = 0; j < NLD; ++j) {
         const int i = lane + j * 64;
@@ -670,7 +774,10 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 
   for (int it = 0; it < ngroups; ++it) {
     const int tb = tile_lo + it * NWARP + warp;  /* this warp's tile          */
-    const int cur = warp;                         /* one staging buffer/warp   */
+    /* The tile this iteration computes lives in buffer (it & 1) when the
+     * buffers alternate; the tile published at the end of this iteration goes
+     * into the other one. */
+    const int cur = MXFA_V9_ALT_BUF ? (warp * BUFFER_COUNT + (it & 1)) : warp;
     uint16_t *cK = sK + cur * KT * STRIDE;
     uint16_t *cV = sV + cur * V_ROWS * V_STRIDE;
     const int tb_next = tb + NWARP;
@@ -835,6 +942,24 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 #endif
 
     const int k0 = tb * KT;
+#if MXFA_V12_VFRAG_EARLY
+    {
+#pragma unroll
+      for (int dt = 0; dt < MXFA_PV_TILES; ++dt) {
+        if constexpr (MXFA_V_TRANSPOSE) {
+          yfrag_early[dt] = *(const V2 *)(cV
+              + (size_t)(dt * 16 + cq) * V_STRIDE + 4 * q4);
+        } else {
+          uint16_t yv[4];
+#pragma unroll
+          for (int v = 0; v < 4; ++v) {
+            yv[v] = cV[(4 * q4 + v) * STRIDE + dt * 16 + cq];
+          }
+          yfrag_early[dt] = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
+        }
+      }
+    }
+#endif
     if (tb < tile_hi && !kStripOnly) {
 
     /* ---- QK: D[key][query] = sum_d K[key][d] * Q[query][d] ----
@@ -876,6 +1001,13 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 #pragma unroll
     for (int dt = 0; dt < MXFA_QK_TILES; ++dt) {
       V2 qf = qfrag[dt];
+#if MXFA_V10_QFRAG_LATE
+      {
+        uint64_t w = *(const uint64_t *)(qsrc + dt * 16 + 4 * q4);
+        if (!qvalid) w = 0;
+        qf = {(uint32_t)w, (uint32_t)(w >> 32)};
+      }
+#endif
 #ifdef MXFA_QFRAG_SMEM
       { uint16_t yv[4];
 #pragma unroll
@@ -900,6 +1032,13 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       for (int v = 0; v < 4; ++v) xv[v] = cK[cq * STRIDE + dt * 16 + 4 * q4 + v];
       V2 xf = {pk2(xv[0], xv[1]), pk2(xv[2], xv[3])};
       V2 qf = qfrag[dt];
+#if MXFA_V10_QFRAG_LATE
+      {
+        uint64_t w = *(const uint64_t *)(qsrc + dt * 16 + 4 * q4);
+        if (!qvalid) w = 0;
+        qf = {(uint32_t)w, (uint32_t)(w >> 32)};
+      }
+#endif
 #ifdef MXFA_QFRAG_SMEM
       { uint16_t yv[4];
 #pragma unroll
@@ -970,6 +1109,9 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
                   pk2(fast_f2h(p[2]), fast_f2h(p[3]))};
       constexpr int PVT = (MXFA_PV_TILES > 0) ? MXFA_PV_TILES : 1;
 #if MXFA_V8_FRAG_HOIST
+#if MXFA_V12_VFRAG_EARLY
+      const V2 *yfrag = yfrag_early;
+#else
       V2 yfrag[PVT];
 #pragma unroll
       for (int dt = 0; dt < MXFA_PV_TILES; ++dt) {
@@ -985,11 +1127,15 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
         }
       }
 #endif
+#endif
 #pragma unroll
       for (int dt = 0; dt < MXFA_PV_TILES; ++dt) {
         V2 yf;
 #if MXFA_V8_FRAG_HOIST
         yf = yfrag[dt];
+#else
+#if MXFA_V12_VFRAG_EARLY
+        yf = yfrag_early[dt];
 #else
         if constexpr (MXFA_V_TRANSPOSE) {
           yf = *(const V2 *)(cV
@@ -1001,6 +1147,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
             yv[v] = cV[(4 * q4 + v) * STRIDE + dt * 16 + cq];
           yf = {pk2(yv[0], yv[1]), pk2(yv[2], yv[3])};
         }
+#endif
 #endif
 #ifdef MXFA_VFRAG_REG
         yf = {pk2(0x3000, 0x3000), pk2(0x3000, 0x3000)};
@@ -1017,6 +1164,11 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 #if MXFA_V4_REGPREFETCH
     /* ---- publish the prefetched tile into the shared buffer ---- */
     if constexpr (STAGE >= 2) {
+      /* With alternating buffers the publish goes into the buffer the next
+       * iteration reads, so it no longer waits for this iteration's MMA. */
+      const int pub = MXFA_V9_ALT_BUF ? (warp * BUFFER_COUNT + ((it + 1) & 1)) : cur;
+      uint16_t *pK = sK + pub * KT * STRIDE;
+      uint16_t *pV = sV + pub * V_ROWS * V_STRIDE;
       /* The MMA of this tile has to be done reading the shared buffer before
        * the next tile overwrites it. */
 #ifdef MXFA_WARP_BARRIER
@@ -1035,29 +1187,29 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
            * lives in the set that was filled two iterations ago. */
           if (it & 1) {
 #if MXFA_V2_LOAD16
-            *(V4U *)(cK + row * STRIDE + col) = kreg[j];
-            store_v_fragment16<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg[j]);
+            *(V4U *)(pK + row * STRIDE + col) = kreg[j];
+            store_v_fragment16<MXFA_V_TRANSPOSE>(pV, row, col, V_STRIDE, vreg[j]);
 #else
-            *(V2U *)(cK + row * STRIDE + col) = kreg[j];
-            store_v_fragment<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg[j]);
+            *(V2U *)(pK + row * STRIDE + col) = kreg[j];
+            store_v_fragment<MXFA_V_TRANSPOSE>(pV, row, col, V_STRIDE, vreg[j]);
 #endif
           } else {
 #if MXFA_V2_LOAD16
-            *(V4U *)(cK + row * STRIDE + col) = kreg_b[j];
-            store_v_fragment16<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg_b[j]);
+            *(V4U *)(pK + row * STRIDE + col) = kreg_b[j];
+            store_v_fragment16<MXFA_V_TRANSPOSE>(pV, row, col, V_STRIDE, vreg_b[j]);
 #else
-            *(V2U *)(cK + row * STRIDE + col) = kreg_b[j];
-            store_v_fragment<MXFA_V_TRANSPOSE>(cV, row, col, V_STRIDE, vreg_b[j]);
+            *(V2U *)(pK + row * STRIDE + col) = kreg_b[j];
+            store_v_fragment<MXFA_V_TRANSPOSE>(pV, row, col, V_STRIDE, vreg_b[j]);
 #endif
           }
 #elif MXFA_V2_LOAD16
-          *(V4U *)(cK + row * STRIDE + col) = kreg[j];
+          *(V4U *)(pK + row * STRIDE + col) = kreg[j];
           store_v_fragment16<MXFA_V_TRANSPOSE>(
-              cV, row, col, V_STRIDE, vreg[j]);
+              pV, row, col, V_STRIDE, vreg[j]);
 #else
-          *(V2U *)(cK + row * STRIDE + col) = kreg[j];
+          *(V2U *)(pK + row * STRIDE + col) = kreg[j];
           store_v_fragment<MXFA_V_TRANSPOSE>(
-              cV, row, col, V_STRIDE, vreg[j]);
+              pV, row, col, V_STRIDE, vreg[j]);
 #endif
         }
 #ifdef MXFA_WARP_BARRIER

@@ -112,6 +112,16 @@ def merge_profiles(profiles: list[PerformanceProfile]) -> PerformanceProfile:
             environment[key] = next(iter(values))
         else:
             environment[key] = "mixed"
+    # The digest of the shared object is the runtime's identity check: the
+    # decoder adapter refuses a profile whose digest does not match the
+    # extension it is about to load.  It is only carried when every input
+    # profile was measured against the same build.
+    so_sha256_values = {
+        profile.environment.get("mma_so_sha256", "unknown")
+        for profile in profiles
+    }
+    if len(so_sha256_values) == 1:
+        environment["mma_so_sha256"] = next(iter(so_sha256_values))
     environment.update(
         {
             "source_kind": "mma_split_sweep_interleaved_merged",
