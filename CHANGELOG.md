@@ -194,6 +194,74 @@ The full record, including the three routes this session closed by measurement
 and the 8-byte bulk-copy probe, is in
 `docs/C500_V7_STAGING_AND_SWIZZLE_20261127.md`.
 
+### Ceiling session four (2026-11-27): the time budget, the access-pattern ceiling, and the vendor's real geometry
+
+This session changed the diagnosis rather than the number. Three assumptions that
+had been carried since v1.5 were measured and dropped, and the self-written
+champion moved from 798 to **857 GB/s**.
+
+**The kernel is not compute bound.** A time-budget ablation on the same shape
+(b64 / s8192 / gq8 / hd128 / page16, split 2) removed pieces of the decode
+kernel one at a time:
+
+| Variant | Median | GB/s | Share of the kernel |
+| --- | --- | --- | --- |
+| Vendor FA2 | 1.568 ms | 1369.3 | reference |
+| Self v4, complete | 2.693 ms | 797.5 | 100 % |
+| Self v4 without the eight QK MMAs | 2.352 ms | 913.0 | QK is worth 14.5 % |
+| Self v4 without the eight PV MMAs | 2.421 ms | 887.0 | PV is worth 11.2 % |
+| Self v4, load and staging only | 2.275 ms | 944.1 | **82 % is the memory path** |
+
+**The access pattern is not the limit.** A new probe reads the KV cache with
+exactly the decode kernel's addressing (paged layout, block table, 16-byte
+staging loads, the same lane-to-element mapping, the same grid) and does
+nothing else. It reaches **1595-2100 GB/s** - at or above the 1611 GB/s
+`torch.sum` read peak - and the curve is flat across one to four key tiles in
+flight, so pipeline depth is not the limit either.
+
+**Occupancy is not the limit.** The probe can reserve the same amount of
+shared memory per CTA as the real kernel, which fixes how many CTAs stay
+resident. At the kernel's own occupancy (3 warps per CTA, 2 CTAs per PEU =
+6 warps per PEU, 32256 bytes) the probe still measures **1595 GB/s**; with no
+shared memory reservation at all (24 warps per PEU) it measures 1598 GB/s.
+Compressing the CTA to the vendor's 8192 bytes - 8 CTAs per PEU - changed the
+champion by 0.5 GB/s.
+
+**The vendor's real decode geometry is now known.** The host side of MetaX's
+FA2 was disassembled down to the launch configuration
+(`__mcPushCallConfiguration`, ABI confirmed against `mcc_entry.h` and the
+runtime itself): the decode CTA is **64 threads (one 64-lane warp) with 8192
+bytes of dynamic shared memory**, and the shared memory is exactly the K and V
+tiles (`4 * kHeadDim * kBlockN`), so **Q lives in registers**. The self-written
+CTA reserved 32256 bytes for the same two tiles plus a Q tile that nothing but
+the fragment load needed.
+
+**The champion.** `MXFA_NWARP=1` makes the CTA one warp that owns its own key
+tile, matching the vendor's CTA shape; the Q fragments are read straight from
+global memory into registers, and the K fragment is read with one 8-byte load
+per dim tile instead of four 2-byte loads.
+
+| Measurement | Result |
+| --- | --- |
+| Vendor FA2, same shape | 1368.5 GB/s |
+| **Self v9 champion, `MXFA_NWARP=1`, split >= 4** | **857.0 GB/s**, `max_abs_err <= 3.05e-05` |
+| Previous self champion (v4, NWARP = 3) | 798.0 GB/s |
+| Gap to the vendor | 1.72x -> **1.60x** |
+
+The 8-byte K fragment load alone is worth 5.1 %; the Q tile removal alone is
+worth 0.4 % at NWARP = 3 but is what makes the NWARP = 1 geometry win.
+
+The full record is in
+[`C500_CEILING_TIME_BUDGET_20261127.md`](docs/C500_CEILING_TIME_BUDGET_20261127.md).
+
+New in this session: `csrc_native/bench_ceiling_ab.py` (a multi-build A/B
+ceiling bench that times several builds and the vendor in one process with
+randomised interleaving), `csrc_native/probe_load_pipeline.cpp` with
+`run_probe_load.py` (the access-pattern and occupancy probe), and the `v8` and
+`v9` kernel families. Evidence: `docs/results/ab_round4_time_budget.json`,
+`ab_round5_v8.json`, `ab_round6_v9.json`, `ab_round7_v9w1.json`,
+`probe_load_pipeline.json`, `probe_load_occupancy.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -215,6 +283,9 @@ are kept because they bound the remaining search space.
 | Unpadded tile with an XOR-swizzled unit index (`v7`) | 704.3 GB/s versus 798.1 GB/s for the padded layout of v4, 12% slower | Rejected on speed, kept as the negative record |
 | 8-byte bulk-copy unit | One instruction still writes 1024 bytes but carries only 512 bytes of data, so the shared-memory footprint doubles | Rejected, the 16-byte unit is kept |
 | Two tiles in flight in the register file (`MXFA_V4_PREFETCH_DEPTH=2`) | 649.9 versus 664.7 GB/s, which also refutes "bandwidth scales linearly with the bytes in flight per thread" | Rejected, kept as the negative record |
+| One accumulator per dim tile for the QK product, plus hoisted MMA fragments (`v8`) | 762.1 GB/s versus 797.5 GB/s for the same kernel with the serial accumulator chain; 769.7 GB/s for the accumulator change alone | Rejected, kept as the negative record. The `mctlass` `accum[m][n]` pattern does not help here, and the v8 build with both switches off reproduces v4 to 0.6 GB/s |
+| 8-byte staging loads at NWARP = 1 | 627.0 GB/s versus 856.5 GB/s for the 16-byte staging load | Rejected, the 16-byte staging load is kept |
+| Compressing the CTA to the vendor's 8192 bytes (unpadded tiles, 8 CTAs per PEU) | 857.0 GB/s versus 856.5 GB/s for the 9216-byte CTA | No effect. Together with the occupancy probe this closes the occupancy direction |
 
 Reducing shared memory did not by itself admit a second block per multiprocessor,
 and a higher occupancy reading did not predict better latency.
@@ -227,15 +298,20 @@ and a higher occupancy reading did not predict better latency.
   re-derived from the digests alone. The ceiling sweep and the profile refresh
   are still open work; the numbers quoted here are the ones measured in this
   session, with the build flag they were measured with.
-- **The remaining 1.72x gap to the vendor is not explained.** The CTA-wide
-  barrier was removed (+20%), and the in-flight bytes per thread, the
-  occupancy, the shared-memory bank conflicts, the shared-memory write
-  conflicts, the bulk-copy engine, the per-warp MLP, the page-table dependent
-  load, the double buffer, the matrix arithmetic and the exponent were each
-  measured and each ruled out. The one direction that is still open is reading
-  the vendor's FA2 SASS instruction by instruction: the instance has no
-  `cuobjdump` or `nvdisasm`, only `objdump`, so the MetaX ISA disassembly path
-  has to be established first.
+- **The remaining 1.60x gap to the vendor is not fully explained.** The time
+  budget shows that 82 % of the kernel is the memory path and only 18 % is the
+  matrix arithmetic; a probe with the kernel's own addressing and its own
+  occupancy reaches 1595-2100 GB/s, so neither the addressing nor the occupancy
+  is the limit. The barest evidence is that the MMA time and the memory time
+  are **additive rather than overlapped**: removing the QK MMAs and removing
+  the PV MMAs separately saves more together than removing both at once. The
+  single-buffer staging makes `STS(tile n+1)` wait for `MMA(tile n)` to finish
+  reading the same buffer, and the two are separated by a barrier. The next
+  direction to test is therefore making the arithmetic and the memory movement
+  overlap, not reducing the shared-memory footprint further. The vendor's
+  device code could not be disassembled (the instance has no `cuobjdump` or
+  `nvdisasm`), so its tile layout, fragment width and pipeline depth remain
+  unverified; only its host-side launch configuration was recovered.
 - No general parity with the vendor tensor-core path. Long-KV and large-batch
   shapes remain materially slower than vendor; the worst per-shape best-split
   result in the three-way audit was `-238.26%`.

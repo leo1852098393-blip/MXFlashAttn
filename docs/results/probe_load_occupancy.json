@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "kind": "c500_load_pipeline_probe",
+  "device": "MetaX C500",
+  "settings": {
+    "output": "/root/mxfa_ceiling_20261126/probe_load_occupancy.json",
+    "so": "mxloadprobe.so",
+    "batch": 64,
+    "seqlen": 8192,
+    "gq": 8,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "depths": [
+      1,
+      2
+    ],
+    "nwarps": [
+      1,
+      3
+    ],
+    "splits": [
+      2
+    ],
+    "smem": [
+      0,
+      8192,
+      16384,
+      24576,
+      32256,
+      49152
+    ],
+    "warmup": 8,
+    "iterations": 20,
+    "rounds": 11,
+    "seed": 20261130
+  },
+  "byte_convention": "2 * B * S * HKV * HD * 2 (K and V, fp16)",
+  "kv_bytes": 2147483648,
+  "arms": {
+    "split2_nwarp1_depth1_smem0": {
+      "median_ms": 1.356595230102539,
+      "min_ms": 1.354751968383789,
+      "gbps": 1582.9951339558236
+    },
+    "split2_nwarp1_depth1_smem8192": {
+      "median_ms": 1.4059391975402833,
+      "min_ms": 1.4038016319274902,
+      "gbps": 1527.4370696521319
+    },
+    "split2_nwarp1_depth1_smem16384": {
+      "median_ms": 1.42740478515625,
+      "min_ms": 1.4201215744018554,
+      "gbps": 1504.4671773080313
+    },
+    "split2_nwarp1_depth1_smem24576": {
+      "median_ms": 1.941427230834961,
+      "min_ms": 1.935513687133789,
+      "gbps": 1106.1365648386516
+    },
+    "split2_nwarp1_depth1_smem32256": {
+      "median_ms": 1.9373567581176758,
+      "min_ms": 1.935807991027832,
+      "gbps": 1108.4606069593926
+    },
+    "split2_nwarp1_depth1_smem49152": {
+      "median_ms": 3.116864013671875,
+      "min_ms": 3.1147392272949217,
+      "gbps": 688.9885598409924
+    },
+    "split2_nwarp1_depth2_smem0": {
+      "median_ms": 1.2882304191589355,
+      "min_ms": 1.285465621948242,
+      "gbps": 1667.0027473827677
+    },
+    "split2_nwarp1_depth2_smem8192": {
+      "median_ms": 1.4399616241455078,
+      "min_ms": 1.4289664268493651,
+      "gbps": 1491.347833157946
+    },
+    "split2_nwarp1_depth2_smem16384": {
+      "median_ms": 1.277120018005371,
+      "min_ms": 1.2758015632629394,
+      "gbps": 1681.5049625124338
+    },
+    "split2_nwarp1_depth2_smem24576": {
+      "median_ms": 1.5376895904541015,
+      "min_ms": 1.5360639572143555,
+      "gbps": 1396.5651203802568
+    },
+    "split2_nwarp1_depth2_smem32256": {
+      "median_ms": 1.5378303527832031,
+      "min_ms": 1.5355008125305176,
+      "gbps": 1396.437288491173
+    },
+    "split2_nwarp1_depth2_smem49152": {
+      "median_ms": 2.5988224029541014,
+      "min_ms": 2.5975296020507814,
+      "gbps": 826.3295119970256
+    },
+    "split2_nwarp3_depth1_smem0": {
+      "median_ms": 1.3439871788024902,
+      "min_ms": 1.3434240341186523,
+      "gbps": 1597.8453380138903
+    },
+    "split2_nwarp3_depth1_smem8192": {
+      "median_ms": 1.350425624847412,
+      "min_ms": 1.3486335754394532,
+      "gbps": 1590.2272650096147
+    },
+    "split2_nwarp3_depth1_smem16384": {
+      "median_ms": 1.3511039733886718,
+      "min_ms": 1.3487232208251954,
+      "gbps": 1589.4288598781536
+    },
+    "split2_nwarp3_depth1_smem24576": {
+      "median_ms": 1.346675205230713,
+      "min_ms": 1.345139217376709,
+      "gbps": 1594.6559643029086
+    },
+    "split2_nwarp3_depth1_smem32256": {
+      "median_ms": 1.3463168144226074,
+      "min_ms": 1.344972801208496,
+      "gbps": 1595.0804632273628
+    },
+    "split2_nwarp3_depth1_smem49152": {
+      "median_ms": 1.4309120178222656,
+      "min_ms": 1.429132843017578,
+      "gbps": 1500.779657486069
+    },
+    "split2_nwarp3_depth2_smem0": {
+      "median_ms": 1.3372544288635253,
+      "min_ms": 1.3357952117919922,
+      "gbps": 1605.890099631267
+    },
+    "split2_nwarp3_depth2_smem8192": {
+      "median_ms": 1.3376895904541015,
+      "min_ms": 1.3367424011230469,
+      "gbps": 1605.3676901761642
+    },
+    "split2_nwarp3_depth2_smem16384": {
+      "median_ms": 1.2866432189941406,
+      "min_ms": 1.2854016304016114,
+      "gbps": 1669.0591582014779
+    },
+    "split2_nwarp3_depth2_smem24576": {
+      "median_ms": 1.0226816177368163,
+      "min_ms": 1.0207615852355958,
+      "gbps": 2099.8555276199827
+    },
+    "split2_nwarp3_depth2_smem32256": {
+      "median_ms": 1.022489643096924,
+      "min_ms": 1.0209535598754882,
+      "gbps": 2100.2497800326723
+    },
+    "split2_nwarp3_depth2_smem49152": {
+      "median_ms": 1.2513407707214355,
+      "min_ms": 1.2500351905822753,
+      "gbps": 1716.1461515889962
+    }
+  },
+  "status": "complete",
+  "finished_unix": 1795740418.9167156
+}
