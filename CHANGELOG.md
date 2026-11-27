@@ -1236,6 +1236,61 @@ spent on measurement and not on preparation.
 Evidence: `docs/results/static_ledger.json`,
 `docs/results/graph_profile_v10.json`, `docs/results/v7b8_repro.json`.
 
+### Ceiling session twelve (2026-11-28): the cost model of the decode, and the splits the sweep never probed
+
+The fixed cost of a decode was the largest unexplained term left: the fit of
+the traffic model said that our fixed cost grows with the batch (about 40 us
+at one request, about 300 us at sixty four) while the vendor's does not.
+`scripts/decode_cost_model.py` explains it from the same sweeps, with no
+device, and it corrects one claim of the previous session in the process.
+
+**The vendor's decode is a line.** Over all 110 measured shapes the vendor
+costs `53.08 us + bytes / 1488 GB/s`, with an R2 of 0.99997 and a residual
+rms of 5.49 us.  A flat fixed cost and a flat bandwidth, at one request and at
+sixty four.
+
+**Our excess over the vendor is the traffic of the split partials.**  The
+decode kernel writes, for every (split, batch, kv head, query head), a vector
+of `D` floats and four floats of log-sum-exp, and the merge reads them back.
+Regressing the excess fixed cost on those bytes gives
+`excess = -1.88 us + partial / 657 GB/s`, with an R2 of 0.954 and a t of 48.
+The fixed cost that grows with the batch is the round trip of the partials
+through DRAM.
+
+**The bandwidth is a function of the number of CTAs and of nothing else.**
+One request with 64 splits and eight requests with 8 splits are both 512 CTAs
+and measure 1133 and 1162 GB/s; one request with 16 splits and two requests
+with 8 splits are both 128 CTAs and measure 393 and 391 GB/s.  The curve
+runs from 202 GB/s at 64 CTAs to 1576 GB/s at 32768 CTAs, and the vendor's
+1488 GB/s needs about 2048 CTAs.
+
+**The sweep probed the wrong number of splits for a large batch.**  The model
+picks the measured number of splits wherever it was measured, and predicts
+the time to within two percent.  Where it was not measured, it says that
+sixty four requests with a short KV want two splits (a predicted 15.5 %
+over the measured best), thirty two requests want two (7.2 %), and sixteen
+requests want four (4.3 %).  The sweep stopped at eight.  Measuring those
+needs no code: the harness and the adapter already skip the merge when there
+is only one split.
+
+**The ask in the other direction needs a merge.**  At one request and a long
+KV the law asks for 128 splits, and the merge of v7 keeps the maxima and the
+sums of the splits in sixty four shared floats and gives one split to each
+lane, so 128 splits would silently drop the rest.  A merge above sixty four
+is a kernel task, and it is now named.
+
+**The arms do not order the same way everywhere.**  At one request the eight
+warp merge of v7 is the champion; at sixty four requests and a short KV it is
+not (123.1 us against 100.4 us for the one warp merge of v3).  The routing
+table has to name an arm per shape, not per family.
+
+`scripts/run_ceiling_campaign.sh` now runs the batched sweep with the number
+of splits that was never probed and the model over both sweeps, so the
+campaign produces the next list of probes and not only numbers.
+
+Evidence: `docs/results/decode_cost_model.json`,
+`docs/results/decode_traffic_model.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results

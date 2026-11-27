@@ -1,0 +1,1418 @@
+{
+  "schema_version": 1,
+  "kind": "c500_decode_traffic_model",
+  "instrument": "regression on the sweeps of the faithful instrument, no device involved",
+  "shapes": 110,
+  "dram_model": {
+    "slope_ms_per_gb": 0.6554727214055319,
+    "intercept_ms": 0.06537068050433092,
+    "bandwidth_gb_s": 1525.6165014093908,
+    "r2": 0.9994666705996172,
+    "max_abs_residual_ms": 0.09558251803156548,
+    "residual_rms_ms": 0.021472028401468734
+  },
+  "l2_model": {
+    "slope_ms_per_gb": 0.09697328136975458,
+    "intercept_ms": 0.11029767758500375,
+    "bandwidth_gb_s": 10312.118821544738,
+    "r2": 0.8912294137619999,
+    "max_abs_residual_ms": 2.1579817120503035,
+    "residual_rms_ms": 0.30664158064138836
+  },
+  "per_batch": [
+    {
+      "batch": 1,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288,
+        16384,
+        24576,
+        32768
+      ],
+      "fixed_cost_us": 44.46,
+      "bandwidth_gb_s": 1106.6,
+      "r2": 0.99691,
+      "residual_rms_us": 2.03,
+      "vendor_fixed_cost_us": 54.56,
+      "vendor_bandwidth_gb_s": 1354.0,
+      "vendor_r2": 0.97496
+    },
+    {
+      "batch": 1,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288,
+        16384,
+        24576,
+        32768
+      ],
+      "fixed_cost_us": 45.5,
+      "bandwidth_gb_s": 1079.0,
+      "r2": 0.99712,
+      "residual_rms_us": 2.01,
+      "vendor_fixed_cost_us": 54.98,
+      "vendor_bandwidth_gb_s": 1333.3,
+      "vendor_r2": 0.97609
+    },
+    {
+      "batch": 2,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 45.13,
+      "bandwidth_gb_s": 1272.2,
+      "r2": 0.99754,
+      "residual_rms_us": 3.51,
+      "vendor_fixed_cost_us": 49.17,
+      "vendor_bandwidth_gb_s": 1427.6,
+      "vendor_r2": 0.99827
+    },
+    {
+      "batch": 2,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 49.03,
+      "bandwidth_gb_s": 1253.3,
+      "r2": 0.99712,
+      "residual_rms_us": 3.86,
+      "vendor_fixed_cost_us": 51.47,
+      "vendor_bandwidth_gb_s": 1425.3,
+      "vendor_r2": 0.99827
+    },
+    {
+      "batch": 4,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 50.52,
+      "bandwidth_gb_s": 1407.7,
+      "r2": 0.99757,
+      "residual_rms_us": 6.3,
+      "vendor_fixed_cost_us": 47.82,
+      "vendor_bandwidth_gb_s": 1441.9,
+      "vendor_r2": 0.99974
+    },
+    {
+      "batch": 4,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 52.27,
+      "bandwidth_gb_s": 1361.8,
+      "r2": 0.99763,
+      "residual_rms_us": 6.44,
+      "vendor_fixed_cost_us": 48.96,
+      "vendor_bandwidth_gb_s": 1449.1,
+      "vendor_r2": 0.99972
+    },
+    {
+      "batch": 8,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 52.26,
+      "bandwidth_gb_s": 1449.4,
+      "r2": 0.99952,
+      "residual_rms_us": 5.44,
+      "vendor_fixed_cost_us": 47.36,
+      "vendor_bandwidth_gb_s": 1475.6,
+      "vendor_r2": 0.99999
+    },
+    {
+      "batch": 8,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 56.73,
+      "bandwidth_gb_s": 1427.3,
+      "r2": 0.99931,
+      "residual_rms_us": 6.61,
+      "vendor_fixed_cost_us": 48.81,
+      "vendor_bandwidth_gb_s": 1474.1,
+      "vendor_r2": 0.99998
+    },
+    {
+      "batch": 16,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 60.61,
+      "bandwidth_gb_s": 1508.2,
+      "r2": 0.9998,
+      "residual_rms_us": 6.75,
+      "vendor_fixed_cost_us": 47.8,
+      "vendor_bandwidth_gb_s": 1485.1,
+      "vendor_r2": 1.0
+    },
+    {
+      "batch": 16,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 65.89,
+      "bandwidth_gb_s": 1471.8,
+      "r2": 0.99983,
+      "residual_rms_us": 6.4,
+      "vendor_fixed_cost_us": 50.22,
+      "vendor_bandwidth_gb_s": 1484.9,
+      "vendor_r2": 0.99999
+    },
+    {
+      "batch": 32,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 72.02,
+      "bandwidth_gb_s": 1543.0,
+      "r2": 0.99987,
+      "residual_rms_us": 10.45,
+      "vendor_fixed_cost_us": 47.42,
+      "vendor_bandwidth_gb_s": 1482.7,
+      "vendor_r2": 1.0
+    },
+    {
+      "batch": 32,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 79.34,
+      "bandwidth_gb_s": 1505.3,
+      "r2": 0.99991,
+      "residual_rms_us": 9.28,
+      "vendor_fixed_cost_us": 51.25,
+      "vendor_bandwidth_gb_s": 1484.2,
+      "vendor_r2": 1.0
+    },
+    {
+      "batch": 64,
+      "gqa": 4,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 85.82,
+      "bandwidth_gb_s": 1556.2,
+      "r2": 0.99999,
+      "residual_rms_us": 7.07,
+      "vendor_fixed_cost_us": 53.03,
+      "vendor_bandwidth_gb_s": 1492.0,
+      "vendor_r2": 1.0
+    },
+    {
+      "batch": 64,
+      "gqa": 8,
+      "keys": [
+        128,
+        512,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768
+      ],
+      "fixed_cost_us": 109.76,
+      "bandwidth_gb_s": 1533.1,
+      "r2": 0.99993,
+      "residual_rms_us": 15.95,
+      "vendor_fixed_cost_us": 61.99,
+      "vendor_bandwidth_gb_s": 1488.0,
+      "vendor_r2": 1.0
+    }
+  ],
+  "rows": [
+    {
+      "batch": 1,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 40.96,
+      "vendor_us": 44.03,
+      "dram_bytes": 524288,
+      "l2_bytes": 2097152,
+      "arm": "mma_s8_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 43.52,
+      "vendor_us": 48.64,
+      "dram_bytes": 2097152,
+      "l2_bytes": 8388608,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 1024,
+      "gqa": 4,
+      "measured_us": 46.08,
+      "vendor_us": 56.06,
+      "dram_bytes": 4194304,
+      "l2_bytes": 16777216,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 1536,
+      "gqa": 4,
+      "measured_us": 49.92,
+      "vendor_us": 62.21,
+      "dram_bytes": 6291456,
+      "l2_bytes": 25165824,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 53.25,
+      "vendor_us": 61.44,
+      "dram_bytes": 8388608,
+      "l2_bytes": 33554432,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 3072,
+      "gqa": 4,
+      "measured_us": 58.88,
+      "vendor_us": 68.86,
+      "dram_bytes": 12582912,
+      "l2_bytes": 50331648,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 62.21,
+      "vendor_us": 70.66,
+      "dram_bytes": 16777216,
+      "l2_bytes": 67108864,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 6144,
+      "gqa": 4,
+      "measured_us": 68.35,
+      "vendor_us": 76.54,
+      "dram_bytes": 25165824,
+      "l2_bytes": 100663296,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 76.29,
+      "vendor_us": 82.43,
+      "dram_bytes": 33554432,
+      "l2_bytes": 134217728,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 12288,
+      "gqa": 4,
+      "measured_us": 91.14,
+      "vendor_us": 97.54,
+      "dram_bytes": 50331648,
+      "l2_bytes": 201326592,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 105.47,
+      "vendor_us": 104.7,
+      "dram_bytes": 67108864,
+      "l2_bytes": 268435456,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 24576,
+      "gqa": 4,
+      "measured_us": 134.91,
+      "vendor_us": 126.72,
+      "dram_bytes": 100663296,
+      "l2_bytes": 402653184,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 164.35,
+      "vendor_us": 150.53,
+      "dram_bytes": 134217728,
+      "l2_bytes": 536870912,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 40.7,
+      "vendor_us": 44.29,
+      "dram_bytes": 1048576,
+      "l2_bytes": 4194304,
+      "arm": "mma_s8_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 45.57,
+      "vendor_us": 51.71,
+      "dram_bytes": 4194304,
+      "l2_bytes": 16777216,
+      "arm": "mma_s16_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 58.62,
+      "vendor_us": 63.49,
+      "dram_bytes": 16777216,
+      "l2_bytes": 67108864,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 74.5,
+      "vendor_us": 75.01,
+      "dram_bytes": 33554432,
+      "l2_bytes": 134217728,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 102.91,
+      "vendor_us": 97.79,
+      "dram_bytes": 67108864,
+      "l2_bytes": 268435456,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 153.34,
+      "vendor_us": 143.87,
+      "dram_bytes": 134217728,
+      "l2_bytes": 536870912,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 253.18,
+      "vendor_us": 236.03,
+      "dram_bytes": 268435456,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 42.75,
+      "vendor_us": 45.31,
+      "dram_bytes": 2097152,
+      "l2_bytes": 8388608,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 51.46,
+      "vendor_us": 53.76,
+      "dram_bytes": 8388608,
+      "l2_bytes": 33554432,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 75.26,
+      "vendor_us": 72.45,
+      "dram_bytes": 33554432,
+      "l2_bytes": 134217728,
+      "arm": "mma_s16_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 102.14,
+      "vendor_us": 94.46,
+      "dram_bytes": 67108864,
+      "l2_bytes": 268435456,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 155.65,
+      "vendor_us": 143.87,
+      "dram_bytes": 134217728,
+      "l2_bytes": 536870912,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 246.27,
+      "vendor_us": 234.5,
+      "dram_bytes": 268435456,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 426.5,
+      "vendor_us": 419.07,
+      "dram_bytes": 536870912,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 8,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 46.85,
+      "vendor_us": 48.64,
+      "dram_bytes": 4194304,
+      "l2_bytes": 16777216,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 58.37,
+      "vendor_us": 59.65,
+      "dram_bytes": 16777216,
+      "l2_bytes": 67108864,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 100.86,
+      "vendor_us": 93.7,
+      "dram_bytes": 67108864,
+      "l2_bytes": 268435456,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 152.32,
+      "vendor_us": 138.5,
+      "dram_bytes": 134217728,
+      "l2_bytes": 536870912,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 243.71,
+      "vendor_us": 228.61,
+      "dram_bytes": 268435456,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 8,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 423.17,
+      "vendor_us": 411.65,
+      "dram_bytes": 536870912,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 790.27,
+      "vendor_us": 774.91,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 57.34,
+      "vendor_us": 52.48,
+      "dram_bytes": 8388608,
+      "l2_bytes": 33554432,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 76.29,
+      "vendor_us": 71.42,
+      "dram_bytes": 33554432,
+      "l2_bytes": 134217728,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 151.81,
+      "vendor_us": 137.73,
+      "dram_bytes": 134217728,
+      "l2_bytes": 536870912,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 243.2,
+      "vendor_us": 228.61,
+      "dram_bytes": 268435456,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 422.4,
+      "vendor_us": 409.86,
+      "dram_bytes": 536870912,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 782.08,
+      "vendor_us": 770.56,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 1477.63,
+      "vendor_us": 1493.76,
+      "dram_bytes": 2147483648,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s64_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 71.68,
+      "vendor_us": 59.9,
+      "dram_bytes": 16777216,
+      "l2_bytes": 67108864,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 107.01,
+      "vendor_us": 92.93,
+      "dram_bytes": 67108864,
+      "l2_bytes": 268435456,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 242.69,
+      "vendor_us": 227.33,
+      "dram_bytes": 268435456,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 424.45,
+      "vendor_us": 408.83,
+      "dram_bytes": 536870912,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 787.97,
+      "vendor_us": 772.61,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 1471.23,
+      "vendor_us": 1494.78,
+      "dram_bytes": 2147483648,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 2846.72,
+      "vendor_us": 2944.51,
+      "dram_bytes": 4294967296,
+      "l2_bytes": 17179869184,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 128,
+      "gqa": 4,
+      "measured_us": 100.35,
+      "vendor_us": 76.8,
+      "dram_bytes": 33554432,
+      "l2_bytes": 134217728,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 512,
+      "gqa": 4,
+      "measured_us": 163.07,
+      "vendor_us": 141.82,
+      "dram_bytes": 134217728,
+      "l2_bytes": 536870912,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 2048,
+      "gqa": 4,
+      "measured_us": 429.57,
+      "vendor_us": 412.42,
+      "dram_bytes": 536870912,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 4096,
+      "gqa": 4,
+      "measured_us": 786.94,
+      "vendor_us": 773.89,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 8192,
+      "gqa": 4,
+      "measured_us": 1472.0,
+      "vendor_us": 1492.48,
+      "dram_bytes": 2147483648,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 16384,
+      "gqa": 4,
+      "measured_us": 2850.82,
+      "vendor_us": 2930.18,
+      "dram_bytes": 4294967296,
+      "l2_bytes": 17179869184,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 32768,
+      "gqa": 4,
+      "measured_us": 5600.26,
+      "vendor_us": 5811.2,
+      "dram_bytes": 8589934592,
+      "l2_bytes": 34359738368,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 1,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 41.98,
+      "vendor_us": 44.8,
+      "dram_bytes": 524288,
+      "l2_bytes": 4194304,
+      "arm": "mma_s8_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 45.31,
+      "vendor_us": 48.9,
+      "dram_bytes": 2097152,
+      "l2_bytes": 16777216,
+      "arm": "mma_s16_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 1024,
+      "gqa": 8,
+      "measured_us": 47.36,
+      "vendor_us": 57.09,
+      "dram_bytes": 4194304,
+      "l2_bytes": 33554432,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 1536,
+      "gqa": 8,
+      "measured_us": 50.69,
+      "vendor_us": 64.0,
+      "dram_bytes": 6291456,
+      "l2_bytes": 50331648,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 53.5,
+      "vendor_us": 60.16,
+      "dram_bytes": 8388608,
+      "l2_bytes": 67108864,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 3072,
+      "gqa": 8,
+      "measured_us": 59.39,
+      "vendor_us": 67.84,
+      "dram_bytes": 12582912,
+      "l2_bytes": 100663296,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 62.98,
+      "vendor_us": 71.68,
+      "dram_bytes": 16777216,
+      "l2_bytes": 134217728,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 6144,
+      "gqa": 8,
+      "measured_us": 71.17,
+      "vendor_us": 77.57,
+      "dram_bytes": 25165824,
+      "l2_bytes": 201326592,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 78.59,
+      "vendor_us": 86.02,
+      "dram_bytes": 33554432,
+      "l2_bytes": 268435456,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 12288,
+      "gqa": 8,
+      "measured_us": 93.7,
+      "vendor_us": 94.72,
+      "dram_bytes": 50331648,
+      "l2_bytes": 402653184,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 108.29,
+      "vendor_us": 107.26,
+      "dram_bytes": 67108864,
+      "l2_bytes": 536870912,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 24576,
+      "gqa": 8,
+      "measured_us": 139.26,
+      "vendor_us": 129.02,
+      "dram_bytes": 100663296,
+      "l2_bytes": 805306368,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 1,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 167.42,
+      "vendor_us": 152.06,
+      "dram_bytes": 134217728,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 44.03,
+      "vendor_us": 46.59,
+      "dram_bytes": 1048576,
+      "l2_bytes": 8388608,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 2,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 49.66,
+      "vendor_us": 54.02,
+      "dram_bytes": 4194304,
+      "l2_bytes": 33554432,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 2,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 62.98,
+      "vendor_us": 65.28,
+      "dram_bytes": 16777216,
+      "l2_bytes": 134217728,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 78.08,
+      "vendor_us": 77.57,
+      "dram_bytes": 33554432,
+      "l2_bytes": 268435456,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 107.78,
+      "vendor_us": 100.61,
+      "dram_bytes": 67108864,
+      "l2_bytes": 536870912,
+      "arm": "mma_s32_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 160.26,
+      "vendor_us": 146.18,
+      "dram_bytes": 134217728,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 2,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 259.58,
+      "vendor_us": 238.59,
+      "dram_bytes": 268435456,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 44.29,
+      "vendor_us": 45.82,
+      "dram_bytes": 2097152,
+      "l2_bytes": 16777216,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 53.25,
+      "vendor_us": 55.04,
+      "dram_bytes": 8388608,
+      "l2_bytes": 67108864,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 77.31,
+      "vendor_us": 74.5,
+      "dram_bytes": 33554432,
+      "l2_bytes": 268435456,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 107.52,
+      "vendor_us": 96.0,
+      "dram_bytes": 67108864,
+      "l2_bytes": 536870912,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 158.21,
+      "vendor_us": 143.1,
+      "dram_bytes": 134217728,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 4,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 256.26,
+      "vendor_us": 234.75,
+      "dram_bytes": 268435456,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 4,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 440.58,
+      "vendor_us": 418.56,
+      "dram_bytes": 536870912,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s64_v7b8"
+    },
+    {
+      "batch": 8,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 49.66,
+      "vendor_us": 49.92,
+      "dram_bytes": 4194304,
+      "l2_bytes": 33554432,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 61.44,
+      "vendor_us": 60.93,
+      "dram_bytes": 16777216,
+      "l2_bytes": 134217728,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 107.26,
+      "vendor_us": 94.72,
+      "dram_bytes": 67108864,
+      "l2_bytes": 536870912,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 157.7,
+      "vendor_us": 140.29,
+      "dram_bytes": 134217728,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 253.44,
+      "vendor_us": 232.19,
+      "dram_bytes": 268435456,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 434.94,
+      "vendor_us": 411.65,
+      "dram_bytes": 536870912,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 8,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 804.86,
+      "vendor_us": 777.47,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 63.49,
+      "vendor_us": 53.5,
+      "dram_bytes": 8388608,
+      "l2_bytes": 67108864,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 83.46,
+      "vendor_us": 73.47,
+      "dram_bytes": 33554432,
+      "l2_bytes": 268435456,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 157.95,
+      "vendor_us": 141.06,
+      "dram_bytes": 134217728,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 253.7,
+      "vendor_us": 230.14,
+      "dram_bytes": 268435456,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 433.92,
+      "vendor_us": 412.93,
+      "dram_bytes": 536870912,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 805.89,
+      "vendor_us": 775.68,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 16,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 1518.34,
+      "vendor_us": 1495.04,
+      "dram_bytes": 2147483648,
+      "l2_bytes": 17179869184,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 81.41,
+      "vendor_us": 62.98,
+      "dram_bytes": 16777216,
+      "l2_bytes": 134217728,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 116.48,
+      "vendor_us": 95.23,
+      "dram_bytes": 67108864,
+      "l2_bytes": 536870912,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 255.49,
+      "vendor_us": 231.42,
+      "dram_bytes": 268435456,
+      "l2_bytes": 2147483648,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 436.99,
+      "vendor_us": 411.65,
+      "dram_bytes": 536870912,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 810.24,
+      "vendor_us": 775.94,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 1514.75,
+      "vendor_us": 1501.44,
+      "dram_bytes": 2147483648,
+      "l2_bytes": 17179869184,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 32,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 2924.03,
+      "vendor_us": 2943.23,
+      "dram_bytes": 4294967296,
+      "l2_bytes": 34359738368,
+      "arm": "mma_s32_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 128,
+      "gqa": 8,
+      "measured_us": 119.81,
+      "vendor_us": 82.69,
+      "dram_bytes": 33554432,
+      "l2_bytes": 268435456,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 512,
+      "gqa": 8,
+      "measured_us": 183.55,
+      "vendor_us": 149.76,
+      "dram_bytes": 134217728,
+      "l2_bytes": 1073741824,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 2048,
+      "gqa": 8,
+      "measured_us": 452.1,
+      "vendor_us": 422.14,
+      "dram_bytes": 536870912,
+      "l2_bytes": 4294967296,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 4096,
+      "gqa": 8,
+      "measured_us": 821.76,
+      "vendor_us": 786.43,
+      "dram_bytes": 1073741824,
+      "l2_bytes": 8589934592,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 8192,
+      "gqa": 8,
+      "measured_us": 1521.41,
+      "vendor_us": 1506.82,
+      "dram_bytes": 2147483648,
+      "l2_bytes": 17179869184,
+      "arm": "mma_s8_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 16384,
+      "gqa": 8,
+      "measured_us": 2939.9,
+      "vendor_us": 2950.66,
+      "dram_bytes": 4294967296,
+      "l2_bytes": 34359738368,
+      "arm": "mma_s16_v3"
+    },
+    {
+      "batch": 64,
+      "seqlen": 32768,
+      "gqa": 8,
+      "measured_us": 5694.98,
+      "vendor_us": 5832.96,
+      "dram_bytes": 8589934592,
+      "l2_bytes": 68719476736,
+      "arm": "mma_s16_v3"
+    }
+  ]
+}

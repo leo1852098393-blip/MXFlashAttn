@@ -70,6 +70,29 @@ python bench_route_table.py --output "$ART/route_table_$TAG.json" \
   --gq 4 8 --splits 8 16 32 64 --head-dims 128 --kv-heads 8 --page-size 16 \
   --rounds 15 --flush-mb 512 --pages scatter 2>&1 | tail -30
 
+echo "=== 3b. the batched shapes, with the number of splits that was never probed ==="
+# The cost model says that the bandwidth of the decode depends on the number
+# of CTAs and on nothing else, and that the fixed cost that this
+# implementation pays over the vendor is the traffic of the split partials.
+# The two together say that a large batch wants FEWER splits than the sweep
+# probed: at sixty four requests and a short KV the model asks for two, and
+# the sweep never went below eight.  The harness needs no change for this:
+# it only calls the merge when the number of splits is above one.
+python bench_route_table.py --output "$ART/route_table_batched_$TAG.json" \
+  --so v3=mxmmadecv16_nw1.so --so v7b8=mxmmadecv16_v7b8.so \
+  --batches 8 16 32 64 \
+  --seqlens 128 512 2048 8192 \
+  --gq 4 8 --splits 1 2 4 8 16 32 --head-dims 128 --kv-heads 8 --page-size 16 \
+  --rounds 9 --flush-mb 512 --pages scatter 2>&1 | tail -40
+
+echo "=== 3c. the cost model over the sweeps ==="
+# The model is what turns the sweeps into the next campaign: it says which
+# number of splits a shape should use, and where the sweep never looked.
+python "$REPO/scripts/decode_cost_model.py" \
+  --sweep "$ART/route_table_$TAG.json" \
+  --sweep "$ART/route_table_batched_$TAG.json" \
+  --output "$ART/decode_cost_model_$TAG.json" | tail -60
+
 echo "=== 4. the routing table of the served request ==="
 V3_SHA=$(sha256sum mxmmadecv16_nw1.so | cut -d' ' -f1)
 V7_SHA=$(sha256sum mxmmadecv16_v7b8.so | cut -d' ' -f1)

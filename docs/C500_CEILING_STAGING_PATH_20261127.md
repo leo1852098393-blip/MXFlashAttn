@@ -1460,6 +1460,118 @@ Evidence: `docs/results/static_ledger.json`,
 `docs/results/graph_profile_v10.json`, `docs/results/v7b8_repro.json`,
 `docs/results/v7b16_prod.json`.
 
+### 4.12 The cost model of the decode: what the fixed cost is, and the splits the sweep never probed
+
+The traffic model of section 4.11 left one term unexplained: the cost that
+does not grow with the length of the KV cache.  The fit of that term said
+that our fixed cost grows with the batch while the vendor's does not, and it
+did not say why.  `scripts/decode_cost_model.py` answers it from the same
+sweeps, with no device.
+
+The instrument is a least squares fit over the whole sweep at once.  Inside
+one (batch, gqa, splits, variant) series the compulsory traffic is the only
+thing that changes with the length of the KV cache, so the intercept is the
+fixed cost of that shape and the slope is the bandwidth.  The split partial
+traffic is constant over the length of the KV cache and therefore collinear
+with the intercept inside one series, but it changes with the batch and with
+the number of splits across the sweep, so the whole sweep can separate it.
+
+#### 4.12.1 The vendor's decode is a line
+
+| fit over 110 shapes | value |
+|---|---|
+| fixed cost | 53.08 us |
+| bandwidth | 1488 GB/s |
+| R2 | 0.99997 |
+| residual rms | 5.49 us |
+
+The vendor pays the same fixed cost and reaches the same bandwidth at one
+request and at sixty four.  That is the target: a flat line, with no term
+that grows with the batch.
+
+#### 4.12.2 Our excess over the vendor is the traffic of the split partials
+
+The decode kernel writes, for every (split, batch, kv head, query head), a
+vector of `D` floats and four floats of log-sum-exp, and the merge reads them
+back.  Those bytes are
+
+    partial = 2 * (B * Hkv * GQ * splits * (D * 4 + 4 * 4))
+
+and they are constant over the length of the KV cache.  Regressing the
+excess of our fixed cost over the vendor's on those bytes gives
+
+    excess = -1.88 us + partial / 657 GB/s      R2 0.954, t = 48
+
+The intercept is zero within its error and the term is decisive.  The fixed
+cost that grows with the batch is the round trip of the partials through
+DRAM, and nothing else in the model is left to explain it.
+
+#### 4.12.3 The bandwidth is a function of the number of CTAs
+
+The decode kernel has one CTA per (batch, kv head, split), and the bandwidth
+of the measurement depends on that number and on nothing else:
+
+| CTAs | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| GB/s | 202 | 391 | 764 | 1144 | 1338 | 1475 | 1514 | 1559 | 1573 | 1576 |
+
+Two shapes that reach the same number of CTAs in different ways reach the
+same bandwidth: one request with 64 splits and eight requests with 8 splits
+are both 512 CTAs, and they measure 1133 and 1162 GB/s.  One request with 16
+splits and two requests with 8 splits are both 128 CTAs, and they measure
+393 and 391 GB/s.  The vendor's 1488 GB/s needs about 2048 CTAs, which is
+what a batch of 256 requests, or one request with 256 splits, would give.
+
+#### 4.12.4 The model chooses the number of splits, and it says the sweep stopped short
+
+With the bandwidth curve and the fixed cost of a shape as a quadratic in the
+number of splits, the time of every shape is a function of the number of
+splits, and the minimum is computable.  Where the number of splits was
+measured, the model picks the measured one and predicts its time to within
+two percent.  Where it was not measured, it says:
+
+| shape | model | measured best | predicted gain |
+|---|---|---|---|
+| b64 gq4 KV 128 | 2 splits | 8 | +15.5 % |
+| b64 gq8 KV 128 | 1 split | 8 | +12.8 % |
+| b32 gq8 KV 128 | 2 splits | 8 | +7.2 % |
+| b64 gq4 KV 512 | 4 splits | 8 | +5.1 % |
+| b64 gq8 KV 512 | 2 splits | 8 | +4.2 % |
+| b16 gq4 KV 128 | 4 splits | 8 | +4.3 % |
+| b1 gq4 KV 32768 | 128 splits | 64 | +4.1 % |
+
+The sweep probed 8, 16, 32 and 64.  The first six rows of the table are
+below that range and they are the shapes of a serving worker with a clamped
+KV cache.  No code is needed to measure them: the harness only calls the
+merge when the number of splits is above one, and the adapter already does
+the same.
+
+The last row is above that range, and it cannot be measured yet: the merge of
+v7 keeps the maxima and the sums of the splits in sixty four shared floats
+and gives one split to each lane, so a hundred and twenty eight splits would
+silently drop the rest.  The ask of the law - more CTAs at one request and a
+long KV - needs a merge that can answer it.
+
+#### 4.12.5 The arms do not order the same way everywhere
+
+At one request the eight warp merge of v7 is the champion, and at sixty four
+requests with a short KV it is not: the measured time of the 128 key shape
+is 123.1 us for v7b8 and 100.4 us for the one warp merge of v3.  The routing
+table has to name an arm per shape, not per family.  The table of section
+4.10 routes two classes to MMA today, both of them at one request, so this
+does not change the shipped table; it changes what the table can say once
+the batched classes are measured.
+
+#### 4.12.6 What this changes in the campaign
+
+`scripts/run_ceiling_campaign.sh` now runs the batched sweep with the
+number of splits that was never probed, and the model over both sweeps, so
+the campaign produces the next list of probes instead of only the numbers.
+
+Evidence: `docs/results/decode_cost_model.json`,
+`docs/results/decode_traffic_model.json`,
+`docs/results/route_table_d128.json`, `docs/results/route_table_b1_full.json`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -1694,6 +1806,14 @@ python csrc_native/static_build_ledger.py --output static_ledger.json \
 # the merge on the host: the arithmetic and the addressing, without a device
 python csrc_native/sim_merge.py --keys 8192 --splits 64 --dim 128 --warps 8 \
   --trials 8 --output merge_model.json
+
+# the cost model of the decode: the fixed cost, the traffic of the split
+# partials and the number of splits that every shape should use.  No device
+# is involved: it reads the sweeps of the faithful instrument.
+python scripts/decode_cost_model.py \
+  --sweep docs/results/route_table_d128.json \
+  --sweep docs/results/route_table_b1_full.json \
+  --output docs/results/decode_cost_model.json
 
 # the whole campaign in one command, for the day the device is back
 bash scripts/run_ceiling_campaign.sh session11
