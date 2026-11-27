@@ -1,0 +1,142 @@
+{
+  "kind": "mxflashattn_runtime_profile_check",
+  "cases": {
+    "champion_v5_profile": {
+      "mma_so": "/root/mxfa_ceiling_20261126/repo/csrc_native/mxmmadecv9_w1npfe.so",
+      "profile": "/root/mxfa_ceiling_20261126/artifacts/v16_ceiling_v5/profile_v5.json",
+      "runtime_variant": "nwarp1",
+      "runtime_so": "mxmmadecv9_w1npfe.so",
+      "runtime_so_sha256": "8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51",
+      "rows": [
+        {
+          "shape": "b1_kv128_gq4_d128",
+          "selected": true,
+          "max_abs_err_vs_vendor": 0.000244140625,
+          "all_finite": true
+        },
+        {
+          "shape": "b1_kv512_gq4_d128",
+          "selected": true,
+          "max_abs_err_vs_vendor": 6.103515625e-05,
+          "all_finite": true
+        },
+        {
+          "shape": "b1_kv4096_gq4_d128",
+          "selected": true,
+          "max_abs_err_vs_vendor": 3.0517578125e-05,
+          "all_finite": true
+        },
+        {
+          "shape": "b8_kv512_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b16_kv2048_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b64_kv8192_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b2_kv1024_gq8_d128",
+          "selected": false
+        }
+      ],
+      "skip_reasons": [
+        "mma_skip shape=(16, 1, 64, 128) reason=profile_vendor_selected",
+        "mma_skip shape=(2, 1, 64, 128) reason=profile_no_exact_match",
+        "mma_skip shape=(64, 1, 64, 128) reason=profile_vendor_selected",
+        "mma_skip shape=(8, 1, 64, 128) reason=profile_vendor_selected"
+      ]
+    },
+    "wrong_build": {
+      "mma_so": "/root/mxfa_ceiling_20261126/repo/csrc_native/mxmmadecv9_w1.so",
+      "profile": "/root/mxfa_ceiling_20261126/artifacts/v16_ceiling_v5/profile_v5.json",
+      "runtime_variant": "nwarp1",
+      "runtime_so": "mxmmadecv9_w1.so",
+      "runtime_so_sha256": "6fb64046de1e402f7354dd956c697a398177af7a8e283f1d06e4e9d07ecef98d",
+      "rows": [
+        {
+          "shape": "b1_kv128_gq4_d128",
+          "selected": false
+        },
+        {
+          "shape": "b1_kv512_gq4_d128",
+          "selected": false
+        },
+        {
+          "shape": "b1_kv4096_gq4_d128",
+          "selected": false
+        },
+        {
+          "shape": "b8_kv512_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b16_kv2048_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b64_kv8192_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b2_kv1024_gq8_d128",
+          "selected": false
+        }
+      ],
+      "skip_reasons": [
+        "mma_skip shape=(1, 1, 32, 128) reason=profile_so_sha256_mismatch:profile=8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51,runtime=6fb64046de1e402f7354dd956c697a398177af7a8e283f1d06e4e9d07ecef98d",
+        "mma_skip shape=(16, 1, 64, 128) reason=profile_so_sha256_mismatch:profile=8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51,runtime=6fb64046de1e402f7354dd956c697a398177af7a8e283f1d06e4e9d07ecef98d",
+        "mma_skip shape=(2, 1, 64, 128) reason=profile_so_sha256_mismatch:profile=8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51,runtime=6fb64046de1e402f7354dd956c697a398177af7a8e283f1d06e4e9d07ecef98d",
+        "mma_skip shape=(64, 1, 64, 128) reason=profile_so_sha256_mismatch:profile=8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51,runtime=6fb64046de1e402f7354dd956c697a398177af7a8e283f1d06e4e9d07ecef98d",
+        "mma_skip shape=(8, 1, 64, 128) reason=profile_so_sha256_mismatch:profile=8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51,runtime=6fb64046de1e402f7354dd956c697a398177af7a8e283f1d06e4e9d07ecef98d"
+      ]
+    },
+    "no_profile": {
+      "mma_so": "/root/mxfa_ceiling_20261126/repo/csrc_native/mxmmadecv9_w1npfe.so",
+      "profile": "/nonexistent.json",
+      "runtime_variant": "nwarp1",
+      "runtime_so": "mxmmadecv9_w1npfe.so",
+      "runtime_so_sha256": "8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51",
+      "rows": [
+        {
+          "shape": "b1_kv128_gq4_d128",
+          "selected": false
+        },
+        {
+          "shape": "b1_kv512_gq4_d128",
+          "selected": false
+        },
+        {
+          "shape": "b1_kv4096_gq4_d128",
+          "selected": false
+        },
+        {
+          "shape": "b8_kv512_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b16_kv2048_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b64_kv8192_gq8_d128",
+          "selected": false
+        },
+        {
+          "shape": "b2_kv1024_gq8_d128",
+          "selected": false
+        }
+      ],
+      "skip_reasons": [
+        "mma_skip shape=(1, 1, 32, 128) reason=profile_unavailable:FileNotFoundError:[Errno 2] No such file or directory: '/nonexistent.json'",
+        "mma_skip shape=(16, 1, 64, 128) reason=profile_unavailable:FileNotFoundError:[Errno 2] No such file or directory: '/nonexistent.json'",
+        "mma_skip shape=(2, 1, 64, 128) reason=profile_unavailable:FileNotFoundError:[Errno 2] No such file or directory: '/nonexistent.json'",
+        "mma_skip shape=(64, 1, 64, 128) reason=profile_unavailable:FileNotFoundError:[Errno 2] No such file or directory: '/nonexistent.json'",
+        "mma_skip shape=(8, 1, 64, 128) reason=profile_unavailable:FileNotFoundError:[Errno 2] No such file or directory: '/nonexistent.json'"
+      ]
+    }
+  }
+}

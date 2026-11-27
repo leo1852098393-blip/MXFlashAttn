@@ -374,6 +374,61 @@ Evidence: `docs/results/ab_round11_ladder.json`,
 `ab_round16_final.json`, `ab_round17_final.json`, `probe_stage3.json`,
 `split_parts.json`, `tail_*.json`, `tailg_*.json`.
 
+### The dispatch profile is rebuilt for the new champion
+
+`docs/results/c500-mma-profile-ceiling-v5-2026-11-27.json` replaces the v4
+table.  It is measured the same way as before - 140 exact shapes (batch 1-64,
+KV 128-8192, GQA 4 and 8, head dimension 64 and 128, 8 KV heads, page 16), 100
+rounds each, the MMA backend and the vendor timed in the same process against
+the same tensors - but against the new champion.
+
+| | v4 (857 GB/s champion) | v5 (1359 GB/s champion) |
+| --- | --- | --- |
+| points | 212 | 250 |
+| shapes routed to the MMA backend | 72 | **110** |
+| coverage, head dimension 64 | 48/70 | **70/70** |
+| coverage, head dimension 128 | 24/70 | **40/70** |
+
+The profile is bound to one exact build: `mma_so`, `mma_variant` (`nwarp1`) and
+the SHA-256 of the shared object.  The decoder adapter refuses a profile whose
+digest does not match the extension it is about to load.  Checked live on the
+C500 (`docs/results/runtime_profile_check.json`):
+
+| runtime | result |
+| --- | --- |
+| champion + v5 profile | the MMA backend is selected, `max_abs_err <= 2.44e-04`, all finite |
+| any other build + v5 profile | refused, `profile_so_sha256_mismatch`, stays on the vendor |
+| champion, no profile | stays on the vendor |
+
+`scripts/merge_mma_profiles.py` now carries the shared-object digest into a
+merged profile, so a profile that covers two head dimensions keeps the runtime
+identity check.
+
+The build is byte reproducible: two consecutive builds of the champion from
+the same source give the same SHA-256
+(`8a2f294df6ea5012897800ffa84ac6145515283d7db086c669289cc34990cc51`), so the
+digest in the profile identifies the source commit, not a random build.
+
+### Four variants re-tested under the branch-free staging path
+
+The branch-free load changed the balance of the kernel, so the directions that
+were rejected before it was found were measured again against the new
+champion (15 rounds, same shape as the final A/B):
+
+| variant | best GB/s | decision |
+| --- | --- | --- |
+| **champion: NWARP=1 + NOPRED + VFRAG_EARLY** | **1361.0** (split 4) | - |
+| two shared staging buffers per warp (`MXFA_V9_ALT_BUF`) | 817.8 | rejected |
+| two staging buffers in total (`MXFA_SINGLE_BUFFER=0`) | 854.2 | rejected |
+| Q fragment re-read per dim tile (`MXFA_V10_QFRAG_LATE`) | 1174.3 | rejected |
+| NWARP=2 + NOPRED + VFRAG_EARLY | 1332.0 (split 1) | rejected |
+
+`MXFA_V9_ALT_BUF` also needed a second fix: the alternating buffers are
+addressed as `warp * BUFFER_COUNT + (it & 1)`, so with one buffer per warp the
+index runs past the shared-memory allocation and the kernel writes outside the
+shared window.  The C500 reports `mcErrorIllegalAddress` and the benchmark
+dies.  The kernel now refuses that combination at compile time.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
