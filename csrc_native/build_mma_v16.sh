@@ -32,6 +32,8 @@
 #   MXFA_V12_VFRAG_EARLY 1 = read the V fragments before the QK products (default 0)
 #   MXFA_V8_FRAG_HOIST  1 = hoist the MMA fragments    (default 1)
 #   MXFA_COMBINE_V3     1 = warp-per-group split merge  (default 0)
+#   MXFA_COMBINE_V3_WIDE 1 = specialise the merge for 32 and 64 splits (default 0)
+#   MXFA_CLAMP_PAGE    1 = clamp the page id to the KV cache       (default 0)
 #   MXFA_SMEM_PAD_BYTES extra dynamic shared bytes per CTA (default 0)
 set -euo pipefail
 export MACA_PATH=/opt/maca
@@ -61,6 +63,8 @@ NOPRED=${MXFA_V10_NOPRED:-0}
 VFRAG_EARLY=${MXFA_V12_VFRAG_EARLY:-0}
 FRAG_HOIST=${MXFA_V8_FRAG_HOIST:-1}
 COMBINE_V3=${MXFA_COMBINE_V3:-0}
+COMBINE_V3_WIDE=${MXFA_COMBINE_V3_WIDE:-0}
+CLAMP_PAGE=${MXFA_CLAMP_PAGE:-0}
 SMEM_PAD=${MXFA_SMEM_PAD_BYTES:-0}
 STRIDE_PAD=${MXFA_STRIDE_PAD:-16}
 PREFETCH_DEPTH=${MXFA_V4_PREFETCH_DEPTH:-1}
@@ -104,6 +108,8 @@ compile_logged kernel "$MXCC" -x maca -offload-arch native -fPIC -O2 -std=c++17 
   -DMXFA_V10_NOPRED=$NOPRED \
   -DMXFA_V12_VFRAG_EARLY=$VFRAG_EARLY \
   -DMXFA_COMBINE_V3=$COMBINE_V3 \
+  -DMXFA_COMBINE_V3_WIDE=$COMBINE_V3_WIDE \
+  -DMXFA_CLAMP_PAGE=$CLAMP_PAGE \
   -DMXFA_SMEM_PAD_BYTES=$SMEM_PAD \
   -DMXFA_STRIDE_PAD=$STRIDE_PAD \
   -DMXFA_V4_PREFETCH_DEPTH=$PREFETCH_DEPTH \

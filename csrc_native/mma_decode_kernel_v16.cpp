@@ -462,6 +462,31 @@ static __device__ __forceinline__ size_t kv_offset_from_block(
   return ((size_t)blk * page_size + slot) * Hkv * D + (size_t)col;
 }
 
+/* Clamp a page id to the KV cache.
+ *
+ * A CUDA graph capture runs the kernel once with the dummy metadata of the
+ * capture, and that dummy block table can hold page ids that are outside the
+ * cache.  Reading them is an illegal address that takes the whole engine
+ * down, not a wrong number.  The page id is therefore clamped to the cache:
+ * the row that reads a clamped page produces a meaningless value, and a
+ * capture only records the launch - the replay reads the real block table.
+ */
+#if MXFA_CLAMP_PAGE
+static __device__ __forceinline__ int clamp_page_id(int blk, int max_pages) {
+  /* Branchless on purpose: a branch here would break the software pipeline
+   * that issues the page id loads of the next tiles early, and the kernel is
+   * memory bound. */
+  const int hi = (max_pages > 0) ? (max_pages - 1) : 0x7fffffff;
+  const int b = (blk < 0) ? 0 : blk;
+  return (b > hi) ? hi : b;
+}
+#else
+static __device__ __forceinline__ int clamp_page_id(int blk, int max_pages) {
+  (void)max_pages;
+  return blk;
+}
+#endif
+
 static __device__ __forceinline__ size_t kv_offset(
     const int *__restrict__ block_table, int bt_stride, bool paged,
     int page_size, int bid, int key, int Hkv, int D, int col) {
@@ -487,13 +512,15 @@ static __device__ __forceinline__ size_t kv_offset(
  * ------------------------------------------------------------------------- */
 static __device__ __forceinline__ void load_page_ids(
     const int *__restrict__ block_table, int bt_base, int bt_stride, bool paged,
-    int page_size, int ps_shift, int k0, int &p_lo, int &blk0, int &blk1) {
+    int page_size, int max_pages, int ps_shift, int k0, int &p_lo, int &blk0, int &blk1) {
   p_lo = (ps_shift >= 0) ? (k0 >> ps_shift) : (k0 / page_size);
   blk0 = 0;
   blk1 = 0;
   if (!paged) return;
-  if (p_lo >= 0 && p_lo < bt_stride) blk0 = block_table[bt_base + p_lo];
-  if (p_lo + 1 >= 0 && p_lo + 1 < bt_stride) blk1 = block_table[bt_base + p_lo + 1];
+  if (p_lo >= 0 && p_lo < bt_stride)
+    blk0 = clamp_page_id(block_table[bt_base + p_lo], max_pages);
+  if (p_lo + 1 >= 0 && p_lo + 1 < bt_stride)
+    blk1 = clamp_page_id(block_table[bt_base + p_lo + 1], max_pages);
 }
 
 /* v4: stage one key tile into the register file.
@@ -789,6 +816,13 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
                            ? (__ffs(page_size) - 1)
                            : -1;
   const int bt_base = (int)((size_t)bid * bt_stride);
+  /* The number of pages the KV cache holds.  In the paged form S is the size
+   * of the cache in keys (the number of pages times the page size), so the
+   * bound is exact; a row whose page id is outside it is clamped instead of
+   * read.  The non paged form uses S as the stride of one sequence. */
+  const int max_pages = (S > 0 && page_size > 0)
+                            ? ((S + page_size - 1) / page_size)
+                            : 0;
   /* two page ids cover a tile whenever a page holds at least KT keys */
   const bool two_page = MXFA_V4_SCALAR_PAGE ? (page_size >= KT)
                                 : false;
@@ -812,7 +846,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
   {
     const int tb0 = tile_lo + warp;
     const int k0_0 = tb0 * KT;
-    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages, ps_shift,
                   k0_0, p_cur, blk_cur0, blk_cur1);
     const int rem_0 = k0_0 - p_cur * page_size;
     MXFA_V2_LDTYPE init0 = MXFA_V2_LDINIT;
@@ -822,10 +856,10 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
         init0, kreg, vreg);
 #if MXFA_V4_REGPREFETCH
     /* the page ids of the tile that is prefetched first */
-    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages, ps_shift,
                   (tb0 + NWARP) * KT, p_cur, blk_cur0, blk_cur1);
     /* and of the tile after that */
-    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages, ps_shift,
                   (tb0 + 2 * NWARP) * KT, p_nxt, blk_nxt0, blk_nxt1);
 
     if constexpr (STAGE >= 2) {
@@ -871,7 +905,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
 #else
     /* Without the pipeline the loop stages and publishes the tile itself, so
      * the prologue only has to prime the page ids. */
-    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, ps_shift,
+    load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages, ps_shift,
                   (tb0 + NWARP) * KT, p_nxt, blk_nxt0, blk_nxt1);
 #endif
   }
@@ -919,7 +953,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       }
       /* the page ids of the tile three steps ahead */
       if (has_far && (tb_far + NWARP) < tile_hi) {
-        load_page_ids(block_table, bt_base, bt_stride, paged, page_size,
+        load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages,
                       ps_shift, (tb_far + NWARP) * KT, p_nxt, blk_nxt0,
                       blk_nxt1);
       }
@@ -944,7 +978,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       }
       /* the page ids of the tile after the next one */
       if (has_next && (tb_next + NWARP) < tile_hi) {
-        load_page_ids(block_table, bt_base, bt_stride, paged, page_size,
+        load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages,
                       ps_shift, (tb_next + NWARP) * KT, p_nxt, blk_nxt0,
                       blk_nxt1);
       }
@@ -985,7 +1019,7 @@ __global__ __launch_bounds__(64 * NWARP) void mma_decode_kernel(
       }
       /* the page ids of the next tile */
       if (tb_next < tile_hi) {
-        load_page_ids(block_table, bt_base, bt_stride, paged, page_size,
+        load_page_ids(block_table, bt_base, bt_stride, paged, page_size, max_pages,
                       ps_shift, tb_next * KT, p_nxt, blk_nxt0, blk_nxt1);
       }
     }
@@ -1634,6 +1668,14 @@ __global__ void mma_combine_kernel(const float *__restrict__ op,
 #define MXFA_COMBINE_V3 0
 #endif
 
+#ifndef MXFA_COMBINE_V3_WIDE
+#define MXFA_COMBINE_V3_WIDE 0
+#endif
+
+#ifndef MXFA_CLAMP_PAGE
+#define MXFA_CLAMP_PAGE 0
+#endif
+
 /* Combine v3: one 64-lane warp per (batch, kv head, query head) group.
  *
  * v1 gave every output element its own thread.  Every thread then recomputed
@@ -1824,6 +1866,15 @@ extern "C" void mma_combine_run(const void *o_scratch, const void *lse_scratch,
       case 4: LAUNCH_COMBINE_V3(4)
       case 8: LAUNCH_COMBINE_V3(8)
       case 16: LAUNCH_COMBINE_V3(16)
+#if MXFA_COMBINE_V3_WIDE
+      /* The production shape runs 32 splits.  The generic template keeps the
+       * split count in a register, so the three integer divisions that find
+       * a split's position and the exponential loop stay runtime work, and
+       * the merge is instruction bound rather than bandwidth bound.  A
+       * specialised template turns both into compile time constants. */
+      case 32: LAUNCH_COMBINE_V3(32)
+      case 64: LAUNCH_COMBINE_V3(64)
+#endif
       default: LAUNCH_COMBINE_V3(0)
     }
 #undef LAUNCH_COMBINE_V3

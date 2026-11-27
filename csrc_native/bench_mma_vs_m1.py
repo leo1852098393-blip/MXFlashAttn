@@ -66,7 +66,7 @@ def main():
 
                 def run_mma():
                     mma.decode(q.data_ptr(), k.data_ptr(), v.data_ptr(), o.data_ptr(),
-                               batch, seqlen, hq, hkv, d, gq, scale, 5,
+                               batch, page_count * args.page_size, hq, hkv, d, gq, scale, 5,
                                bt.data_ptr(), sl.data_ptr(), args.page_size,
                                bt.stride(0), 0, splits,
                                o_scratch.data_ptr(), lse_scratch.data_ptr(), stream)

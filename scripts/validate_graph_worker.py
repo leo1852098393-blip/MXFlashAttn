@@ -111,6 +111,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--max-tokens", type=int, default=32)
     parser.add_argument("--prompt-tokens", type=int, default=256)
+    parser.add_argument("--requests", type=int, default=1,
+                        help="How many requests to run concurrently in one batch.")
     parser.add_argument("--max-model-len", type=int, default=2048)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.80)
     parser.add_argument("--mma-so", default="")
@@ -174,9 +176,12 @@ def main() -> None:
     prompt_ids = (seed * ((args.prompt_tokens + len(seed) - 1) // len(seed)))[
         : args.prompt_tokens
     ]
+    # The requests of one generate call are batched together, so the decode
+    # runs at the batch size a server would see.
+    prompts = [{"prompt_token_ids": prompt_ids} for _ in range(args.requests)]
     started = time.perf_counter()
     outputs = engine.generate(
-        {"prompt_token_ids": prompt_ids},
+        prompts,
         SamplingParams(temperature=0.0, max_tokens=args.max_tokens),
     )
     elapsed = time.perf_counter() - started
@@ -189,17 +194,21 @@ def main() -> None:
     decode_seconds = None
     if arrival is not None and first_token is not None and finished is not None:
         decode_seconds = max(finished - first_token, 0.0)
-    # A second pass over the same prompt hits the prefix cache, so the prompt
-    # is not processed again and the wall time of that pass is the decode
-    # part of the request.  It is the number that shows up as the decode
-    # throughput of the server.
+    # A second pass over the same prompts hits the prefix cache, so the
+    # prompts are not processed again and the wall time of that pass is the
+    # decode part of the request.  It is the number that shows up as the
+    # decode throughput of the server.
     cached_started = time.perf_counter()
     cached_outputs = engine.generate(
-        {"prompt_token_ids": prompt_ids},
+        prompts,
         SamplingParams(temperature=0.0, max_tokens=args.max_tokens),
     )
     cached_elapsed = time.perf_counter() - cached_started
     cached_tokens = list(cached_outputs[0].outputs[0].token_ids)
+    cached_token_sets = [
+        list(item.outputs[0].token_ids) for item in cached_outputs
+    ]
+    token_sets = [list(item.outputs[0].token_ids) for item in outputs]
 
     events = _load_events(dispatch_log)
     result = {
@@ -219,9 +228,11 @@ def main() -> None:
         ),
         "cached_pass_latency_s": cached_elapsed,
         "cached_pass_tokens_per_second": (
-            len(cached_tokens) / cached_elapsed if cached_elapsed > 0 else None
+            len(cached_tokens) * args.requests / cached_elapsed
+            if cached_elapsed > 0 else None
         ),
-        "cached_pass_matches": cached_tokens == token_ids,
+        "cached_pass_matches": cached_token_sets == token_sets,
+        "requests": args.requests,
         "runtime_config": {
             "mxfa_mma_decode": os.getenv("MXFA_MMA_DECODE"),
             "mxfa_mma_so": os.getenv("MXFA_MMA_SO"),

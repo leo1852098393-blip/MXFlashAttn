@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "kind": "vllm_graph_worker_validation",
+  "mode": "mma_graph",
+  "model": "/mnt/moark-models/Qwen3-4B",
+  "dtype": "float16",
+  "prompt_tokens": 4096,
+  "generated_token_ids": [
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15
+  ],
+  "generated_text": "FlashAttn C500 decode path validation. MXFlashAttn C500 decode path validation. MXFlashAttn C50",
+  "wall_latency_s": 1.6768112909048796,
+  "decode_latency_s": null,
+  "decode_tokens_per_second": null,
+  "cached_pass_latency_s": 1.5328048672527075,
+  "cached_pass_tokens_per_second": 1336.1126675378403,
+  "cached_pass_matches": true,
+  "requests": 64,
+  "runtime_config": {
+    "mxfa_mma_decode": "auto",
+    "mxfa_mma_so": "mxmmadecv16_cp.so",
+    "mxfa_mma_profile": null,
+    "mxfa_mma_graph_profile": "/root/mxfa_ceiling_20261126/artifacts/v16_ceiling_v6/graph_profile_v6.json",
+    "mxflashattn_graph_decode": "1",
+    "graphs": true,
+    "capture_sizes": "1,2,4,8,16,32,64"
+  },
+  "dispatch": {
+    "events": 1296,
+    "by_path": {
+      "vendor_direct": 720,
+      "mma_split_decode": 360,
+      "vendor_prefill_or_blocked": 216
+    },
+    "by_selection": {
+      "graph_profile_class_match": 360
+    },
+    "combinations": [
+      {
+        "path": "mma_split_decode",
+        "selection": "graph_profile_class_match",
+        "kv_splits": 8,
+        "count": 144
+      },
+      {
+        "path": "mma_split_decode",
+        "selection": "graph_profile_class_match",
+        "kv_splits": 16,
+        "count": 72
+      },
+      {
+        "path": "mma_split_decode",
+        "selection": "graph_profile_class_match",
+        "kv_splits": 32,
+        "count": 144
+      },
+      {
+        "path": "vendor_direct",
+        "selection": null,
+        "kv_splits": null,
+        "count": 720
+      },
+      {
+        "path": "vendor_prefill_or_blocked",
+        "selection": null,
+        "kv_splits": null,
+        "count": 216
+      }
+    ]
+  },
+  "capture_time_mma_events": 360,
+  "capture_time_mma_classes": [
+    [
+      8,
+      "graph_profile_class_match"
+    ],
+    [
+      16,
+      "graph_profile_class_match"
+    ],
+    [
+      32,
+      "graph_profile_class_match"
+    ]
+  ],
+  "comparison": {
+    "baseline_tokens": 32,
+    "candidate_tokens": 32,
+    "identical": true,
+    "first_difference_index": null
+  }
+}

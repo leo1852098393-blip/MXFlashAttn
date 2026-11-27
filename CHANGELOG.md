@@ -812,6 +812,52 @@ Evidence: `docs/results/vllm_worker_tp_vendor_1.json`,
 `docs/results/vllm_worker_tp_mma_1.json`,
 `docs/results/vllm_worker_tp_mma_2.json`.
 
+**The product level ceiling of the tensor-core decode backend is zero.** The
+routing table was built from a sweep that stopped at 8192 keys, and the KV
+envelope is not a formality: the decision is baked at capture time while the
+KV length keeps growing.  Extending the sweep to 16384 and 32768 keys, for
+every batch the table routes, changes the table completely:
+
+| class (batch, gqa, head_dim) | worst case over KV 128..32768 | route |
+| --- | --- | --- |
+| (1, 4, 128) | **-23.65 %** | vendor |
+| (1, 8, 128) | -23.81 % | vendor |
+| (2, 4, 128) | +3.59 % | vendor, below the gate |
+| (4, 4, 128) | +0.47 % | vendor, below the gate |
+| (16, 4, 128) | +2.28 % | vendor, below the gate |
+| (32, 4, 128) | +1.82 % | vendor, below the gate |
+| (64, 4, 128) | +2.50 % | vendor, below the gate |
+
+**14 classes, 0 to the MMA backend, 14 to the vendor**
+(`docs/results/graph_profile_v8.json`).  The MMA backend wins where the
+decode is latency bound (a short KV and a small batch, up to +37 % at KV
+2048) and loses where it is bandwidth bound (up to -24 % at 32768 keys,
+where the vendor's kernel is already at the bandwidth limit and our split
+merge is overhead on top).  Those are the two ends of the product: where the
+MMA backend wins, the attention is a small share of a decode step and cannot
+become an end to end win; where the attention dominates, the MMA backend
+loses.  The operator level record of this project is real and it is not a
+product win.
+
+**The serving regime found a hard fault, and the guard for it costs a quarter
+of the kernel.** Sixty four concurrent requests crashed the engine with an
+illegal address inside the MMA decode kernel.  A CUDA graph capture runs the
+kernel once with the dummy metadata of the capture, and that dummy block
+table holds page ids outside the KV cache: reading them is an illegal
+address, not a wrong number.  The guard is a page id clamp in the kernel
+(`MXFA_CLAMP_PAGE`, v16, off by default).  It is numerically free (error
+against the vendor unchanged at 3.05e-05) and it costs **+34 %** at batch 64
+and **+27 %** at batch 1, because the clamp puts a data dependency between
+the page id load and the address it feeds and the kernel is memory bound.
+The branchless form is no better than the branch.
+
+Evidence: `docs/results/graph_profile_v8.json`,
+`docs/results/v7_long_kv_sweep.json`, `docs/results/v8_long_kv_sweep.json`,
+`docs/results/vllm_worker_clamp_b64.json`,
+`docs/results/vllm_worker_clamp_b1.json`,
+`docs/results/vllm_worker_serve_mma_clamped.json`,
+`docs/results/vllm_worker_serve_vendor_1.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
@@ -842,6 +888,8 @@ are kept because they bound the remaining search space.
 | 8-byte staging loads at NWARP = 1 | 627.0 GB/s versus 856.5 GB/s for the 16-byte staging load | Rejected, the 16-byte staging load is kept |
 | Compressing the CTA to the vendor's 8192 bytes (unpadded tiles, 8 CTAs per PEU) | 857.0 GB/s versus 856.5 GB/s for the 9216-byte CTA | No effect. Together with the occupancy probe this closes the occupancy direction |
 | Fusing the split merge into the decode kernel (`MXFA_FUSED_MERGE`) | Correct (error against the vendor unchanged at 3.05e-05) but 1085.8 versus 1368.4 GB/s at split 12; no register spill (210 versus 212 MTregisters, zero stack frame) | Rejected on speed. The merge loses its parallelism: 4096 warps in the separate kernel become 512 CTAs that each merge eight groups |
+| The split merge specialised for 32 and 64 splits (`MXFA_COMBINE_V3_WIDE`, v16) | 0.0837 ms against 0.0809 ms for the generic template at the production shape (batch 1, 32 splits, 8192 keys) | Rejected: the unrolled 32 iteration loop costs more than the runtime integer divisions it saves |
+| The page id clamp that makes the kernel survive a CUDA graph capture (`MXFA_CLAMP_PAGE`, v16) | Numerically free (3.05e-05 against the vendor) but +34 % at batch 64 and +27 % at batch 1; the branchless form is no better | Rejected on speed, kept as the record of what a capture costs |
 
 Reducing shared memory did not by itself admit a second block per multiprocessor,
 and a higher occupancy reading did not predict better latency.

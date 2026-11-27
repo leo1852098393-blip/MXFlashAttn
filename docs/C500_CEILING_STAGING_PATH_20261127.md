@@ -602,6 +602,121 @@ Evidence: `docs/results/vllm_worker_tp_vendor_1.json`,
 `docs/results/vllm_worker_tp_mma_1.json`,
 `docs/results/vllm_worker_tp_mma_2.json`.
 
+### 4.7 The product level ceiling: the KV envelope decides, and it says no
+
+The routing table of section 4.6 was built from a sweep that stopped at 8192
+keys.  The KV envelope is not a formality: the decision is baked at capture
+time and the KV length keeps growing, so a class may only keep the MMA
+backend if it wins at **every** KV length it can reach.  Extending the sweep
+to 16384 and 32768 keys, for every batch the table routes, changes the table
+completely:
+
+| class (batch, gqa, head_dim) | worst case over KV 128..32768 | route |
+| --- | --- | --- |
+| (1, 4, 128) | **-23.65 %** | vendor |
+| (1, 8, 128) | -23.81 % | vendor |
+| (2, 4, 128) | +3.59 % | vendor, below the gate |
+| (4, 4, 128) | +0.47 % | vendor, below the gate |
+| (8, 4, 128) | -1.93 % | vendor |
+| (16, 4, 128) | +2.28 % | vendor, below the gate |
+| (32, 4, 128) | +1.82 % | vendor, below the gate |
+| (64, 4, 128) | +2.50 % | vendor, below the gate |
+
+**14 classes, 0 to the MMA backend, 14 to the vendor**
+(`docs/results/graph_profile_v8.json`).
+
+The reason is the shape of the two curves.  The MMA backend wins where the
+decode is **latency** bound: a short KV with a small batch gives the vendor's
+split-KV path little to work with, and the extra parallelism of 32 splits
+wins (up to +37 % at KV 2048).  It loses where the decode is **bandwidth**
+bound: at 32768 keys the vendor's kernel is already at the bandwidth limit,
+and our split merge (11.3 us per layer at 32 splits, section 4.6.2) is pure
+overhead on top of it.
+
+The two ends of that curve are the two ends of the product:
+
+* where the MMA backend wins - short KV, small batch - the attention is a
+  **small** share of a decode step, so the win cannot become an end to end
+  win.  Measured: **-1.9 %** at 8128 tokens (section 4.6.2);
+* where the attention is a **large** share of a decode step - long KV, serving
+  batch - the MMA backend is up to **24 % slower** than the vendor.
+
+**So the product level ceiling of the tensor-core decode backend on the C500
+is zero: there is no context length and no batch size at which it makes the
+model faster.**  The operator level record of this project - 1433 GB/s, 1.001x
+the vendor at the champion's own shape, a median of +19.3 % over 140 shapes,
++50 % at the best shape - is real, measured, and not a product win.  The
+routing table is the artifact that makes that safe: with the complete KV
+envelope it sends every measured class to the vendor, so a captured graph
+serves exactly what the vendor would serve.
+
+### 4.7.1 What the merge costs, and the attempt to remove it
+
+At the production shape (batch 1, gqa 4, head_dim 128, 8192 keys) the merge is
+**11.3 us per layer**, 14 % of the operator arm, and it is instruction bound
+rather than bandwidth bound: it has one warp per group, so at batch 1 it runs
+on 32 warps, 8 CTAs, 7.7 % of the GPU.
+
+| build | decode alone | decode + merge | merge |
+| --- | --- | --- | --- |
+| the champion | 0.0696 ms | 0.0809 ms | 11.3 us |
+| the merge specialised for 32 and 64 splits (`MXFA_COMBINE_V3_WIDE`, v16) | 0.0712 ms | 0.0837 ms | 12.5 us |
+
+The specialised template turns the split count into a compile time constant,
+so the three integer divisions and the exponential loop stop being runtime
+work - and it is **3.5 % slower**, because the unrolled 32 iteration loop costs
+more than the divisions it saves.  Rejected.
+
+The protocol matters as well, and it is recorded so that the two numbers are
+never mixed: the sweep times **one call per measurement**, while the A/B
+harness by default times **twenty back to back calls**, which leaves the KV
+cache in the L2.  At the production shape the vendor runs at 0.0878 ms with
+the single call protocol and at 0.0605 ms with the warm one, while the MMA
+backend runs at 0.0696 ms and 0.0608 ms.  A production decode step reads the
+whole model between two attention calls, so the single call protocol is the
+representative one.
+
+Evidence: `docs/results/merge_cost_b1.json`,
+`docs/results/cold_protocol_b1.json`, `docs/results/warm_protocol_b1.json`,
+`docs/results/cw32_merge_ab.json`,
+`docs/results/v7_long_kv_sweep.json`, `docs/results/v8_long_kv_sweep.json`.
+
+### 4.7.2 The serving regime found a hard fault, and the guard for it costs a quarter of the kernel
+
+The serving regime - sixty four concurrent requests of 4096 tokens - **crashed
+the engine**: the MMA decode kernel took an illegal address inside
+`mma_decode_kernel<128,4,5,1>` ("kernel causes atu address translation
+error").  The cause is the capture itself: a CUDA graph capture runs the
+kernel once with the **dummy metadata of the capture**, and that dummy block
+table holds page ids that are outside the KV cache.  The kernel read them,
+and a page id outside the cache is an illegal address, not a wrong number.
+
+The guard is a page id clamp in the kernel (`MXFA_CLAMP_PAGE`, v16, off by
+default): the page id is clamped to the cache, which a capture needs and a
+replay never does.  It is numerically free - the error against the vendor is
+unchanged at **3.05e-05** - and it is **not** free in time:
+
+| build | batch 64, split 12 | batch 1, split 32 |
+| --- | --- | --- |
+| the champion | 1.5678 ms | 0.0822 ms |
+| the clamp with a branch | 1.5693 ms (decode) / 1.5916 ms | - |
+| the clamp without a branch | 2.0973 ms (**+34 %**) | 0.1042 ms (**+27 %**) |
+
+The clamp puts a data dependency between the page id load and the address it
+feeds, and the kernel is memory bound: the pipeline that issues the next
+tiles' loads early cannot start before the clamped id is known.  The
+branchless form is no better than the branch.
+
+So the kernel that won 136 of 140 shapes at the operator level needs a
+quarter of its speed to survive a CUDA graph capture, and the routing table
+of section 4.7 says it should not be routed there anyway.
+
+Evidence: `docs/results/vllm_worker_clamp_b64.json`,
+`docs/results/vllm_worker_clamp_b1.json`,
+`docs/results/vllm_worker_clamp_branchy_b64.json`,
+`docs/results/vllm_worker_serve_mma_clamped.json`,
+`docs/results/vllm_worker_serve_vendor_1.json`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -620,6 +735,9 @@ Evidence: `docs/results/vllm_worker_tp_vendor_1.json`,
 | the Q fragments re-read per dim tile, re-tested on the champion build | 1253.3 vs 1432.5 GB/s at split 12 | rejected, -12.5 % |
 | reading the split partials in chunks of sixteen (`MXFA_COMBINE_V4`, v15) | bit for bit the same value, 1359.6 vs 1368.2 GB/s at split 12 | rejected, the merge is not read-latency bound |
 | fusing the split merge into the decode kernel (`MXFA_FUSED_MERGE`, v15) | correct, but 1085.8 vs 1368.4 GB/s at split 12 | rejected, the merge loses its parallelism |
+| the split merge specialised for 32 and 64 splits (`MXFA_COMBINE_V3_WIDE`, v16) | 0.0837 ms against 0.0809 ms for the generic template at the production shape | rejected, 3.5 % slower: the unrolled loop costs more than the runtime divisions it saves |
+| the page id clamp that makes the kernel survive a CUDA graph capture (`MXFA_CLAMP_PAGE`, v16) | numerically free (3.05e-05) but +34 % at batch 64 and +27 % at batch 1 | rejected on speed; it is the price of a capture, and the routing table says the capture should not go to this backend |
+| the routing table extended to 32768 keys | 14 classes, **0** to the MMA backend, the worst case of the production class -23.65 % | the tensor-core backend does not clear the 5 % gate anywhere over the full KV range |
 
 ## 5.1 What is left
 
