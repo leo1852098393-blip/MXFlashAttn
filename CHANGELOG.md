@@ -1321,10 +1321,19 @@ win, and it is an architecture question and not a kernel question.  The
 batches above one gain nothing from it.  Against the 28 % that the attention
 operator is of a decode step, five points of the operator are about 1.4 % of
 the end to end, which is the size of the win that the table already has.
-of the win, and it is an architecture question and not a kernel question.
 The request profile of the deployment is a product property: with a clamped
 profile the class b2/gq4 becomes a class on the MMA backend at +8.88 % with
 no new measurement.
+
+**The device is gone, the measurements are not.**  The C500 instance was
+destroyed for want of a renewal, and the local inventory was taken before the
+fact was known: the whole working directory of the ceiling session came back
+as `artifacts/c500_snapshot_20261128/` (2964 files, 2.68 GB, 227 binaries,
+573 result documents), and the sha256 of the five champion binaries matches the
+records of the remote byte for byte.  The only binary that did not come back is
+`mxmmadecv17_v7b8.so`, built on the remote after the snapshot was taken; its
+source and its recipe are local, so a new instance rebuilds it.  The campaign of
+the next section had never been run, so no measurement was lost with it.
 
 `scripts/run_ceiling_campaign.sh` now runs the batched sweep with the number
 of splits that was never probed, the sweep with the counts above sixty four,
