@@ -1989,6 +1989,78 @@ taken 3.24 of it.  These two numbers come from the older session and are not
 yet repeated on the new instance; the trace that would replace them is the
 first thing the next instance has to run.
 
+### 4.16 The trace of a real decode step, and the price of the split combine
+
+The floor run of the earlier session said that a decode step of this model is
+mostly the forward of the weights, but it was a run of another instance and it
+did not say what the attention is made of.  The trace of the two arms of the
+campaign says it exactly, kernel by kernel.
+
+**The trace.**  `scripts/trace_e2e_worker.py` runs the engine of the campaign
+with the multiprocessing of the engine off, so the profiler of the framework
+sees the worker, and it profiles the cached pass, which is the part of the
+request that is only decode.  The Chrome trace of the device kernels of the
+vendor arm and of our arm are `trace_vendor.json` and `trace_mma_graph.json`,
+and `scripts/analyze_trace.py` reads them.  Both runs carry 2268 calls of the
+kernels of a layer, which is 63 decode steps times 36 layers.
+
+**The floor, on this instance.**  The null attention run, where the attention
+returns zeros and the rest of the model runs as it is, reads 125.745 tok/s,
+so the forward of the weights is 7952.6 us of a token.  The run of the
+earlier instance read 125.275 tok/s and 7982 us, so the two instances agree
+to half a percent and the floor is a property of the model, not of the card.
+
+**What the attention of a layer is made of.**
+
+| per layer per step | the vendor | ours |
+| --- | --- | --- |
+| the kernel that reads the KV | `flash_fwd_splitkv_kernel` 39.49 us | `mma_decode_kernel` 40.55 us |
+| the kernel that joins the splits | `flash_fwd_splitkv_combine_kernel` 21.23 us | `mma_combine_v7_kernel` 7.80 us |
+| the whole attention | 60.72 us | 48.35 us |
+
+**The gain of the campaign is the combine.**  Our kernel that reads the KV is
+1.06 us *slower* than the vendor's, and the whole of the 12.37 us we save per
+layer comes from a combine kernel that is 2.7 times cheaper than the vendor's.
+The vendor's combine moves about a megabyte and should take 0.7 us at the
+bandwidth of the machine; it takes 21.23 us, which is thirty times the roof,
+and it is pure overhead that costs the vendor 764 us of every token, 7.8
+percent of the step.
+
+**The read rate is the next prize, and it is not ours yet.**  The KV of one
+layer at 8192 tokens is 33.4 MB, so the vendor reads it at 1331 GB/s and we
+read it at 1123 GB/s.  The bandwidth of the machine as a function of the
+number of CTAs is the curve of the cost model, and 1150 GB/s is what 512 CTAs
+can do: our grid is the batch times the KV heads times the splits, so at one
+request and 64 splits it is 512 CTAs.  The vendor has more CTAs at the same
+KV length, and that is the whole difference.
+
+**But more splits do not pay.**  The sweep of the ns256 table says why: at
+8192 tokens the 64 split arm is 76.54 us, the 128 split arm is 81.92 us and
+the 256 split arm is 97.79 us, while the vendor is 83.20 us.  More splits buy
+more CTAs and a faster read, and they pay for it in a combine that grows with
+the number of splits.  The trace says the same thing: the read of our kernel
+did not get faster when the split count doubled, the combine ate it.
+
+**The ceiling of the attention, two ways.**
+
+* The floor and the roofline: the step is 7952.6 us of model forward and
+  1997 us of attention, and the KV of the 36 layers is 1.203 GB, which is
+  747 us at the 1611 GB/s of the machine.  A step of 8700 us is 114.9 tok/s,
+  which is **+14.4 percent over the vendor and +10.8 percent over the table
+  of the campaign**.
+* The trace: the attention of the vendor is 60.72 us per layer and the
+  roofline of the same layer is 20.8 us, so the attention can still give
+  1437 us of a token, which is the same 14 percent.
+
+**What the fixed cost of the sweep really was.**  The cost model puts the
+fixed cost of our arm at 45.37 us per layer and the bandwidth at 1123 GB/s.
+The trace says the whole kernel takes 40.55 us, of which the read is 29.8 us,
+so the real cost of a call is about 10.7 us and the other 35 us of the sweep
+was the harness: the graph replay and the flush of the L2 that every sweep
+pay.  The model was never wrong about the ranking of the arms, but its fixed
+cost was about four times the truth, and a ceiling that is priced against it
+would have been priced against a number that is not there.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |

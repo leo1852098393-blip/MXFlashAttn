@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "c500_e2e_trace",
+  "mode": "vendor",
+  "model": "/mnt/moark-models/Qwen3-4B",
+  "prompt_tokens": 8128,
+  "max_model_len": 8192,
+  "max_tokens": 64,
+  "graphs": true,
+  "capture_sizes": "1,2,4",
+  "cached_pass_latency_s": 1.006964461877942,
+  "cached_pass_tokens_per_second": 63.55735720865756,
+  "tokens_match": true,
+  "trace": "/root/mxfa_ceiling_20261126/artifacts/campaign/trace_vendor.json",
+  "dispatch_by_path": {
+    "vendor_direct": 216,
+    "vendor_prefill_or_blocked": 72
+  },
+  "dispatch_by_selection": {
+    "null": 288
+  },
+  "dispatch_kv_splits": {}
+}

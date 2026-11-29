@@ -1515,6 +1515,32 @@ Evidence: `docs/results/route_table_session12.json`,
 - **实例已关机**：`jiajia-mxc500-0005`（模力方舟按量计费）已在控制台关机，磁盘保留
   36 小时，本地证据全部取回。
 
+### Ceiling session fifteen (2026-11-30): the trace of a decode step, and the price of the split combine
+
+- **追踪打通了**：新增 `scripts/trace_e2e_worker.py`（引擎单进程 + torch.profiler，
+  追真实 vLLM 解码步的设备 kernel），`scripts/analyze_trace.py` 改成**设备 kernel 与
+  主机事件分开统计**（原来把 `mcEventSynchronize` 算进去，占比 89% 是噪音）并给出
+  每调用 µs。两臂各 2268 次调用 = 63 步 × 36 层。
+- **每层每步的注意力拆开了**：
+  - 厂商：`flash_fwd_splitkv` **39.49 µs** + `flash_fwd_splitkv_combine` **21.23 µs** = **60.72 µs**
+  - 我们：`mma_decode_kernel` **40.55 µs** + `mma_combine_v7` **7.80 µs** = **48.35 µs**
+  - **我们省下的 12.37 µs 全部来自归并 kernel（快 2.7 倍）；主 kernel 其实比厂商慢 1.06 µs。**
+- **厂商的归并 kernel 是纯开销**：搬约 1 MB 却要 21.23 µs（roofline 只要 0.7 µs），
+  每 token 烧掉 764 µs = **解码步的 7.8%**。
+- **地板在新实例复现**：空注意力 125.745 tok/s → **7952.6 µs/token**（旧实例 7982 µs，
+  一致）。于是解码步 = 7953 µs 权重前向 + 1997 µs 注意力（**20.1%**）。
+- **天花板两个独立算法一致**：地板 + roofline（1.203 GB/token ÷ 1611 GB/s = 747 µs）
+  → 步长 8700 µs = 114.9 tok/s = **比厂商 +14.4%、比我们现在的表 +10.8%**；
+  追踪法（60.72 µs/层 vs roofline 20.8 µs/层）也是 +14%。
+- **sweep 的"固定成本 45 µs/层"是假的**：追踪说我们整个 kernel 只要 40.55 µs，
+  其中读 KV 29.8 µs → **真实每次调用成本约 10.7 µs**，另外 35 µs 是 harness
+  （图回放 + 刷 L2）。模型对臂的排序没错，但固定成本虚高约 4 倍。
+- **下一块天花板**：我们的读 KV 速率 1123 GB/s **低于厂商的 1331 GB/s**——因为我们的
+  grid 是 batch×kv_heads×splits，batch 1 / 64 splits 只有 512 CTA（该规模机器上限
+  1150 GB/s）；厂商在同样 KV 下 CTA 更多。**但加 splits 不划算**：8192 上 s64 76.54、
+  s128 81.92、s256 97.79 µs（厂商 83.20）——读快的那部分被涨得更快的归并吃掉。
+  所以真正的杠杆是**把归并融掉**（单 kernel / 融合 split），这样才敢用更多 CTA。
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results
