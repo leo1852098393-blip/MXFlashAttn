@@ -1541,6 +1541,44 @@ Evidence: `docs/results/route_table_session12.json`,
   s128 81.92、s256 97.79 µs（厂商 83.20）——读快的那部分被涨得更快的归并吃掉。
   所以真正的杠杆是**把归并融掉**（单 kernel / 融合 split），这样才敢用更多 CTA。
 
+### Ceiling session sixteen and seventeen (2026-11-30): the count was chosen on four values, and the output was copied for nothing
+
+- **split 数是在四值网格上选的**。老扫描只看 8/16/32/64，但 grid = batch×kv_heads×splits，
+  b1/8 heads/64 splits = 512 CTA，在 104 SM 上是 4.9 CTA/SM，**不是整数波**；
+  落在整数波上的 count 不必是 2 的幂。session23 全扫 v17 build：**13 个 KV 长度
+  （128…32768）× 2 个 group 数 × 25 个 count（8…256）**，v16 build 作对照，
+  **质量闸门 1e-3：384 个臂 0 失败**。
+- **gq4 在每个 KV 长度上都赢**，最优 count 随 KV 增长（128→s8、4096→s52、
+  **8192→s88**、32768→s92）；KV8192 对厂商 **-12.65%**（旧表 s64 只有 -6.87%）。
+  **gq8 也全长度赢**（8192 最优 s52，-14.24%）→ **gq8 整类从 vendor 翻成 MMA**。
+- **三张新表**（`docs/results/graph_profile_session23{,_long,_served}.json`）：
+  混合画像 → s52，长上下文画像 → s88，单一工作负载 → s88。**一个 count 是与部署
+  画像绑定的妥协**，不是全局最优。
+- **追踪挖出每层每步一次的 8 KB output 拷贝**：`Memcpy DtoD 8192 bytes = 11.84 µs`，
+  2267 次 = 26.8 ms = 设备忙时的 4.5%。8 KB 的带宽时间只要 5 ns，**成本全在这次
+  小拷贝的固定开销（约 10 µs）**。原因是 kernel 写自己的 buffer 再拷回调用方。
+  → **kernel 现在直接写调用方的 output buffer**（`MXFA_MMA_DIRECT_OUT`，默认开；
+  地址不匹配时仍回退拷贝）。厂商 FA2 无 `out=` 接口，**厂商那份拷贝消不掉，比较仍公平**。
+- **端到端（3 臂 × 3 轮，平衡轮换）**：vendor 100.20 tok/s；旧表 s64 **+7.03%**；
+  新表 s88 **+8.55%**。上一轮（旧代码）vendor 100.246 → s64 +3.790%、
+  s52 +4.860%。**厂商臂两轮只差 0.05%（仪器噪声）**，所以 **+3.79% → +7.03% 就是
+  那份拷贝（+3.24 个点）**，s88 再 +1.52 个点。
+- **s88 在位追踪**：decode **35.58 µs** + 归并 **8.16 µs** = **43.74 µs/层**（旧代码
+  40.55+7.80+11.84 = 60.19 µs，**-27.3%**）；全程 DtoD 拷贝 2304 次/27.5 ms →
+  **36 次/0.71 ms**；设备 kernel 总时长 662 ms → **563 ms**。
+- **天花板口径修正**：roofline +14.4% **被证伪**——我们读 KV 35.58 µs vs 厂商 39.49 µs，
+  **同一堵墙**；session25 证明**页散列不是原因**（顺序 71.7 µs vs 散列 71.9 µs，
+  厂商两轮却差 7% = 仪器噪声）。所以注意力天花板 ≈ **+11%**，当前 **+8.55%**，
+  剩下的基本就是归并（占我们每层注意力的 18.7%）。
+- **归并的新发现（session26 在跑）**：trace 里归并 kernel 名为
+  `mma_combine_v8_kernel<0, 8, 128>`——**那个 0 代表走了运行时循环**：v8 merge 只为
+  2 的幂实例化静态模板，而细扫出的最优 count 是 **52/88/92，一个都不是 2 的幂**，
+  **表选出来的 count 恰好落进归并最慢的路径**。新增 `csrc_native/mma_combine_v9.cpp`
+  （不改冻结源）：① 每个 count 都有静态模板；② **按 head 维分块**，grid 从 32 变成
+  32×DIM_BLOCKS（"对 splits 求和"不耦合维度），数值与 v8 逐位一致。
+  session26 用 d1（= v8 + 静态模板，控制组）/ d2 / d4 / w16 五个臂同轮交织对比，
+  **把"模板"和"按维分块"两项分开归因**。
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results

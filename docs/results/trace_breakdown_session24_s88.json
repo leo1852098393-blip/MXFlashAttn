@@ -1,0 +1,626 @@
+{
+  "schema_version": 1,
+  "kind": "c500_trace_breakdown",
+  "events": 50033,
+  "span_ms": 634.802529296875,
+  "kernels": [
+    {
+      "name": "PyTorch Profiler (0)",
+      "total_ms": 634.803,
+      "calls": 1,
+      "share_pct": 100.0
+    },
+    {
+      "name": "mcEventSynchronize",
+      "total_ms": 557.598,
+      "calls": 129,
+      "share_pct": 87.838
+    },
+    {
+      "name": "void b16gemvt_kernel<128, 8, 8, 4, int, float, __half, __half>(int, int, float, long long, __half const*, long long, int, long long, __half const*, long long, long long, float, long long, __half*, long long, long long, int)",
+      "total_ms": 184.608,
+      "calls": 2332,
+      "share_pct": 29.081
+    },
+    {
+      "name": "void b16gemvt_wave_kernel<64, 8, 4, int, float, __half, __half>(int, int, float, long long, __half const*, long long, int, long long, __half const*, long long, long long, float, long long, __half*, long long, long long, int)",
+      "total_ms": 81.98,
+      "calls": 2268,
+      "share_pct": 12.914
+    },
+    {
+      "name": "void mma_decode_kernel<128, 4, 5, 1>(unsigned short const*, unsigned short const*, unsigned short const*, unsigned short*, int const*, int const*, float*, float*, int, int, int, int, int, int, int, float)",
+      "total_ms": 80.852,
+      "calls": 2268,
+      "share_pct": 12.737
+    },
+    {
+      "name": "void b16gemvt_kernel<64, 8, 8, 8, int, float, __half, __half>(int, int, float, long long, __half const*, long long, int, long long, __half const*, long long, long long, float, long long, __half*, long long, long long, int)",
+      "total_ms": 55.092,
+      "calls": 2268,
+      "share_pct": 8.679
+    },
+    {
+      "name": "void b16gemvt_wave_kernel<512, 4, 4, int, float, __half, __half>(int, int, float, long long, __half const*, long long, int, long long, __half const*, long long, long long, float, long long, __half*, long long, long long, int)",
+      "total_ms": 42.944,
+      "calls": 2268,
+      "share_pct": 6.765
+    },
+    {
+      "name": "void mma_combine_v8_kernel<0, 8, 128>(float const*, float const*, unsigned short*, int, int, int, int, int)",
+      "total_ms": 18.473,
+      "calls": 2268,
+      "share_pct": 2.91
+    },
+    {
+      "name": "triton_red_fused__to_copy_add_mean_mul_pow_rsqrt_0",
+      "total_ms": 14.587,
+      "calls": 2340,
+      "share_pct": 2.298
+    },
+    {
+      "name": "triton_red_fused__to_copy_add_mean_mul_pow_rsqrt_2",
+      "total_ms": 13.994,
+      "calls": 2340,
+      "share_pct": 2.204
+    },
+    {
+      "name": "triton_poi_fused_add_mul_sub_5",
+      "total_ms": 12.411,
+      "calls": 2275,
+      "share_pct": 1.955
+    },
+    {
+      "name": "triton_poi_fused_add_mul_sub_6",
+      "total_ms": 12.21,
+      "calls": 2275,
+      "share_pct": 1.923
+    },
+    {
+      "name": "vllm::unified_attention_with_output",
+      "total_ms": 11.479,
+      "calls": 36,
+      "share_pct": 1.808
+    },
+    {
+      "name": "void vllm::reshape_and_cache_flash_kernel<unsigned short, unsigned short, (vllm::Fp8KVCacheDataType)0>(unsigned short const*, unsigned short const*, unsigned short*, unsigned short*, long const*, long, long, long, long, long, int, int, int, float const*, float const*)",
+      "total_ms": 10.814,
+      "calls": 2304,
+      "share_pct": 1.703
+    },
+    {
+      "name": "aten::copy_",
+      "total_ms": 9.551,
+      "calls": 996,
+      "share_pct": 1.505
+    },
+    {
+      "name": "triton_poi_fused_mul_silu_1",
+      "total_ms": 8.772,
+      "calls": 2340,
+      "share_pct": 1.382
+    },
+    {
+      "name": "aten::mm",
+      "total_ms": 8.485,
+      "calls": 208,
+      "share_pct": 1.337
+    },
+    {
+      "name": "mcLaunchKernel",
+      "total_ms": 8.043,
+      "calls": 911,
+      "share_pct": 1.267
+    },
+    {
+      "name": "triton_red_fused__to_copy_mean_pow_3",
+      "total_ms": 7.338,
+      "calls": 2275,
+      "share_pct": 1.156
+    },
+    {
+      "name": "triton_red_fused__to_copy_mean_pow_4",
+      "total_ms": 7.182,
+      "calls": 2275,
+      "share_pct": 1.131
+    },
+    {
+      "name": "aten::to",
+      "total_ms": 7.146,
+      "calls": 704,
+      "share_pct": 1.126
+    },
+    {
+      "name": "aten::_to_copy",
+      "total_ms": 6.651,
+      "calls": 448,
+      "share_pct": 1.048
+    },
+    {
+      "name": "aten::slice",
+      "total_ms": 4.422,
+      "calls": 2127,
+      "share_pct": 0.697
+    },
+    {
+      "name": "mcGraphLaunch",
+      "total_ms": 3.805,
+      "calls": 63,
+      "share_pct": 0.599
+    },
+    {
+      "name": "aten::index",
+      "total_ms": 3.789,
+      "calls": 64,
+      "share_pct": 0.597
+    },
+    {
+      "name": "void flash_fwd_splitkv_kernel<Flash_fwd_kernel_traits<128, 16, 16, 1, true, true, mctlass::half_t, 128, Flash_kernel_traits<128, 16, 16, 1, mctlass::half_t> >, true, false, false, false, true, false, true, false, true, (Arch)1000>(mcFlashAttn::Flash_fwd_params, int, int)",
+      "total_ms": 3.201,
+      "calls": 36,
+      "share_pct": 0.504
+    },
+    {
+      "name": "aten::cumsum",
+      "total_ms": 3.18,
+      "calls": 64,
+      "share_pct": 0.501
+    },
+    {
+      "name": "mcblas__Mck_hgemm_tn_128x64x256_2m1n8k_256t_fp16_fp16_fp32_sb_0_0",
+      "total_ms": 3.084,
+      "calls": 36,
+      "share_pct": 0.486
+    },
+    {
+      "name": "mcModuleLaunchKernel",
+      "total_ms": 3.029,
+      "calls": 397,
+      "share_pct": 0.477
+    },
+    {
+      "name": "aten::argmax",
+      "total_ms": 2.973,
+      "calls": 64,
+      "share_pct": 0.468
+    },
+    {
+      "name": "aten::linear",
+      "total_ms": 2.788,
+      "calls": 64,
+      "share_pct": 0.439
+    },
+    {
+      "name": "aten::matmul",
+      "total_ms": 2.236,
+      "calls": 64,
+      "share_pct": 0.352
+    },
+    {
+      "name": "vllm::unified_kv_cache_update",
+      "total_ms": 2.232,
+      "calls": 36,
+      "share_pct": 0.352
+    },
+    {
+      "name": "mcMemcpyAsync",
+      "total_ms": 2.129,
+      "calls": 485,
+      "share_pct": 0.335
+    },
+    {
+      "name": "aten::empty_strided",
+      "total_ms": 2.027,
+      "calls": 484,
+      "share_pct": 0.319
+    },
+    {
+      "name": "aten::sub",
+      "total_ms": 1.868,
+      "calls": 128,
+      "share_pct": 0.294
+    },
+    {
+      "name": "Memcpy HtoD (Pinned -> Device)",
+      "total_ms": 1.554,
+      "calls": 385,
+      "share_pct": 0.245
+    },
+    {
+      "name": "aten::eq",
+      "total_ms": 1.514,
+      "calls": 192,
+      "share_pct": 0.238
+    },
+    {
+      "name": "mcblas__Mck_hgemm_tn_128x64x256_2m1n8k_256t_fp16_fp16_fp32_sb_0_2",
+      "total_ms": 1.456,
+      "calls": 36,
+      "share_pct": 0.229
+    },
+    {
+      "name": "aten::as_strided",
+      "total_ms": 1.384,
+      "calls": 2846,
+      "share_pct": 0.218
+    },
+    {
+      "name": "aten::fill_",
+      "total_ms": 1.312,
+      "calls": 192,
+      "share_pct": 0.207
+    },
+    {
+      "name": "mcblas__Mck_hgemm_tn_64x32x256_2m1n8k_256t_fp16_fp16_fp32_sb_0_0",
+      "total_ms": 1.171,
+      "calls": 36,
+      "share_pct": 0.184
+    },
+    {
+      "name": "mcblas__Mck_hgemm_tn_64x32x256_4m1n8k_256t_fp16_fp16_fp32_sb_0_0",
+      "total_ms": 1.138,
+      "calls": 36,
+      "share_pct": 0.179
+    },
+    {
+      "name": "aten::zero_",
+      "total_ms": 1.086,
+      "calls": 64,
+      "share_pct": 0.171
+    },
+    {
+      "name": "std::enable_if<((std::is_same<thrust::pair<float, long>, thrust::pair<float, long> >::value||std::is_same<thrust::pair<float, long>, thrust::pair<long, long> >::value)||std::is_same<thrust::pair<float, long>, thrust::pair<float, long> >::value)&&(!std::is_same<thrust::pair<float, long>, thrust::pair<long, long> >::value), void>::type at::native::InputPerOutputContinuousReduceKernel<float, long, thrust::pair<float, long>, 4, false, false, at::native::ArgMaxOps<float>, at::native::reduce::OffsetCalculator<1, unsigned int, false>, at::native::reduce::OffsetCalculator<2, unsigned int, false> >(float const*, at::native::ArgMaxOps<float>, thrust::pair<float, long>, int, int, at::native::reduce::OffsetCalculator<1, unsigned int, false>, at::native::reduce::OffsetCalculator<2, unsigned int, false>, int, bool, char const*, char const*, void*, int*, void*, long, bool, bool)",
+      "total_ms": 1.023,
+      "calls": 64,
+      "share_pct": 0.161
+    },
+    {
+      "name": "aten::select",
+      "total_ms": 0.96,
+      "calls": 463,
+      "share_pct": 0.151
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel_copy_cast_no_align<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, unsigned long, float, c10::Half, 4>(long, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, char*, char*)",
+      "total_ms": 0.784,
+      "calls": 64,
+      "share_pct": 0.123
+    },
+    {
+      "name": "aten::empty",
+      "total_ms": 0.778,
+      "calls": 144,
+      "share_pct": 0.123
+    },
+    {
+      "name": "Memcpy DtoD (Device -> Device)",
+      "total_ms": 0.705,
+      "calls": 36,
+      "share_pct": 0.111
+    },
+    {
+      "name": "mcEventRecordWithFlags",
+      "total_ms": 0.693,
+      "calls": 128,
+      "share_pct": 0.109
+    },
+    {
+      "name": "mcPointerGetAttribute",
+      "total_ms": 0.577,
+      "calls": 1083,
+      "share_pct": 0.091
+    },
+    {
+      "name": "_C_cache_ops::reshape_and_cache_flash",
+      "total_ms": 0.529,
+      "calls": 36,
+      "share_pct": 0.083
+    },
+    {
+      "name": "aten::unbind",
+      "total_ms": 0.514,
+      "calls": 72,
+      "share_pct": 0.081
+    },
+    {
+      "name": "triton_red_fused__to_copy_add_embedding_mean_mul_pow_rsqrt_0",
+      "total_ms": 0.503,
+      "calls": 65,
+      "share_pct": 0.079
+    },
+    {
+      "name": "aten::all",
+      "total_ms": 0.487,
+      "calls": 64,
+      "share_pct": 0.077
+    },
+    {
+      "name": "void flash_fwd_splitkv_combine_kernel<Flash_fwd_kernel_traits<128, 16, 16, 1, true, true, mctlass::half_t, 128, Flash_kernel_traits<128, 16, 16, 1, mctlass::half_t> >, 8, 5, true, false>(mcFlashAttn::Flash_fwd_params)",
+      "total_ms": 0.47,
+      "calls": 36,
+      "share_pct": 0.074
+    },
+    {
+      "name": "aten::mul",
+      "total_ms": 0.468,
+      "calls": 64,
+      "share_pct": 0.074
+    },
+    {
+      "name": "aten::view",
+      "total_ms": 0.461,
+      "calls": 400,
+      "share_pct": 0.073
+    },
+    {
+      "name": "void mcblas::DevDstElementwiseAdd<__half, float, float, 0>(__half*, __half const*, float const*, unsigned int, int, int, int, int, int, long long, long long, long long, long long, float, mcblasFillMode_t, bool)",
+      "total_ms": 0.414,
+      "calls": 36,
+      "share_pct": 0.065
+    },
+    {
+      "name": "aten::reshape",
+      "total_ms": 0.387,
+      "calls": 208,
+      "share_pct": 0.061
+    },
+    {
+      "name": "void at_cuda_detail::cub::DeviceScanKernel<at_cuda_detail::cub::DeviceScanPolicy<int>::Policy600, int const*, int*, at_cuda_detail::cub::ScanTileState<int, true>, std::plus<int>, at_cuda_detail::cub::NullType, int>(int const*, int*, at_cuda_detail::cub::ScanTileState<int, true>, int, std::plus<int>, at_cuda_detail::cub::NullType, int)",
+      "total_ms": 0.372,
+      "calls": 64,
+      "share_pct": 0.059
+    },
+    {
+      "name": "triton_poi_fused_add_mul_sub_4",
+      "total_ms": 0.37,
+      "calls": 65,
+      "share_pct": 0.058
+    },
+    {
+      "name": "void at::native::index_elementwise_kernel_1_1<128, 4, at::native::index_kernel_impl_maca<at::native::OpaqueType<2> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, bool)::{lambda(char*, char*, long)#1}, unsigned int, unsigned int>(int, char*, char*, long, long, char*, unsigned int, unsigned int, unsigned int, unsigned int, at::native::index_kernel_impl_maca<at::native::OpaqueType<2> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, bool)::{lambda(char*, char*, long)#1})",
+      "total_ms": 0.37,
+      "calls": 64,
+      "share_pct": 0.058
+    },
+    {
+      "name": "mcEventRecord",
+      "total_ms": 0.364,
+      "calls": 129,
+      "share_pct": 0.057
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, at::detail::Array<char*, 2>, 4, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1>)",
+      "total_ms": 0.35,
+      "calls": 64,
+      "share_pct": 0.055
+    },
+    {
+      "name": "aten::flatten",
+      "total_ms": 0.349,
+      "calls": 64,
+      "share_pct": 0.055
+    },
+    {
+      "name": "triton_poi_fused_add_mul_sub_3",
+      "total_ms": 0.349,
+      "calls": 65,
+      "share_pct": 0.055
+    },
+    {
+      "name": "aten::t",
+      "total_ms": 0.324,
+      "calls": 64,
+      "share_pct": 0.051
+    },
+    {
+      "name": "aten::empty_like",
+      "total_ms": 0.323,
+      "calls": 36,
+      "share_pct": 0.051
+    },
+    {
+      "name": "Pregraph bytecode",
+      "total_ms": 0.274,
+      "calls": 1,
+      "share_pct": 0.043
+    },
+    {
+      "name": "AOTDispatcher Runtime Wrapper Prologue",
+      "total_ms": 0.261,
+      "calls": 37,
+      "share_pct": 0.041
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}, at::detail::Array<char*, 2>, 4, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1>)",
+      "total_ms": 0.254,
+      "calls": 64,
+      "share_pct": 0.04
+    },
+    {
+      "name": "mcStreamWaitEvent",
+      "total_ms": 0.239,
+      "calls": 64,
+      "share_pct": 0.038
+    },
+    {
+      "name": "triton_red_fused__to_copy_mean_pow_1",
+      "total_ms": 0.232,
+      "calls": 65,
+      "share_pct": 0.037
+    },
+    {
+      "name": "aten::__or__",
+      "total_ms": 0.228,
+      "calls": 64,
+      "share_pct": 0.036
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}, at::detail::Array<char*, 2> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#3}::operator()() const::{lambda(int)#1}, at::detail::Array<char*, 2>)",
+      "total_ms": 0.217,
+      "calls": 63,
+      "share_pct": 0.034
+    },
+    {
+      "name": "triton_red_fused__to_copy_mean_pow_2",
+      "total_ms": 0.211,
+      "calls": 65,
+      "share_pct": 0.033
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel<at::native::CUDAFunctorOnSelf_add<int>, std::array<char*, 2ul>, 4, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithoutCast, at::native::memory::StoreWithoutCast>(int, at::native::CUDAFunctorOnSelf_add<int>, std::array<char*, 2ul>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithoutCast, at::native::memory::StoreWithoutCast)",
+      "total_ms": 0.204,
+      "calls": 64,
+      "share_pct": 0.032
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, at::detail::Array<char*, 1> >(int, at::native::FillFunctor<int>, at::detail::Array<char*, 1>)",
+      "total_ms": 0.201,
+      "calls": 64,
+      "share_pct": 0.032
+    },
+    {
+      "name": "aten::item",
+      "total_ms": 0.197,
+      "calls": 192,
+      "share_pct": 0.031
+    },
+    {
+      "name": "aten::index_select",
+      "total_ms": 0.189,
+      "calls": 64,
+      "share_pct": 0.03
+    },
+    {
+      "name": "aten::transpose",
+      "total_ms": 0.183,
+      "calls": 64,
+      "share_pct": 0.029
+    },
+    {
+      "name": "mcDeviceGetAttribute",
+      "total_ms": 0.181,
+      "calls": 64,
+      "share_pct": 0.029
+    },
+    {
+      "name": "at::native::semaphores_reset_impl(int*, int)",
+      "total_ms": 0.18,
+      "calls": 64,
+      "share_pct": 0.028
+    },
+    {
+      "name": "void at_cuda_detail::cub::DeviceScanInitKernel<at_cuda_detail::cub::ScanTileState<int, true> >(at_cuda_detail::cub::ScanTileState<int, true>, int)",
+      "total_ms": 0.178,
+      "calls": 64,
+      "share_pct": 0.028
+    },
+    {
+      "name": "aten::view_as",
+      "total_ms": 0.158,
+      "calls": 64,
+      "share_pct": 0.025
+    },
+    {
+      "name": "aten::is_nonzero",
+      "total_ms": 0.151,
+      "calls": 128,
+      "share_pct": 0.024
+    },
+    {
+      "name": "aten::bitwise_or",
+      "total_ms": 0.147,
+      "calls": 64,
+      "share_pct": 0.023
+    },
+    {
+      "name": "mcModuleGetFunction",
+      "total_ms": 0.142,
+      "calls": 144,
+      "share_pct": 0.022
+    },
+    {
+      "name": "Memcpy DtoH (Device -> Pinned)",
+      "total_ms": 0.138,
+      "calls": 64,
+      "share_pct": 0.022
+    },
+    {
+      "name": "mcCtxGetCurrent",
+      "total_ms": 0.119,
+      "calls": 208,
+      "share_pct": 0.019
+    },
+    {
+      "name": "mcEventQuery",
+      "total_ms": 0.119,
+      "calls": 125,
+      "share_pct": 0.019
+    },
+    {
+      "name": "mcStreamIsCapturing",
+      "total_ms": 0.101,
+      "calls": 255,
+      "share_pct": 0.016
+    },
+    {
+      "name": "aten::unsqueeze",
+      "total_ms": 0.096,
+      "calls": 64,
+      "share_pct": 0.015
+    },
+    {
+      "name": "aten::reshape_as",
+      "total_ms": 0.093,
+      "calls": 36,
+      "share_pct": 0.015
+    },
+    {
+      "name": "mcOccupancyMaxActiveBlocksPerMultiprocessor",
+      "total_ms": 0.087,
+      "calls": 64,
+      "share_pct": 0.014
+    },
+    {
+      "name": "aten::alias",
+      "total_ms": 0.082,
+      "calls": 64,
+      "share_pct": 0.013
+    },
+    {
+      "name": "mcPeekAtLastError",
+      "total_ms": 0.079,
+      "calls": 256,
+      "share_pct": 0.012
+    },
+    {
+      "name": "mcGetDeviceProperties",
+      "total_ms": 0.076,
+      "calls": 108,
+      "share_pct": 0.012
+    },
+    {
+      "name": "aten::_local_scalar_dense",
+      "total_ms": 0.061,
+      "calls": 192,
+      "share_pct": 0.01
+    },
+    {
+      "name": "mcDevicePrimaryCtxGetState",
+      "total_ms": 0.034,
+      "calls": 63,
+      "share_pct": 0.005
+    },
+    {
+      "name": "aten::lift_fresh",
+      "total_ms": 0.027,
+      "calls": 64,
+      "share_pct": 0.004
+    },
+    {
+      "name": "mcDeviceSynchronize",
+      "total_ms": 0.004,
+      "calls": 1,
+      "share_pct": 0.001
+    }
+  ]
+}

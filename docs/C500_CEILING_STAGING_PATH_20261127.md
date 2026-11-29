@@ -2061,6 +2061,125 @@ pay.  The model was never wrong about the ranking of the arms, but its fixed
 cost was about four times the truth, and a ceiling that is priced against it
 would have been priced against a number that is not there.
 
+### 4.17 The count was chosen on four values, and the output was copied for nothing
+
+**The split count of the table was chosen on a grid of four.**  The sweep that
+built the table of the campaign looked at 8, 16, 32 and 64 splits.  The grid of
+the decode is the batch times the KV heads times the splits, so at one request
+and eight KV heads 64 splits is 512 CTAs on a card with 104 SMs: 4.9 CTAs per
+SM, which is not a whole number of waves.  A count that lands on a whole number
+of waves need not be a power of two, and the sweep never looked.  Section 4.16
+had already seen the shape of the prize: at 8192 tokens the 88 split arm beats
+the 64 split arm by 3.5 points of the operator.
+
+**The fine sweep.**  The v17 build was swept over 25 counts (8 to 256) at 13 KV
+lengths (128 to 32768) for two group counts, and the v16 build was swept over
+the 13 counts it can serve, as the control.  The two builds share the decode
+kernel and differ in the merge, so every count they share has to give the same
+answer.  They do: the difference between the two runs of an arm tracks the run
+to run drift of the vendor baseline, which moved by -4.35 % to +4.24 % between
+the two runs, and the drift moves the arms with it.  **No arm of the 384 fails
+the quality gate of 1e-3**, so the counts that win are also the counts that
+are right.
+
+**What the count wins at.**  The table of the campaign is for one group count,
+the other one is here because it was measured in the same run.
+
+| KV tokens | 128 | 512 | 1024 | 1536 | 2048 | 3072 | 4096 | 6144 | 8192 | 12288 | 16384 | 24576 | 32768 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| the best count | 8 | 40 | 32 | 48 | 48 | 56 | 52 | 80 | 88 | 88 | 88 | 92 | 92 |
+| against the vendor | +6.4 % | +9.4 % | +17.3 % | +22.6 % | +13.7 % | +17.4 % | +15.6 % | +13.6 % | +12.7 % | +10.9 % | +7.1 % | +8.4 % | +6.8 % |
+
+**The count that wins grows with the context.**  It is 8 at 128 tokens and 92 at
+32768, and at the context of the campaign it is 88, which beats the 64 of the
+published table by 5.2 points of the operator.  The table takes one count for a
+class, so the count of a table is a compromise, and the compromise depends on
+the request the deployment serves: a table that keeps the five profiles of the
+campaign takes 52, a table that drops the short request takes 88, and a table
+of the served request alone takes 88.
+
+**The tables.**  Three tables came out of the sweep, and the class of the second
+group count moves from the vendor to the tensor-core backend, which the
+published table could not do: at 8192 tokens the best count of that class wins
+by 14.2 % against the vendor, and the published table routed it to the vendor
+because its best count was 0.5 % slower.
+
+**The copy that the output did not need.**  The trace of section 4.16 has one
+more thing in it that the breakdown of the kernels did not show: between the
+merge of a layer and the first kernel of the next layer there is a device to
+device copy of eight kilobytes.  It is there once per layer per step, 2267
+times in the run of the trace, it takes 11.84 us, and it is 4.5 % of the device
+time of the whole step.  Eight kilobytes at the bandwidth of the machine is
+five nanoseconds, so the cost is not the copy but the launch of it: a copy that
+small has a fixed cost of about ten microseconds on this card, which is a fifth
+of the time the attention itself takes.
+
+The copy exists because the kernel wrote into a buffer of its own and the
+result was copied into the buffer of the caller.  The kernel can write into the
+buffer of the caller directly, and it does now.  The vendor attention cannot
+avoid its copy: the interface of the vendor kernel returns a new tensor, so the
+comparison stays fair.
+
+**What the copy was worth.**  The end to end run of the round before the copy
+was removed and the round after it, three arms and three rounds each, the arms
+in a rotated order so that every arm sits in every position once:
+
+| arm | the round before | the round after | against the vendor of its round |
+| --- | --- | --- | --- |
+| the vendor | 100.25 tok/s | 100.20 tok/s | - |
+| 64 splits | +3.79 % | +7.03 % | +7.03 % |
+| 88 splits (the new table) | - | +8.55 % | +8.55 % |
+
+The vendor arm is the same code in both rounds, and it moved by 0.05 %, which
+is the run to run spread of the instrument.  The 64 split arm moved by 3.2
+points, and that difference is the copy: it was 11.84 us per layer per step of
+device time that no longer exists.  The new table is worth another 1.5 points
+on top of it.
+
+**The trace at the new operating point.**  The same trace, at 88 splits and
+with the copy gone:
+
+| | before (64 splits) | after (88 splits) |
+| --- | --- | --- |
+| the decode kernel | 40.55 us | **35.58 us** |
+| the split merge | 7.80 us | 8.16 us |
+| the copy of the output | 11.84 us | **0** |
+| the attention of one layer | 60.19 us | **43.74 us** (-27.3 %) |
+| the device to device copies of the run | 2304 (27.5 ms) | **36 (0.71 ms)** |
+| the device time of the run | 662 ms | **563 ms** |
+
+The 36 copies that are left are one per step and are not ours.  The merge is
+now the second largest thing we own: 8.16 us against 35.58 us of decode, 18.7 %
+of the attention of a layer.
+
+**The merge of the long context ran the loop of the runtime.**  The trace names
+the kernel that did the merge: `mma_combine_v8_kernel<0, 8, 128>`.  The zero is
+the split count of the template, and a zero means the runtime loop.  The merge
+of v8 has a template for every power of two - 1, 2, 4, 8, 16, 32, 64, 128,
+256 - and every other count falls back to the loop that reads the splits one
+at a time.  The counts that win at a long context are 52, 88 and 92, and none
+of them is a power of two, so **the count that the fine sweep found was
+paying for the slow path of the merge**.  The merge of v9 has a template for
+every count of the sweep and splits the dimensions of a group over more CTAs,
+which is the other half of the story: the merge of v8 gives one CTA to one
+group, and a group is one (batch, KV head, query head), so the grid of the
+merge is 32 CTAs on a card with 104 SMs.
+
+**The ceiling of the attention, corrected.**  Section 4.16 put the ceiling at
++14.4 % of the end to end, and that number was the memory roof of the KV
+cache.  It is not the binding constraint, and the trace says why: our kernel
+that reads the KV takes 35.58 us and the vendor's takes 39.49 us, so both of
+them stand against the same wall.  The wall is not the scatter of the pages of
+the KV cache: the sweep with the pages in order instead of scattered gives
+71.7 us against 71.9 us for the scattered one, so the pages make no difference
+to our kernel, and the vendor arm of the same two sweeps moved by 7 % between
+them, which is the run to run noise of the instrument.
+
+So the ceiling of the attention is not the memory roof but the wall the vendor
+stands against, and the prizes that are left in it are the merge and the
+copy.  The copy is gone.  The merge is not: it is a fifth of the attention of
+a layer, it runs the loop of the runtime at the counts that win, and it can
+only use 32 of the 104 SMs of the card.
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
