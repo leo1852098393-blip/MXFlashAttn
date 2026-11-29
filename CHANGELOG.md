@@ -1402,6 +1402,81 @@ Evidence: `docs/results/decode_cost_model.json`,
 `docs/results/decode_traffic_model.json`, `docs/results/static_ledger_v8.json`,
 `docs/HANDOVER_20261128.md`.
 
+### Ceiling session thirteen (2026-11-30): the end to end run, and the arm the table named
+
+**The laws hold on the new die.**  A new C500 instance was rented, the three
+laws were re-measured on it and they came back to within 0.1 percent: the
+bandwidth probe reads 1611.2, 1437.4 and 1517.5 GB/s against the 1611.4,
+1436.4 and 1516.2 GB/s of the card before the restart.  The question of more
+than 64 splits is answered by measurement: over the shapes of the served
+request 64 splits wins everywhere, and neither 128 nor 256 splits ever wins.
+
+**The end to end run of the first campaign lost by 1.6 percent, and the
+sweep says why.**  At the KV length of the served request (8192 tokens) the
+32 split arm of the champion is 5.31 percent slower than the vendor and the
+64 split arm is 6.87 percent faster.  The table named 32 splits because the
+lifetime rule scored the arms over request profiles that stop at a KV length
+of 5120, and the profile of the request that was actually served was not
+among them.
+
+**The comparison was biased by design as well.**  The campaign ran the
+vendor first in every round, and the vendor was 3.5 percent slower on its
+first run than on the two that followed it.  `scripts/run_e2e_ab.py` now
+rotates the arms, so that with three arms and three rounds every arm sits
+in every position exactly once.
+
+**The balanced comparison wins every round with the right arm.**  The
+vendor measures 100.345, 102.408 and 100.525 tok/s; the table with 32
+splits measures 100.000, 100.005 and 99.726; the table with 64 splits
+measures 103.814, 104.061 and 103.368.  The 64 split table is +3.45, +1.61
+and +2.83 percent over the vendor of the same round and +2.63 percent over
+the mean of the vendor, and the 32 split table loses every round.  One
+number in the table, and it is the number the sweep measured.
+
+**A routing table is a claim about a KV range.**  The number of splits is
+baked into a captured graph, and the graph serves any KV length up to the
+extent it was captured at.  The builder now publishes the range over which
+the chosen arm is not slower than the vendor (`max_kv_len`), and the capture
+refuses a graph that can serve past the range of the table
+(`graph_profile_kv_extent_beyond_the_table`) and falls back to the vendor.
+On the device, at a context of 8192 tokens, the 32 split table is refused
+because its range ends at 6144 and the 64 split table is served because its
+range ends at 12288; the dispatch log of the refused arm has no
+`mma_split_decode` event in it at all.
+
+**The model had to be fixed to say any of this.**  The fit of the fixed
+cost is a quadratic in the number of splits, and past the point where it
+turns over it predicts a negative time: the model published -2672 us and a
+gain of 3841 percent at 256 splits, and a class ceiling of +441 percent
+where the measurement says a loss of between 7 and 14 percent.  The model
+now says which number of splits it is allowed to talk about, and every
+caller goes through that range.
+
+**Two more defects of the same kind.**  The campaign's model step lost the
+profiles of the served request, so the class trajectories were empty and
+the KV segmented table was never computed.  And two sweeps of the same
+shape replaced each other instead of merging their arms, so the 64 splits
+of the champion were never seen next to the 128 and 256 splits of the new
+build.
+
+**What the reproducibility comparison says.**  Over the 234 arms of the
+same shapes on the two cards the drift has a median of -0.53 percent.  Our
+own 208 arms drift by a median of -0.52 percent and at most +0.43 percent;
+the 26 arms of the vendor drift by a median of -0.81 percent and at most
++12.43 percent, and six of them drift by more than 2 percent.  The
+uncertainty of the comparison against the vendor is mostly the uncertainty
+of the vendor.
+
+Evidence: `docs/results/route_table_session12.json`,
+`docs/results/route_table_batched_session12.json`,
+`docs/results/route_table_ns256_session12.json`,
+`docs/results/route_table_repro_session12.json`,
+`docs/results/decode_cost_model_session12.json`,
+`docs/results/graph_profile_session12.json`,
+`docs/results/graph_profile_session12_s32.json`,
+`docs/results/graph_profile_session12_s64.json`,
+`docs/results/session12_vendor_*.json`, `docs/results/session12_table_*.json`.
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results

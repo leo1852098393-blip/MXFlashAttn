@@ -1,0 +1,714 @@
+{
+  "schema_version": 1,
+  "kind": "c500_graph_routing",
+  "device": [
+    "MetaX C500"
+  ],
+  "candidate_so_sha256": [],
+  "builds": {
+    "v3": {
+      "file": "mxmmadecv16_nw1.so",
+      "sha256": "5acd0a97f37f63b6d3aead2b5427ec5e54daee2e0b9afc80cf76dcbe0f9a1f63",
+      "recipe": null
+    },
+    "v7b8": {
+      "file": "mxmmadecv16_v7b8.so",
+      "sha256": "660426a0c85f1dde23e3b836d770213ae13a53f12f0ff9f83108f7a951c50e0e",
+      "recipe": null
+    },
+    "g256": {
+      "file": "mxmmadecv16_v7b8g256.so",
+      "sha256": "60e857b3416d8e05d406667138b026d2213ad7816723c07598ffdfa0ab75d8e0",
+      "recipe": null
+    }
+  },
+  "sources": [
+    {
+      "path": "docs\\results\\route_table_session12.json",
+      "cases": 26,
+      "manifest_sha256": null
+    },
+    {
+      "path": "docs\\results\\route_table_batched_session12.json",
+      "cases": 32,
+      "manifest_sha256": null
+    }
+  ],
+  "gating": {
+    "minimum_improvement_pct": 5.0,
+    "error_gate": 0.001,
+    "max_kv_len": 12288,
+    "min_kv_len": null,
+    "mode": "lifetime",
+    "request_profiles": [
+      {
+        "prompt_len": 512,
+        "generate_tokens": 256
+      },
+      {
+        "prompt_len": 1024,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 2048,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 4096,
+        "generate_tokens": 1024
+      },
+      {
+        "prompt_len": 8128,
+        "generate_tokens": 64
+      }
+    ],
+    "rule": "a class is routed to the MMA backend only when the chosen split count and build win by the gate over the whole served request, so the baked graph decision cannot fall out of the gate while the KV length grows"
+  },
+  "classes": [
+    {
+      "batch": 1,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 64,
+      "build": "v7b8",
+      "worst_case_improvement_pct": 4.2944,
+      "median_improvement_pct": 6.2977,
+      "lifetime_improvement_pct": 6.2977,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": 6.2977,
+          "worst_step_improvement_pct": 4.2944
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 15.2576,
+          "worst_step_improvement_pct": 11.4834
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 12.3451,
+          "worst_step_improvement_pct": 11.2598
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 12.5326,
+          "worst_step_improvement_pct": 11.5993
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 6.917,
+          "worst_step_improvement_pct": 6.875
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": [
+        512,
+        12288
+      ],
+      "max_kv_len": 12288,
+      "improvement_by_kv_len": {
+        "128": -5.2941,
+        "512": 4.2781,
+        "1024": 11.4679,
+        "1536": 18.6722,
+        "2048": 11.2554,
+        "3072": 15.2091,
+        "4096": 13.5036,
+        "6144": 9.8305,
+        "8192": 6.875,
+        "12288": 1.6621
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 1,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 64,
+      "build": "v7b8",
+      "worst_case_improvement_pct": -0.5093,
+      "median_improvement_pct": 1.9175,
+      "lifetime_improvement_pct": 1.9175,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": 1.9175,
+          "worst_step_improvement_pct": -0.5093
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 13.2855,
+          "worst_step_improvement_pct": 8.2402
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 10.1674,
+          "worst_step_improvement_pct": 9.4048
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 10.8647,
+          "worst_step_improvement_pct": 9.8616
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 6.444,
+          "worst_step_improvement_pct": 6.422
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": [
+        1024,
+        12288
+      ],
+      "max_kv_len": 12288,
+      "improvement_by_kv_len": {
+        "128": -11.9048,
+        "512": -0.5291,
+        "1024": 8.2192,
+        "1536": 17.7419,
+        "2048": 9.4017,
+        "3072": 12.2137,
+        "4096": 11.9134,
+        "6144": 7.9734,
+        "8192": 6.422,
+        "12288": 12.2596
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 16,
+      "build": "v3",
+      "worst_case_improvement_pct": -9.9664,
+      "median_improvement_pct": -9.961,
+      "lifetime_improvement_pct": -9.961,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -7.3063,
+          "worst_step_improvement_pct": -7.3155
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -7.3456,
+          "worst_step_improvement_pct": -7.3575
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -7.6258,
+          "worst_step_improvement_pct": -7.8471
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -9.0225,
+          "worst_step_improvement_pct": -9.2137
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -9.961,
+          "worst_step_improvement_pct": -9.9664
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -13.7566,
+        "512": -7.2961,
+        "2048": -7.377,
+        "8192": -9.9664
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 16,
+      "build": "v3",
+      "worst_case_improvement_pct": -14.8278,
+      "median_improvement_pct": -14.4964,
+      "lifetime_improvement_pct": -14.4964,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -14.4964,
+          "worst_step_improvement_pct": -14.8278
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -13.2005,
+          "worst_step_improvement_pct": -13.656
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -12.035,
+          "worst_step_improvement_pct": -12.1616
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -11.322,
+          "worst_step_improvement_pct": -11.4353
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.8435,
+          "worst_step_improvement_pct": -10.8463
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -20.5263,
+        "512": -14.8305,
+        "2048": -12.1622,
+        "8192": -10.8407
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 16,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 8,
+      "build": "v3",
+      "worst_case_improvement_pct": -10.388,
+      "median_improvement_pct": -10.3867,
+      "lifetime_improvement_pct": -10.3867,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -5.9968,
+          "worst_step_improvement_pct": -6.5464
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -8.172,
+          "worst_step_improvement_pct": -8.75
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -9.7162,
+          "worst_step_improvement_pct": -9.7904
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -10.1445,
+          "worst_step_improvement_pct": -10.1965
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.3867,
+          "worst_step_improvement_pct": -10.388
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -8.9109,
+        "512": -5.3571,
+        "2048": -9.6296,
+        "8192": -10.388
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 16,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 8,
+      "build": "v3",
+      "worst_case_improvement_pct": -14.1819,
+      "median_improvement_pct": -13.8894,
+      "lifetime_improvement_pct": -13.8894,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -13.8894,
+          "worst_step_improvement_pct": -14.1819
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -12.891,
+          "worst_step_improvement_pct": -13.218
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -12.1022,
+          "worst_step_improvement_pct": -12.2258
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -11.4853,
+          "worst_step_improvement_pct": -11.5753
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -11.1338,
+          "worst_step_improvement_pct": -11.1357
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -17.9612,
+        "512": -14.1844,
+        "2048": -12.2263,
+        "8192": -11.1318
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 32,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "g256",
+      "worst_case_improvement_pct": -11.3991,
+      "median_improvement_pct": -11.2994,
+      "lifetime_improvement_pct": -11.2994,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -10.5554,
+          "worst_step_improvement_pct": -10.7076
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -11.1024,
+          "worst_step_improvement_pct": -11.2259
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -11.2994,
+          "worst_step_improvement_pct": -11.3991
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -10.8508,
+          "worst_step_improvement_pct": -10.9116
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.6268,
+          "worst_step_improvement_pct": -10.628
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -6.383,
+        "512": -10.3641,
+        "2048": -11.3995,
+        "8192": -10.6256
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 32,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "v3",
+      "worst_case_improvement_pct": -12.032,
+      "median_improvement_pct": -12.0215,
+      "lifetime_improvement_pct": -12.0215,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -12.0215,
+          "worst_step_improvement_pct": -12.032
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -11.9906,
+          "worst_step_improvement_pct": -12.0
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -11.8484,
+          "worst_step_improvement_pct": -11.9729
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -11.2819,
+          "worst_step_improvement_pct": -11.3592
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.9952,
+          "worst_step_improvement_pct": -10.9967
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -10.6122,
+        "512": -12.0321,
+        "2048": -11.9734,
+        "8192": -10.9937
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 64,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "v3",
+      "worst_case_improvement_pct": -7.9917,
+      "median_improvement_pct": -7.0754,
+      "lifetime_improvement_pct": -7.0754,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -7.0754,
+          "worst_step_improvement_pct": -7.9917
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -4.7277,
+          "worst_step_improvement_pct": -5.3903
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -3.3135,
+          "worst_step_improvement_pct": -3.6079
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -2.0452,
+          "worst_step_improvement_pct": -2.2118
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -1.4446,
+          "worst_step_improvement_pct": -1.4477
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -10.473,
+        "512": -8.0,
+        "2048": -3.6092,
+        "8192": -1.4416
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 64,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "g256",
+      "worst_case_improvement_pct": -10.9656,
+      "median_improvement_pct": -9.6333,
+      "lifetime_improvement_pct": -9.6333,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": -9.6333,
+          "worst_step_improvement_pct": -10.9656
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -6.1363,
+          "worst_step_improvement_pct": -7.1357
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -4.0279,
+          "worst_step_improvement_pct": -4.4252
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -2.2967,
+          "worst_step_improvement_pct": -2.5259
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -1.4656,
+          "worst_step_improvement_pct": -1.4699
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -14.9533,
+        "512": -10.9777,
+        "2048": -4.4269,
+        "8192": -1.4613
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    }
+  ],
+  "summary": {
+    "classes": 10,
+    "routed_to_mma": 1,
+    "routed_to_vendor": 9
+  }
+}

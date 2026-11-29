@@ -1777,6 +1777,131 @@ adaptive build is that object.
 * The rebuilds of the three objects that carry a measurement, and the digests
   of all four, are on the record in `docs/results/build_sha256.txt`.
 
+### 4.14 The end to end run, and the arm the table named
+
+The first campaign on the new instance (`session12`) reproduced the three
+laws on the new die and then lost the end to end run by 1.6 percent.  The
+loss was not noise and it was not the kernel: the table named the wrong arm
+for the request that was served.  Finding that is worth more than the
+number, because it says exactly what a routing table has to carry.
+
+**The laws hold on the new die.**  The bandwidth probe of the first step
+read 1611.2, 1437.4 and 1517.5 GB/s against the 1611.4, 1436.4 and 1516.2
+GB/s of the card before the restart: the same die, to within 0.1 percent,
+so the three laws carry over without a new calibration.
+
+**The question of more than 64 splits is answered.**  The sweep over 64,
+128 and 256 splits ran the new merge (v17) over the shapes of the served
+request, and 64 splits won everywhere: the best arm of every shape is
+`mma_s64_v17b8`, and neither 128 nor 256 splits ever won.  The gain of the
+64 split arm over the vendor is +8.00 percent at 8192 tokens of a group
+ratio of 4 and +7.29 percent at a group ratio of 8, and the vendor wins
+from 24576 tokens on.  The adaptive build enters the batched sweep as a
+third arm for the first time, and it does not change the answer.
+
+**The new route table.**  Ten classes, two of them on our backend: one
+request with a group ratio of 4 and one with a group ratio of 8, both with
+32 splits of the champion.  The cost model of the vendor is reproduced on
+the new sweep with an R2 of 0.99952, a fixed cost of 53.53 us and a
+bandwidth of 1487 GB/s, against the 53.08 us and 1488 GB/s of the old
+sweep, and the bandwidth as a function of the number of CTAs is the same
+curve.
+
+**The end to end run of the first campaign lost.**  Three rounds of the
+vendor against the table, at the request of 8128 prompt tokens and 64
+generated ones, so the KV length of the decode runs from 8129 to 8192:
+
+| round | vendor tok/s | table tok/s | gain |
+| --- | --- | --- | --- |
+| 1 | 98.860 | 99.679 | +0.83 % |
+| 2 | 102.368 | 99.634 | -2.67 % |
+| 3 | 102.243 | 99.407 | -2.77 % |
+
+The table was slower in two rounds of three.  The sweep says why, and the
+sweep is right: at 8192 tokens the 32 split arm of the champion is 5.31
+percent *slower* than the vendor, and the 64 split arm is 6.87 percent
+faster.  The table named 32 splits because the lifetime rule scored the
+arms over the request profiles of the campaign, and those profiles stop at
+a KV length of 5120, where 32 splits really is the better arm.  The
+profile of the request that was actually served was not among them.
+
+**The design of the comparison was wrong as well.**  The campaign ran the
+vendor first in every round, and the vendor was 3.5 percent slower on its
+first run than on the two that followed it, while the table was stable to
+0.3 percent.  A design that always puts one arm in the first position
+cannot tell a real difference from the position.
+
+**The balanced comparison.**  `scripts/run_e2e_ab.py` rotates the arms: with
+three arms and three rounds every arm sits in every position exactly once.
+The three arms are the vendor, the table of the first campaign (32 splits)
+and the table of the workload (64 splits, built with the profile of the
+request that is served and with the KV range of the deployment):
+
+| arm | round 1 | round 2 | round 3 | mean | spread |
+| --- | --- | --- | --- | --- | --- |
+| vendor | 100.345 | 102.408 | 100.525 | 101.093 | 2.06 % |
+| table, 32 splits | 100.000 | 100.005 | 99.726 | 99.910 | 0.28 % |
+| table, 64 splits | 103.814 | 104.061 | 103.368 | 103.748 | 0.67 % |
+
+The 64 split table wins every round: +3.45, +1.61 and +2.83 percent over
+the vendor of the same round, and +2.63 percent over the mean of the
+vendor.  The 32 split table loses every round.  The whole difference
+between the two tables is one number in the table, and it is the number the
+sweep measured.
+
+**What a table has to carry.**  The number of splits is baked into a
+captured graph, and the graph serves any KV length up to the extent it was
+captured at, so a routing table is a claim about a KV range and not only a
+claim about a shape.  The builder now publishes the range over which the
+chosen arm is not slower than the vendor (`max_kv_len`), and the capture
+refuses a graph that can serve past the range of the table
+(`graph_profile_kv_extent_beyond_the_table`) and falls back to the vendor.
+The extent of a capture is the width of its block table times the page
+size, which is the maximum context of the engine: 16384 tokens at the
+context of the first campaign, 8192 at the context of the third.
+
+At a context of 8192 tokens the 32 split table is refused - its range ends
+at 6144 - and the 64 split table is served, because its range ends at
+12288.  The dispatch log of the refused arm has no `mma_split_decode` event
+in it at all, which is the gate proving itself on the device.
+
+**The model had to be fixed to say any of this.**  The fit of the fixed
+cost is a quadratic in the number of splits, and past the point where it
+turns over it predicts a cost that shrinks as the number of splits grows:
+the model extrapolated to 256 splits and published a time of -2672 us and a
+gain of 3841 percent, and the class ceiling of that model was a gain of
+441 percent where the measurement says a loss of between 7 and 14 percent.
+The model now says which number of splits it is allowed to talk about - the
+range over which the fit still grows and stays positive - and every caller
+goes through that range.
+
+Two defects of the same kind were found in the same week.  The campaign's
+model step lost the profiles of the served request, so the class
+trajectories were empty and the KV segmented table was never computed.  And
+two sweeps of the same shape replaced each other instead of merging their
+arms, so the 64 splits of the champion were never seen next to the 128 and
+256 splits of the new build - which is the comparison that the campaign of
+the first instance was about.
+
+**What the reproducibility comparison says.**  The two sweeps of the same
+shapes, on the old card and on the new one, drift by a median of -0.53
+percent over 234 arms.  Our own 208 arms drift by a median of -0.52 percent
+and at most +0.43 percent.  The 26 arms of the vendor drift by a median of
+-0.81 percent and at most +12.43 percent, and six of them drift by more
+than 2 percent.  The uncertainty of the comparison against the vendor is
+mostly the uncertainty of the vendor.
+
+Evidence: `docs/results/route_table_session12.json`,
+`docs/results/route_table_batched_session12.json`,
+`docs/results/route_table_ns256_session12.json`,
+`docs/results/route_table_repro_session12.json`,
+`docs/results/decode_cost_model_session12.json`,
+`docs/results/graph_profile_session12.json`,
+`docs/results/graph_profile_session12_s32.json`,
+`docs/results/graph_profile_session12_s64.json`,
+`docs/results/session12_vendor_*.json`,
+`docs/results/session12_table_*.json`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
