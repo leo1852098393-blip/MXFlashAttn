@@ -2069,8 +2069,11 @@ the decode is the batch times the KV heads times the splits, so at one request
 and eight KV heads 64 splits is 512 CTAs on a card with 104 SMs: 4.9 CTAs per
 SM, which is not a whole number of waves.  A count that lands on a whole number
 of waves need not be a power of two, and the sweep never looked.  Section 4.16
-had already seen the shape of the prize: at 8192 tokens the 88 split arm beats
-the 64 split arm by 3.5 points of the operator.
+had already seen the shape of the prize: at 8192 tokens the 64 split arm was
+76.54 us against 83.20 us for the vendor, and every count above 64 was worse,
+because the read got faster and the combine ate it.  A count that is not a
+power of two was not in that sweep at all, and the fine sweep below finds one
+that beats the 64 by 5.2 points of the operator.
 
 **The fine sweep.**  The v17 build was swept over 25 counts (8 to 256) at 13 KV
 lengths (128 to 32768) for two group counts, and the v16 build was swept over
@@ -2127,7 +2130,8 @@ in a rotated order so that every arm sits in every position once:
 | arm | the round before | the round after | against the vendor of its round |
 | --- | --- | --- | --- |
 | the vendor | 100.25 tok/s | 100.20 tok/s | - |
-| 64 splits | +3.79 % | +7.03 % | +7.03 % |
+| 64 splits (the published table) | +3.79 % | +7.03 % | +7.03 % |
+| the mixed table, 52 splits | +4.86 % | - | - |
 | 88 splits (the new table) | - | +8.55 % | +8.55 % |
 
 The vendor arm is the same code in both rounds, and it moved by 0.05 %, which
@@ -2180,6 +2184,116 @@ stands against, and the prizes that are left in it are the merge and the
 copy.  The copy is gone.  The merge is not: it is a fifth of the attention of
 a layer, it runs the loop of the runtime at the counts that win, and it can
 only use 32 of the 104 SMs of the card.
+
+**The merge of v9: both of the routes are closed by measurement.**  Five arms in
+one sweep, interleaved, over four cases and five counts: the merge of v17
+against the merge of v9 with one CTA per group, with two, with four, and with
+sixteen warps.  Every arm passes the quality gate (2e-05 to 3e-05 against the
+vendor, and the gate is 1e-3), so the merge of v9 is right; it is not faster.
+
+| arm | 88 splits, gq 4, 8192 tokens | against the merge of v17 |
+| --- | --- | --- |
+| v8, one CTA per group | 0.0724 ms | - |
+| v9, one CTA per group, and a template for every count | 0.0722 ms | **-0.35 %** |
+| v9, two CTAs per group | 0.0737 ms | +1.77 % |
+| v9, four CTAs per group | 0.0794 ms | +9.54 % |
+| v9, one CTA per group, sixteen warps | 0.0753 ms | +3.89 % |
+
+The first row of that table is the answer.  Giving the merge a template for
+every count that the table uses changes nothing, so **the count was not what
+the merge was paying for**: the split count of the table running the runtime
+loop of the merge is a true observation and it does not cost anything.  The
+second and the third rows are the other way round: **the merge is not bound by
+the number of groups**, because giving a group more CTAs costs more than it
+saves - the dimensions of a head are then read in narrower pieces, and every
+CTA repeats the reduction.
+
+So the merge of v9 is not a faster merge, and section 4.2 was right: **the
+merge is a launch cost and not an arithmetic cost**.  The arithmetic of the
+merge is already free; what is left of it is the price of launching a kernel
+that moves a megabyte.  The two ways to take that price away are to fuse the
+merge into the decode, which was measured in v15 and rejected because the
+merge loses its parallelism, and to overlap the merge with something else,
+which has nothing to run next to it: the merge of a layer is followed by the
+projection that consumes its result.
+
+
+**The warp count of the decode, at the counts of the table.**  Section 4.8.4
+says that the warp count is part of the routing decision: one warp per CTA is
+the right choice in the serving regime and two warps per CTA is the right
+choice in the single request regime.  The regime of the campaign is the single
+request one, so the build of the table was the one with one warp - and that
+was worth measuring again at the counts of the fine sweep, which are counts
+that no earlier measurement had used.  Three builds, one sweep, eight counts,
+four cases:
+
+| build | its best count | 8192 tokens, gq 4 | against the vendor |
+| --- | --- | --- | --- |
+| one warp per CTA (the champion) | 88 | 0.0719 ms | **-13.3 %** |
+| two warps per CTA | 24 | 0.0778 ms | -6.2 % |
+| four warps per CTA | 24 | 0.0919 ms | +10.8 % |
+
+Two warps per CTA is much better than one warp per CTA *at the same count*:
+0.0804 ms against 0.1042 ms at 22 splits, because a CTA of two warps covers
+the same keys with half the CTAs and the wave is filled with the same number
+of warps.  It does not reach the champion, and the reason is the shared
+memory: a CTA of two warps needs twice as much of it, the card has 64 KiB of
+it per AP, and the wave therefore holds six warps per AP instead of seven.
+The four warp build does not fill the wave at all.
+
+So the decode is at its configuration: one warp per CTA, and the count that
+the fine sweep found.
+
+
+### 4.18 The eighth CTA per AP, and the count that comes with it
+
+**The count and the layout are the same question.**  The grid of the decode is
+the batch times the KV heads times the count, and at one request with eight KV
+heads the count is also the number of waves.  The champion keeps seven CTAs per
+AP alive, so one wave is 728 CTAs and the count that fills it is 88.  The
+counts around it fall off a cliff: 104 counts is 832 CTAs, which needs a
+second wave of 104 CTAs on 104 SMs, and the arm at 104 is the worst arm of the
+whole sweep (0.0822 ms against 0.0724 ms at 88).
+
+**The eighth CTA per AP.**  The champion keeps seven CTAs per AP alive because
+the shared stride of 128 puts four lanes on every bank of the K fragment read.
+The swizzled layout stores the element (row, col) at the column
+`col ^ (8 * (row & 15))`: the permutation only touches the bits above the two
+that a four-half group needs, so the 16-byte staging stores and the narrow
+fragment reads stay aligned, and the sixteen rows of the K read land on
+sixteen different banks.  The build is the champion with one switch changed
+(`MXFA_SWIZZLE=1`), the frozen source is not touched, and the shared memory of
+a CTA falls from 9216 bytes to 8192.
+
+In the serving regime that build was measured and rejected: the kernel is
+bandwidth bound there and the extra CTA is worth about one percent.  **The
+single request regime is not bandwidth bound**, and that is the regime of the
+campaign, so the build was measured again here, at the counts that fill the
+new wave:
+
+| case | the champion | the swizzled build | against the vendor |
+| --- | --- | --- | --- |
+| 8192 tokens, gq 4 | 88 counts, 0.0719 ms | **104 counts, 0.0701 ms** | -13.0 % -> **-15.2 %** |
+| 12288 tokens, gq 4 | 88 counts, 0.0840 ms | **96 counts, 0.0817 ms** | -9.9 % -> **-12.4 %** |
+| 8192 tokens, gq 8 | 52 counts, 0.0755 ms | **52 counts, 0.0737 ms** | -10.1 % -> **-12.2 %** |
+| 12288 tokens, gq 8 | 88 counts, 0.0876 ms | **88 counts, 0.0860 ms** | -8.1 % -> **-9.7 %** |
+
+**The cliff is gone.**  At 8192 tokens the swizzled build is 0.0714 ms at 52
+counts, 0.0712 ms at 88 and 0.0701 ms at 104, where the champion is 0.0727 ms
+at 52, 0.0719 ms at 88 and 0.0814 ms at 104 - the count of 104 is the worst
+arm of the whole sweep of the champion and the best arm of the swizzled build.
+The count of a table is a compromise between the lengths of a class, and a
+build whose best count is a plateau is a better building block for a table
+than a build with a single sharp count.
+
+**The warps and the layout cannot be had at the same time.**  A CTA of two
+warps needs twice the shared memory, so the swizzled build with two warps
+keeps three CTAs per AP alive and is 11 % slower than the champion at every
+count.  The card has 64 KiB of shared memory per AP and the decode needs 9216
+bytes of it per warp, which is the whole of the arithmetic of this section:
+the count of a wave is the product of the CTAs per AP and the count per CTA,
+and at one request the only free variable is the number of CTAs per AP.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -2214,6 +2328,11 @@ only use 32 of the 104 SMs of the card.
 | the output write of the one warp variant | 2048 of 4096 elements were never written | rejected: a CTA of one warp has 64 threads and the head dimension is 128 |
 | sixteen warps of a CTA in the cooperative merge (`MXFA_COMBINE_V7_WARPS=16`) | 0.0778 ms against 0.0765 ms for eight warps at the production shape | rejected: 1.7 % slower.  The warp count of the cooperative merge has an optimum at eight: below it the chain is too long, above it the cross warp reduction and the shared memory traffic cost more than the shorter chain saves |
 | the first sweep of the intermediate KV lengths | the vendor baseline of the 12288 key shape was 0.1075 ms against 0.0975 ms in the unified sweep | discarded: the grid was re-measured in one single run of fifteen rounds, and the table is built only from that run |
+| the merge with a template for every count of the table (mma_combine_v9.cpp, v18) | -0.35 % at 88 splits against the merge of v8, and +0.6 % at 12288 | rejected: the count was not what the merge was paying for |
+| the merge with the dimensions of a group split over more CTAs (mma_combine_v9.cpp, v18) | +1.8 % with two CTAs per group and +9.5 % with four, against the merge of v8 | rejected: the merge is not bound by the number of groups, and narrower reads cost more than the CTAs save |
+| the merge with sixteen warps (mma_combine_v9.cpp, v18) | +3.9 % against the merge of v8 at 88 splits | rejected, and it agrees with the record of the merge of v7 above |
+| two and four warps per CTA of the decode, at the counts of the fine sweep (mma_decode_kernel_v16.cpp with MXFA_NWARP, v18) | the best arm of the two warp build is -6.2 % against the vendor against -13.3 % for the champion, and the four warp build is +10.8 % | rejected: a CTA of two warps needs twice the shared memory and the card has 64 KiB of it per AP, so the wave holds six warps per AP instead of seven |
+| the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits |
 
 ## 5.1 What is left
 
