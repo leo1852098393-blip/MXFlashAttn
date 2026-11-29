@@ -1,0 +1,758 @@
+{
+  "schema_version": 1,
+  "kind": "mma_split_components_same_process",
+  "device": "MetaX C500",
+  "torch": "2.8.0+metax3.5.3.9",
+  "measurement": "same-process randomized interleaving of independent CUDA-event arms for decode/combine components, decode+combine total, and MetaX vendor",
+  "settings": {
+    "batches": [
+      1
+    ],
+    "seqlens": [
+      8192
+    ],
+    "gq": [
+      4
+    ],
+    "splits": [
+      32,
+      64
+    ],
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "warmup": 10,
+    "rounds": 30,
+    "correctness_repeats": 5,
+    "seed": 20261024,
+    "max_seconds": 1800,
+    "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/components_mxmmadecv17_w16.so.json",
+    "sos": {
+      "mxmmadecv17_w16": "/root/mxfa_ceiling_20261126/repo/csrc_native/mxmmadecv17_w16.so"
+    },
+    "candidate_manifest": null
+  },
+  "variants": [
+    "mxmmadecv17_w16"
+  ],
+  "candidate_manifest": null,
+  "benchmark_provenance": {
+    "benchmark_sha256": "597757e80c20564eb9ca88719dd33400c0ca425b28f246f61a604cd831d74cf8",
+    "current_tree_sources": {
+      "kernel_sha256": "b49d60ae5ea3c7951922bd7101dbeb6bec83924e99ec73b227c671b3b6c58f2c",
+      "binding_sha256": "4833541052d6486db92152bc510a22046cbc7cef97d7f906242ed7d4a1d5c393",
+      "build_script_sha256": "1bb95a3fef0d737d9828f6734658a34fbeb1fe307e72d8ad492e9694cc34f5ea"
+    },
+    "scope": "current benchmark tree only; frozen candidate source hashes are bound by candidate_manifest"
+  },
+  "variant_metadata": {
+    "mxmmadecv17_w16": {
+      "mma_so": "mxmmadecv17_w16.so",
+      "mma_variant": "nwarp16",
+      "mma_nwarp": "16",
+      "so_sha256": "fb0fe5b2388e9b667d2b1c40e5f5b0f6dc5dc21dbe130b4e394bc90debba44ea"
+    }
+  },
+  "cases": [
+    {
+      "gq": 4,
+      "batch": 1,
+      "seqlen": 8192,
+      "kv_heads": 8,
+      "q_heads": 32,
+      "head_dim": 128,
+      "page_size": 16,
+      "splits": 32,
+      "combine_launched": true,
+      "timing_method": "randomized_interleaved_independent_component_total_vendor_cuda_event_arms_same_stream",
+      "quality": {
+        "mxmmadecv17_w16": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.236601631011581e-06,
+          "max_abs_err_vs_vendor": 1.52587890625e-05,
+          "mean_abs_err_vs_vendor": 1.955777406692505e-06,
+          "all_finite": true
+        },
+        "vendor": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.1982600628689397e-06,
+          "max_abs_err_vs_vendor": 0.0,
+          "mean_abs_err_vs_vendor": 0.0,
+          "all_finite": true
+        }
+      },
+      "repeatability": {
+        "mxmmadecv17_w16": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        },
+        "vendor": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        }
+      },
+      "timing_us": {
+        "mxmmadecv17_w16": {
+          "decode_us": 91.64799749851227,
+          "combine_us": 22.784000262618065,
+          "total_us": 103.42399775981903
+        },
+        "vendor": {
+          "total_us": 86.40000224113464
+        }
+      },
+      "p95_us": {
+        "mxmmadecv17_w16": {
+          "decode_us": 94.46399658918381,
+          "combine_us": 24.320000782608986,
+          "total_us": 108.5439994931221
+        },
+        "vendor": {
+          "total_us": 89.08800035715103
+        }
+      },
+      "timing_samples_us": {
+        "mxmmadecv17_w16": {
+          "decode_us": [
+            92.67199784517288,
+            91.39200299978256,
+            94.46399658918381,
+            91.13600105047226,
+            91.39200299978256,
+            92.16000139713287,
+            93.6959981918335,
+            91.64799749851227,
+            91.39200299978256,
+            94.46399658918381,
+            92.67199784517288,
+            93.6959981918335,
+            91.39200299978256,
+            90.11200070381165,
+            93.18400174379349,
+            90.87999910116196,
+            91.64799749851227,
+            89.85599875450134,
+            89.59999680519104,
+            89.85599875450134,
+            93.18400174379349,
+            89.08800035715103,
+            91.90399944782257,
+            93.44000369310379,
+            92.92799979448318,
+            88.57599645853043,
+            91.39200299978256,
+            90.62399715185165,
+            93.6959981918335,
+            92.16000139713287
+          ],
+          "combine_us": [
+            23.296000435948372,
+            22.52800017595291,
+            22.016000002622604,
+            23.04000034928322,
+            23.80800060927868,
+            22.784000262618065,
+            22.272000089287758,
+            22.272000089287758,
+            24.320000782608986,
+            22.272000089287758,
+            23.04000034928322,
+            23.296000435948372,
+            23.296000435948372,
+            22.52800017595291,
+            22.272000089287758,
+            26.623999699950218,
+            23.552000522613525,
+            22.784000262618065,
+            22.272000089287758,
+            22.784000262618065,
+            23.552000522613525,
+            21.75999991595745,
+            23.296000435948372,
+            22.784000262618065,
+            22.272000089287758,
+            22.52800017595291,
+            23.552000522613525,
+            21.75999991595745,
+            22.52800017595291,
+            23.552000522613525
+          ],
+          "total_us": [
+            109.82400178909302,
+            108.5439994931221,
+            103.16800326108932,
+            102.39999741315842,
+            105.47199845314026,
+            100.60799866914749,
+            104.96000200510025,
+            103.93600165843964,
+            105.47199845314026,
+            102.14400291442871,
+            105.21599650382996,
+            102.39999741315842,
+            103.42399775981903,
+            104.70400005578995,
+            105.21599650382996,
+            101.88800096511841,
+            103.16800326108932,
+            105.47199845314026,
+            101.88800096511841,
+            101.88800096511841,
+            105.21599650382996,
+            102.39999741315842,
+            104.19200360774994,
+            100.09600222110748,
+            102.14400291442871,
+            102.14400291442871,
+            104.19200360774994,
+            103.42399775981903,
+            105.72800040245056,
+            100.60799866914749
+          ]
+        },
+        "vendor": {
+          "total_us": [
+            97.28000313043594,
+            89.08800035715103,
+            85.75999736785889,
+            64.51199948787689,
+            88.32000195980072,
+            87.55200356245041,
+            87.2960016131401,
+            86.5280032157898,
+            87.0399996638298,
+            87.2960016131401,
+            85.75999736785889,
+            86.5280032157898,
+            86.27200126647949,
+            85.50400286912918,
+            87.0399996638298,
+            87.55200356245041,
+            85.24800091981888,
+            86.01599931716919,
+            85.50400286912918,
+            87.2960016131401,
+            86.01599931716919,
+            85.50400286912918,
+            86.27200126647949,
+            84.73599702119827,
+            86.7839977145195,
+            87.0399996638298,
+            86.01599931716919,
+            83.96799862384796,
+            86.5280032157898,
+            85.24800091981888
+          ]
+        }
+      },
+      "timing_round_order": [
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ]
+      ]
+    },
+    {
+      "gq": 4,
+      "batch": 1,
+      "seqlen": 8192,
+      "kv_heads": 8,
+      "q_heads": 32,
+      "head_dim": 128,
+      "page_size": 16,
+      "splits": 64,
+      "combine_launched": true,
+      "timing_method": "randomized_interleaved_independent_component_total_vendor_cuda_event_arms_same_stream",
+      "quality": {
+        "mxmmadecv17_w16": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.1673513401765376e-06,
+          "max_abs_err_vs_vendor": 1.52587890625e-05,
+          "mean_abs_err_vs_vendor": 1.8295686459168792e-06,
+          "all_finite": true
+        },
+        "vendor": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.1982600628689397e-06,
+          "max_abs_err_vs_vendor": 0.0,
+          "mean_abs_err_vs_vendor": 0.0,
+          "all_finite": true
+        }
+      },
+      "repeatability": {
+        "mxmmadecv17_w16": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        },
+        "vendor": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        }
+      },
+      "timing_us": {
+        "mxmmadecv17_w16": {
+          "decode_us": 72.7040022611618,
+          "combine_us": 23.296000435948372,
+          "total_us": 85.37600189447403
+        },
+        "vendor": {
+          "total_us": 85.88799834251404
+        }
+      },
+      "p95_us": {
+        "mxmmadecv17_w16": {
+          "decode_us": 75.00799745321274,
+          "combine_us": 25.34399926662445,
+          "total_us": 91.39200299978256
+        },
+        "vendor": {
+          "total_us": 93.6959981918335
+        }
+      },
+      "timing_samples_us": {
+        "mxmmadecv17_w16": {
+          "decode_us": [
+            75.00799745321274,
+            73.72800260782242,
+            74.75200295448303,
+            72.4480003118515,
+            73.98399710655212,
+            71.9359964132309,
+            75.00799745321274,
+            73.98399710655212,
+            72.95999675989151,
+            75.26399940252304,
+            71.9359964132309,
+            72.4480003118515,
+            72.1919983625412,
+            73.98399710655212,
+            72.7040022611618,
+            73.47200065851212,
+            72.7040022611618,
+            72.1919983625412,
+            69.88800317049026,
+            71.42399996519089,
+            70.39999961853027,
+            70.14399766921997,
+            72.4480003118515,
+            72.95999675989151,
+            71.42399996519089,
+            71.68000191450119,
+            73.72800260782242,
+            72.7040022611618,
+            73.72800260782242,
+            72.1919983625412
+          ],
+          "combine_us": [
+            24.831999093294144,
+            23.296000435948372,
+            25.34399926662445,
+            23.296000435948372,
+            22.784000262618065,
+            22.52800017595291,
+            23.552000522613525,
+            23.80800060927868,
+            22.784000262618065,
+            24.320000782608986,
+            23.296000435948372,
+            22.784000262618065,
+            24.57600086927414,
+            23.80800060927868,
+            24.57600086927414,
+            22.272000089287758,
+            23.04000034928322,
+            23.04000034928322,
+            23.04000034928322,
+            23.80800060927868,
+            24.320000782608986,
+            22.784000262618065,
+            22.52800017595291,
+            26.367999613285065,
+            22.272000089287758,
+            23.552000522613525,
+            23.552000522613525,
+            22.52800017595291,
+            23.296000435948372,
+            22.52800017595291
+          ],
+          "total_us": [
+            94.97600048780441,
+            84.22400057315826,
+            91.39200299978256,
+            85.24800091981888,
+            85.24800091981888,
+            83.96799862384796,
+            85.24800091981888,
+            85.50400286912918,
+            89.34400230646133,
+            83.96799862384796,
+            86.7839977145195,
+            86.01599931716919,
+            84.48000252246857,
+            84.22400057315826,
+            84.48000252246857,
+            83.71199667453766,
+            86.7839977145195,
+            85.24800091981888,
+            89.34400230646133,
+            88.06400001049042,
+            86.01599931716919,
+            85.50400286912918,
+            81.66400343179703,
+            84.73599702119827,
+            84.73599702119827,
+            88.06400001049042,
+            85.24800091981888,
+            86.01599931716919,
+            86.5280032157898,
+            86.01599931716919
+          ]
+        },
+        "vendor": {
+          "total_us": [
+            96.00000083446503,
+            86.5280032157898,
+            87.80799806118011,
+            88.06400001049042,
+            86.5280032157898,
+            86.5280032157898,
+            85.75999736785889,
+            84.73599702119827,
+            84.73599702119827,
+            84.73599702119827,
+            85.50400286912918,
+            85.50400286912918,
+            86.7839977145195,
+            93.6959981918335,
+            86.27200126647949,
+            83.96799862384796,
+            84.73599702119827,
+            86.27200126647949,
+            86.01599931716919,
+            83.45600217580795,
+            86.01599931716919,
+            85.50400286912918,
+            85.75999736785889,
+            86.01599931716919,
+            84.48000252246857,
+            86.5280032157898,
+            86.7839977145195,
+            84.99199897050858,
+            84.73599702119827,
+            84.48000252246857
+          ]
+        }
+      },
+      "timing_round_order": [
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:total",
+          "mxmmadecv17_w16:components"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "vendor",
+          "mxmmadecv17_w16:total"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:components",
+          "mxmmadecv17_w16:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv17_w16:total",
+          "vendor",
+          "mxmmadecv17_w16:components"
+        ]
+      ]
+    }
+  ],
+  "status": "ok",
+  "started_unix": 1795987082.4974751,
+  "elapsed_seconds": 10.321334947831929,
+  "finished_unix": 1795987092.8191354
+}

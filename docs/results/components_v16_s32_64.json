@@ -1,0 +1,757 @@
+{
+  "schema_version": 1,
+  "kind": "mma_split_components_same_process",
+  "device": "MetaX C500",
+  "torch": "2.8.0+metax3.5.3.9",
+  "measurement": "same-process randomized interleaving of independent CUDA-event arms for decode/combine components, decode+combine total, and MetaX vendor",
+  "settings": {
+    "batches": [
+      1
+    ],
+    "seqlens": [
+      8192
+    ],
+    "gq": [
+      4
+    ],
+    "splits": [
+      32,
+      64
+    ],
+    "kv_heads": 8,
+    "head_dim": 128,
+    "page_size": 16,
+    "warmup": 10,
+    "rounds": 30,
+    "correctness_repeats": 5,
+    "seed": 20261024,
+    "max_seconds": 1800,
+    "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/components_v16_s32_64.json",
+    "sos": {
+      "mxmmadecv16_v7b8": "/root/mxfa_ceiling_20261126/repo/csrc_native/mxmmadecv16_v7b8.so"
+    },
+    "candidate_manifest": null
+  },
+  "variants": [
+    "mxmmadecv16_v7b8"
+  ],
+  "candidate_manifest": null,
+  "benchmark_provenance": {
+    "benchmark_sha256": "597757e80c20564eb9ca88719dd33400c0ca425b28f246f61a604cd831d74cf8",
+    "current_tree_sources": {
+      "kernel_sha256": "b49d60ae5ea3c7951922bd7101dbeb6bec83924e99ec73b227c671b3b6c58f2c",
+      "binding_sha256": "4833541052d6486db92152bc510a22046cbc7cef97d7f906242ed7d4a1d5c393",
+      "build_script_sha256": "1bb95a3fef0d737d9828f6734658a34fbeb1fe307e72d8ad492e9694cc34f5ea"
+    },
+    "scope": "current benchmark tree only; frozen candidate source hashes are bound by candidate_manifest"
+  },
+  "variant_metadata": {
+    "mxmmadecv16_v7b8": {
+      "mma_so": "mxmmadecv16_v7b8.so",
+      "mma_variant": "unknown",
+      "so_sha256": "660426a0c85f1dde23e3b836d770213ae13a53f12f0ff9f83108f7a951c50e0e"
+    }
+  },
+  "cases": [
+    {
+      "gq": 4,
+      "batch": 1,
+      "seqlen": 8192,
+      "kv_heads": 8,
+      "q_heads": 32,
+      "head_dim": 128,
+      "page_size": 16,
+      "splits": 32,
+      "combine_launched": true,
+      "timing_method": "randomized_interleaved_independent_component_total_vendor_cuda_event_arms_same_stream",
+      "quality": {
+        "mxmmadecv16_v7b8": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.236485215689754e-06,
+          "max_abs_err_vs_vendor": 1.52587890625e-05,
+          "mean_abs_err_vs_vendor": 1.955660991370678e-06,
+          "all_finite": true
+        },
+        "vendor": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.1982600628689397e-06,
+          "max_abs_err_vs_vendor": 0.0,
+          "mean_abs_err_vs_vendor": 0.0,
+          "all_finite": true
+        }
+      },
+      "repeatability": {
+        "mxmmadecv16_v7b8": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        },
+        "vendor": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        }
+      },
+      "timing_us": {
+        "mxmmadecv16_v7b8": {
+          "decode_us": 83.83999764919281,
+          "combine_us": 22.016000002622604,
+          "total_us": 93.9520001411438
+        },
+        "vendor": {
+          "total_us": 85.50400286912918
+        }
+      },
+      "p95_us": {
+        "mxmmadecv16_v7b8": {
+          "decode_us": 87.0399996638298,
+          "combine_us": 24.831999093294144,
+          "total_us": 97.79199957847595
+        },
+        "vendor": {
+          "total_us": 89.34400230646133
+        }
+      },
+      "timing_samples_us": {
+        "mxmmadecv16_v7b8": {
+          "decode_us": [
+            84.99199897050858,
+            84.22400057315826,
+            83.71199667453766,
+            83.45600217580795,
+            86.01599931716919,
+            85.75999736785889,
+            85.24800091981888,
+            81.91999793052673,
+            86.27200126647949,
+            83.96799862384796,
+            83.71199667453766,
+            83.20000022649765,
+            85.24800091981888,
+            82.94399827718735,
+            81.40800148248672,
+            82.43200182914734,
+            84.48000252246857,
+            82.94399827718735,
+            82.68799632787704,
+            83.20000022649765,
+            85.24800091981888,
+            82.68799632787704,
+            86.01599931716919,
+            82.68799632787704,
+            82.94399827718735,
+            82.68799632787704,
+            85.75999736785889,
+            90.87999910116196,
+            87.0399996638298,
+            84.48000252246857
+          ],
+          "combine_us": [
+            20.99199965596199,
+            21.75999991595745,
+            22.016000002622604,
+            23.04000034928322,
+            21.75999991595745,
+            22.016000002622604,
+            22.016000002622604,
+            22.272000089287758,
+            21.75999991595745,
+            22.016000002622604,
+            22.016000002622604,
+            22.52800017595291,
+            21.503999829292297,
+            23.04000034928322,
+            21.503999829292297,
+            20.735999569296837,
+            22.52800017595291,
+            21.503999829292297,
+            21.75999991595745,
+            24.831999093294144,
+            21.75999991595745,
+            22.52800017595291,
+            22.272000089287758,
+            22.016000002622604,
+            26.11199952661991,
+            22.016000002622604,
+            21.75999991595745,
+            21.75999991595745,
+            22.52800017595291,
+            24.320000782608986
+          ],
+          "total_us": [
+            97.79199957847595,
+            97.53599762916565,
+            98.04800152778625,
+            95.23200243711472,
+            93.9520001411438,
+            93.18400174379349,
+            93.18400174379349,
+            96.51199728250504,
+            94.97600048780441,
+            91.13600105047226,
+            93.9520001411438,
+            92.92799979448318,
+            92.16000139713287,
+            93.44000369310379,
+            94.97600048780441,
+            92.67199784517288,
+            94.97600048780441,
+            94.46399658918381,
+            93.44000369310379,
+            92.41600334644318,
+            93.9520001411438,
+            94.71999853849411,
+            91.64799749851227,
+            92.41600334644318,
+            94.71999853849411,
+            92.92799979448318,
+            94.46399658918381,
+            95.48799693584442,
+            93.18400174379349,
+            92.92799979448318
+          ]
+        },
+        "vendor": {
+          "total_us": [
+            100.09600222110748,
+            89.34400230646133,
+            85.75999736785889,
+            63.231997191905975,
+            88.32000195980072,
+            85.50400286912918,
+            86.5280032157898,
+            85.24800091981888,
+            87.0399996638298,
+            85.50400286912918,
+            83.71199667453766,
+            86.7839977145195,
+            84.48000252246857,
+            84.73599702119827,
+            84.48000252246857,
+            85.24800091981888,
+            83.20000022649765,
+            84.22400057315826,
+            86.01599931716919,
+            86.5280032157898,
+            84.48000252246857,
+            85.50400286912918,
+            86.01599931716919,
+            84.73599702119827,
+            84.99199897050858,
+            85.75999736785889,
+            85.50400286912918,
+            84.73599702119827,
+            87.80799806118011,
+            84.48000252246857
+          ]
+        }
+      },
+      "timing_round_order": [
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ]
+      ]
+    },
+    {
+      "gq": 4,
+      "batch": 1,
+      "seqlen": 8192,
+      "kv_heads": 8,
+      "q_heads": 32,
+      "head_dim": 128,
+      "page_size": 16,
+      "splits": 64,
+      "combine_launched": true,
+      "timing_method": "randomized_interleaved_independent_component_total_vendor_cuda_event_arms_same_stream",
+      "quality": {
+        "mxmmadecv16_v7b8": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.1665073290932924e-06,
+          "max_abs_err_vs_vendor": 1.52587890625e-05,
+          "mean_abs_err_vs_vendor": 1.82849180418998e-06,
+          "all_finite": true
+        },
+        "vendor": {
+          "max_abs_err_vs_fp32": 1.354515552520752e-05,
+          "mean_abs_err_vs_fp32": 2.1982600628689397e-06,
+          "max_abs_err_vs_vendor": 0.0,
+          "mean_abs_err_vs_vendor": 0.0,
+          "all_finite": true
+        }
+      },
+      "repeatability": {
+        "mxmmadecv16_v7b8": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        },
+        "vendor": {
+          "repeats": 5,
+          "bitwise_matches": 5,
+          "max_abs_drift": 0.0,
+          "all_finite": true
+        }
+      },
+      "timing_us": {
+        "mxmmadecv16_v7b8": {
+          "decode_us": 69.63200122117996,
+          "combine_us": 22.272000089287758,
+          "total_us": 80.76800033450127
+        },
+        "vendor": {
+          "total_us": 84.73599702119827
+        }
+      },
+      "p95_us": {
+        "mxmmadecv16_v7b8": {
+          "decode_us": 72.7040022611618,
+          "combine_us": 23.04000034928322,
+          "total_us": 84.73599702119827
+        },
+        "vendor": {
+          "total_us": 87.55200356245041
+        }
+      },
+      "timing_samples_us": {
+        "mxmmadecv16_v7b8": {
+          "decode_us": [
+            72.7040022611618,
+            70.14399766921997,
+            71.16799801588058,
+            70.91200351715088,
+            72.95999675989151,
+            67.07199662923813,
+            68.60800087451935,
+            65.79200178384781,
+            68.09599697589874,
+            70.14399766921997,
+            68.86400282382965,
+            70.39999961853027,
+            71.68000191450119,
+            69.11999732255936,
+            69.63200122117996,
+            69.88800317049026,
+            71.16799801588058,
+            69.88800317049026,
+            68.60800087451935,
+            70.14399766921997,
+            68.35199892520905,
+            67.07199662923813,
+            67.58400052785873,
+            68.60800087451935,
+            69.88800317049026,
+            67.84000247716904,
+            69.88800317049026,
+            69.11999732255936,
+            69.63200122117996,
+            68.09599697589874
+          ],
+          "combine_us": [
+            22.784000262618065,
+            22.272000089287758,
+            22.784000262618065,
+            21.75999991595745,
+            21.75999991595745,
+            22.52800017595291,
+            22.272000089287758,
+            23.04000034928322,
+            21.503999829292297,
+            22.784000262618065,
+            21.75999991595745,
+            22.784000262618065,
+            23.04000034928322,
+            22.52800017595291,
+            22.784000262618065,
+            22.016000002622604,
+            22.52800017595291,
+            22.016000002622604,
+            22.272000089287758,
+            22.784000262618065,
+            22.016000002622604,
+            22.272000089287758,
+            23.04000034928322,
+            23.04000034928322,
+            21.247999742627144,
+            22.272000089287758,
+            21.75999991595745,
+            22.272000089287758,
+            22.016000002622604,
+            21.503999829292297
+          ],
+          "total_us": [
+            94.97600048780441,
+            80.12799918651581,
+            77.82399654388428,
+            80.64000308513641,
+            80.38400113582611,
+            79.3600007891655,
+            81.40800148248672,
+            81.91999793052673,
+            82.68799632787704,
+            81.40800148248672,
+            82.17599987983704,
+            83.45600217580795,
+            79.6160027384758,
+            79.6160027384758,
+            78.33600044250488,
+            82.68799632787704,
+            80.12799918651581,
+            80.12799918651581,
+            80.12799918651581,
+            80.38400113582611,
+            81.15199953317642,
+            84.73599702119827,
+            81.15199953317642,
+            80.89599758386612,
+            79.8719972372055,
+            78.33600044250488,
+            81.91999793052673,
+            80.38400113582611,
+            81.15199953317642,
+            83.20000022649765
+          ]
+        },
+        "vendor": {
+          "total_us": [
+            95.23200243711472,
+            85.75999736785889,
+            86.27200126647949,
+            87.2960016131401,
+            84.99199897050858,
+            86.01599931716919,
+            84.73599702119827,
+            87.55200356245041,
+            86.01599931716919,
+            83.71199667453766,
+            84.99199897050858,
+            83.71199667453766,
+            85.24800091981888,
+            84.73599702119827,
+            85.24800091981888,
+            83.71199667453766,
+            85.75999736785889,
+            84.99199897050858,
+            84.73599702119827,
+            84.73599702119827,
+            83.96799862384796,
+            84.48000252246857,
+            85.75999736785889,
+            84.22400057315826,
+            84.73599702119827,
+            84.22400057315826,
+            83.71199667453766,
+            84.22400057315826,
+            84.48000252246857,
+            83.96799862384796
+          ]
+        }
+      },
+      "timing_round_order": [
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components",
+          "vendor"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:total",
+          "mxmmadecv16_v7b8:components"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "vendor",
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "vendor",
+          "mxmmadecv16_v7b8:total"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:components",
+          "mxmmadecv16_v7b8:total",
+          "vendor"
+        ],
+        [
+          "mxmmadecv16_v7b8:total",
+          "vendor",
+          "mxmmadecv16_v7b8:components"
+        ]
+      ]
+    }
+  ],
+  "status": "ok",
+  "started_unix": 1795986777.3786914,
+  "elapsed_seconds": 1.0331455012783408,
+  "finished_unix": 1795986778.4121563
+}
