@@ -1494,6 +1494,27 @@ Evidence: `docs/results/route_table_session12.json`,
 `docs/results/graph_profile_session12_s64.json`,
 `docs/results/session12_vendor_*.json`, `docs/results/session12_table_*.json`.
 
+### Ceiling session fourteen (2026-11-30): the mechanism of the end to end gain, and a gate with one end only
+
+- **机制查清了**：端到端增益 **≡ 注意力算子的时间差**，没有别的暗收益。四个上下文上
+  端到端结果的符号都跟着算子级走，两端量级也接近：8192 → +3.24%（算子 +6.87%）、
+  12288 → +0.19%（+1.66%）、16384 → **−0.93%**（−0.74%）、128 → **−1.24%**（−5.29%）。
+  8192 处算子省 5.63 µs/层 × 36 层 = 203 µs/token，实测省 323 µs/token（引擎里还有
+  1.2× 的分页惩罚）；128 处注意力几乎不做事，增益就是 0 甚至为负——这排除了
+  "每层每步省了固定开销"这个假说。
+- **修掉的闸门漏洞**：路由表的 `kv_range` 有上下两端，运行时**只查了上界**。表声明
+  512..12288，而整窗只有 256 的引擎照样走了 MMA（表自己写着该处 −5.29%）。现在下界
+  也查：整个上下文窗口都在表的区间之下 → 回落厂商。提交 `c9cc413`，测试 10 条全过。
+- **天花板还剩多少**：用上一轮的空注意力实验估，解码步 9960 µs 里，模型权重前向
+  7982 µs 是压不住的地板，注意力约 1978 µs（19.9%）。8192 上下文按 1611 GB/s 峰值算，
+  注意力侧理论下界是 750 µs → **还剩约 +14% e2e**，现在吃到 +3.24%。
+- **新增 `scripts/trace_e2e_worker.py`**：用 torch.profiler 追真实 vLLM 解码步的设备
+  kernel（引擎单进程，profiler 才看得见 worker），用来测"注意力占解码步多少"和
+  "算子那 45 µs/层的固定成本从哪来"。远端脚本已上传（`session18_trace.sh`），
+  明天开机后跑。
+- **实例已关机**：`jiajia-mxc500-0005`（模力方舟按量计费）已在控制台关机，磁盘保留
+  36 小时，本地证据全部取回。
+
 ### Rejected by measurement
 
 These directions were implemented, measured and dropped. The negative results

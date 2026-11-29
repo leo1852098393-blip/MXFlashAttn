@@ -1938,6 +1938,57 @@ Evidence: `docs/results/route_table_session12.json`,
 `docs/results/e2e_ab_session15_k4096.json`,
 `docs/results/session1*_*.json`.
 
+### 4.15 The mechanism of the end to end gain, and the gate that had one end only
+
+The end to end gain of the campaign and the operator level gain of the same
+arm never matched one to one, and the two numbers disagreed in the wrong
+direction at the long end of the range.  That is the question the campaign
+could not answer, so the last runs of the instance were spent on it.
+
+**Three runs closed it.**
+
+| context | vendor tok/s | the table tok/s | gain | the sweep says |
+| --- | --- | --- | --- | --- |
+| 8192 (session14) | 100.513 | 103.766 | +3.24 % | the arm is 6.87 % faster |
+| 12288 (session16) | 98.137 | 98.300 | +0.19 % | the arm is 1.66 % faster |
+| 16384 (session16, experiment table) | 93.640 | 92.767 | -0.93 % | the arm is 0.74 % slower |
+| 128 (session17) | 119.702 | 118.214 | -1.24 % | the arm is 5.29 % slower |
+
+The sign of the end to end result follows the sign of the operator level
+result at every context length, and at the two ends the magnitudes are close
+as well.  The gain of the campaign is therefore **the difference of the
+attention kernel, and nothing else**: there is no fixed overhead per layer
+that our path saves and the vendor does not.  At 8192 tokens the arm saves
+5.63 us per layer, which is 203 us per token over 36 layers, and the run
+saves 323 us per token, the rest being the 1.2 times the engine pays over
+the sweep because it reads the KV through a block table.  At 128 tokens the
+attention does almost nothing and the table loses, which is what a pure
+kernel difference has to do.
+
+**The gate had one end only.**  A routing table names a KV range, and the
+capture has to hold the baked decision to both ends of it.  The capture
+checked the upper end and not the lower one, so an engine whose whole
+context window was 256 tokens took the baked decision of a table that was
+proven over 512 to 12288 tokens, and the table itself says the arm is 5.29
+percent slower at 128.  The capture now checks the lower end too, and a
+graph whose whole window is below the range of the table falls back to the
+vendor.  The builder publishes the lower end as a field of its own, and the
+capture reads it from the field or from the range of a table that was
+published before the field existed.
+
+**How much of the decode step is left.**  The null attention run of the
+earlier session, where the attention returns zeros and the rest of the model
+runs as it is, read 125.275 tok/s against the 100.396 tok/s of the vendor at
+the same context.  The decode step of 9960 us is therefore about 7982 us of
+model forward, which no attention work can change, and about 1978 us of
+attention, which is 19.9 percent of the step.  At 8192 tokens the KV of one
+layer is 33.55 MB, and reading it at the 1611 GB/s of the machine would take
+750 us for the 36 layers, so the attention alone can still give about
++14 percent of the end to end throughput at that context.  The campaign has
+taken 3.24 of it.  These two numbers come from the older session and are not
+yet repeated on the new instance; the trace that would replace them is the
+first thing the next instance has to run.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
