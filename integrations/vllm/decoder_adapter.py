@@ -311,6 +311,23 @@ def _graph_kv_extent(key_cache, block_table):
     return int(block_table.shape[1]) * page
 
 
+def _graph_kv_floor(entry):
+    """The lower end of the KV range the class of a table was proven over.
+
+    A table is a claim about a KV range, and the claim has two ends.  The
+    upper end is what the graph may serve past, the lower end is what the arm
+    is already slower than the vendor below.  A table that was published
+    before the lower end was a field of its own still carries it in the range
+    it names, so both are read.
+    """
+    floor = entry.get("min_kv_len")
+    if floor is None:
+        span = entry.get("kv_range")
+        if isinstance(span, (list, tuple)) and span:
+            floor = span[0]
+    return int(floor) if floor else None
+
+
 def _graph_mma_selection(query, key_cache, block_table=None):
     """The capture-time decision: host-side, no device synchronisation.
 
@@ -343,18 +360,28 @@ def _graph_mma_selection(query, key_cache, block_table=None):
         # measured, so the measurement behind the table does not describe it.
         return None, mismatch, None
     limit = entry.get("max_kv_len")
-    if limit:
-        extent = _graph_kv_extent(key_cache, block_table)
-        if extent is not None and extent > int(limit):
-            # The table was proven over a KV range that the graph can serve
-            # past, and the decision of the graph cannot be taken back at
-            # replay time, so the graph falls back to the vendor.
-            return (
-                None,
-                "graph_profile_kv_extent_beyond_the_table:%d>%d"
-                % (extent, int(limit)),
-                None,
-            )
+    extent = _graph_kv_extent(key_cache, block_table)
+    if limit and extent is not None and extent > int(limit):
+        # The table was proven over a KV range that the graph can serve
+        # past, and the decision of the graph cannot be taken back at
+        # replay time, so the graph falls back to the vendor.
+        return (
+            None,
+            "graph_profile_kv_extent_beyond_the_table:%d>%d"
+            % (extent, int(limit)),
+            None,
+        )
+    floor = _graph_kv_floor(entry)
+    if floor and extent is not None and extent < int(floor):
+        # The whole context window of the engine is below the range the table
+        # was proven over, so not one request it can serve is inside the
+        # envelope of the table.  The baked decision falls back to the vendor.
+        return (
+            None,
+            "graph_profile_kv_extent_below_the_table:%d<%d"
+            % (extent, int(floor)),
+            None,
+        )
     return int(splits), "graph_profile_class_match", build
 
 

@@ -99,7 +99,7 @@ def test_the_lifetime_rule_reports_the_range_it_could_not_prove():
     assert entry["improvement_by_kv_len"]["512"] == pytest.approx(50.0)
 
 
-def _write_profile(tmp_path, max_kv_len):
+def _write_profile(tmp_path, max_kv_len, min_kv_len=None):
     path = tmp_path / "graph_profile.json"
     entry = {
         "batch": 1,
@@ -113,6 +113,8 @@ def _write_profile(tmp_path, max_kv_len):
     }
     if max_kv_len is not None:
         entry["max_kv_len"] = max_kv_len
+    if min_kv_len is not None:
+        entry["min_kv_len"] = min_kv_len
     path.write_text(
         json.dumps({"schema_version": 1, "kind": "c500_graph_routing",
                     "classes": [entry]}),
@@ -173,6 +175,60 @@ def test_a_table_without_a_range_is_not_gated(monkeypatch, tmp_path):
     )
     assert splits == 64
     assert reason == "graph_profile_class_match"
+
+
+def test_a_graph_whose_whole_window_is_below_the_range_falls_back_to_the_vendor(
+    monkeypatch, tmp_path
+):
+    """The lower end of the range is a claim too.
+
+    The table of the campaign was proven between 512 and 12288 tokens, and the
+    arm is slower than the vendor below 512.  An engine whose whole context
+    window is 256 tokens cannot serve one request inside the range of the
+    table, so the graph must not take the baked decision.
+    """
+    profile = _write_profile(tmp_path, 12288, min_kv_len=512)
+    _reset(monkeypatch, profile)
+    query, key_cache, block_table = _shapes(blocks=16, page=16)
+    splits, reason, _build = decoder_adapter._graph_mma_selection(
+        query, key_cache, block_table
+    )
+    assert splits is None
+    assert reason.startswith("graph_profile_kv_extent_below_the_table")
+    assert "256<512" in reason
+
+
+def test_the_lower_end_of_the_range_is_read_from_the_range_of_a_published_table(
+    monkeypatch, tmp_path
+):
+    """A table that was published before the lower end was its own field still
+    carries it in the range it names."""
+    profile = _write_profile(tmp_path, 12288)
+    entry = json.loads(profile.read_text(encoding="utf-8"))["classes"][0]
+    entry["kv_range"] = [512, 12288]
+    profile.write_text(json.dumps(
+        {"schema_version": 1, "kind": "c500_graph_routing", "classes": [entry]}
+    ), encoding="utf-8")
+    _reset(monkeypatch, profile)
+    query, key_cache, block_table = _shapes(blocks=16, page=16)
+    splits, reason, _build = decoder_adapter._graph_mma_selection(
+        query, key_cache, block_table
+    )
+    assert splits is None
+    assert reason.startswith("graph_profile_kv_extent_below_the_table")
+
+
+def test_the_table_publishes_the_lower_end_of_its_range():
+    """The builder names both ends of the range it was proven over."""
+    cases = [
+        _case(1, 128, 4, 128, {4: 0.5}),
+        _case(1, 512, 4, 128, {4: 0.5}),
+        _case(1, 8192, 4, 128, {4: 1.05}),
+    ]
+    classes = build_graph_profile.build_classes(cases, 5.0, 1e-3)
+    entry = classes[0]
+    assert entry["min_kv_len"] == 128
+    assert entry["max_kv_len"] == 512
 
 
 def test_the_extent_of_a_graph_is_its_block_table_times_its_page():

@@ -388,6 +388,7 @@ def build_lifetime_classes(
                 "note": note,
                 "coverage_note": coverage_note,
                 "kv_range": list(winning) if winning else None,
+                "min_kv_len": winning[0] if winning else None,
                 "max_kv_len": max_kv_len,
                 "improvement_by_kv_len": {
                     str(kv): round(value, 4)
@@ -525,6 +526,7 @@ def build_classes(
                 "worst_case_improvement_pct": round(best_worst, 4),
                 "median_improvement_pct": round(best_median, 4),
                 "kv_range": list(winning) if winning else None,
+                "min_kv_len": winning[0] if winning else None,
                 "max_kv_len": max_kv_len,
                 "coverage_note": coverage_note,
                 "kv_lens": sorted(entry["kv_lens"]),
