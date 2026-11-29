@@ -1,0 +1,30 @@
+{
+  "device": "MetaX C500",
+  "tensor_bytes": 2147483648,
+  "props": {
+    "multi_processor_count": 104,
+    "max_threads_per_multi_processor": 2048,
+    "regs_per_multiprocessor": 131072,
+    "shared_memory_per_multiprocessor": 65536
+  },
+  "kernels": {
+    "read_sum": {
+      "median_ms": 1.332863998413086,
+      "min_ms": 1.3320063591003417,
+      "bytes": 2147483648,
+      "gbps": 1611.1798732329812
+    },
+    "copy": {
+      "median_ms": 2.9880960464477537,
+      "min_ms": 2.986355209350586,
+      "bytes": 4294967296,
+      "gbps": 1437.3591843226907
+    },
+    "triad": {
+      "median_ms": 4.245536041259765,
+      "min_ms": 4.244057464599609,
+      "bytes": 6442450944,
+      "gbps": 1517.464669099441
+    }
+  }
+}
