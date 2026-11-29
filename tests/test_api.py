@@ -274,18 +274,33 @@ def test_kvcache_rejects_gradients_due_to_mutable_cache_contract(monkeypatch):
 
 
 def test_kvcache_allows_requires_grad_tensors_when_grad_is_disabled(monkeypatch):
+    """The call is allowed when the gradient is disabled.
+
+    Which path serves it is a property of the instance: without the native
+    extension the dispatch falls back to the PyTorch reference path, with the
+    extension the native path serves it, and neither of them warns.  The test
+    therefore pins the vendor out of the way and checks the contract of the
+    call, not the mechanism that served it; the fallback and its warning have
+    a test of their own.
+    """
     monkeypatch.setenv("MXFLASHATTN_ALLOW_FALLBACK", "1")
+    monkeypatch.setattr(dispatch, "_flash_attn_function", lambda operation: None)
     q = torch.randn(1, 1, 1, 64, requires_grad=True)
     k_cache = torch.randn(1, 4, 1, 64)
     v_cache = torch.randn_like(k_cache)
     cache_seqlens = torch.tensor([2], dtype=torch.int32)
 
-    with torch.no_grad(), pytest.warns(RuntimeWarning, match="PyTorch reference path"):
+    with torch.no_grad():
         output = flash_attn_with_kvcache(
             q, k_cache, v_cache, cache_seqlens=cache_seqlens
         )
 
     assert output.shape == q.shape
+    assert torch.isfinite(output).all()
+    assert not output.requires_grad
+    info = get_last_dispatch_info()
+    assert info is not None
+    assert info.backend in {"mxmac_aten_correctness", "reference"}
 
 
 def test_causal_attention_handles_query_longer_than_key_without_nan(monkeypatch):
