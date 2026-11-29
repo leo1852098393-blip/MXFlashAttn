@@ -45,6 +45,21 @@ def _run(payload, tmp_path):
     )
 
 
+def _summary(stdout: str) -> dict:
+    """Read the summary out of the output of the script.
+
+    The script prints its summary as JSON on the standard output.  A process
+    that starts with the repository root on PYTHONPATH imports sitecustomize
+    at interpreter start-up, and that imports the vLLM platform plugin, which
+    logs to the same stream.  The summary is the JSON object inside the
+    output, not the whole of it.
+    """
+    text = stdout.strip()
+    start = text.find("{")
+    assert start >= 0, ("the output holds no JSON", stdout)
+    return json.JSONDecoder().raw_decode(text[start:])[0]
+
+
 def test_verification_passes_on_a_consistent_profile(tmp_path):
     payload = {
         "schema_version": 2,
@@ -58,7 +73,7 @@ def test_verification_passes_on_a_consistent_profile(tmp_path):
     }
     proc = _run(payload, tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    summary = json.loads(proc.stdout)
+    summary = _summary(proc.stdout)
     assert summary["shapes"] == 2
     assert summary["dispatched_to_mma"] == 1
     assert summary["kept_on_vendor"] == 1

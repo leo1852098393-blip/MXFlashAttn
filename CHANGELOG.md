@@ -1363,6 +1363,36 @@ engine itself.  The laws of the ceiling session are absolute constants of the
 card they were measured on, so the campaign probes the bandwidth of the new
 card first and says whether it is the same die.
 
+**The instance and the repository had drifted, and the digest found it.**  The
+instance was destroyed, and the inventory of what came back turned up a copy
+of the decode kernel whose digest is not the digest of the file the
+repository holds.  The two differ in the code that the group limit compiles
+in, so the recipe ids of the published static ledger cannot be produced from
+the repository - but the binaries did not move, because the group limit is
+compiled out when the limit is zero, and the three objects that carry the
+measurements rebuild byte for byte.  The guard of the adapter compares the
+digest of the shared object and not the recipe id, so no published number is
+wrong and no run is affected.
+
+**And the object with the group limit was never what its name says.**  The
+object `mxmmadecv16_v7b8g256.so` of the old instance is the build of the
+source *without* the group limit, under the name of the build with it:
+rebuilding it from that source reproduces its digest byte for byte, and the
+two objects differ by forty bytes, which is the module name that is compiled
+in.  The adaptive behaviour was designed and committed, and was never
+compiled into an object that was measured.  The campaign now gates only the
+objects that carry a measurement, and puts the object with the group limit
+into the batched sweep as a third arm, so the fallback is measured for the
+first time.
+
+**A new instance, without a card, reproduces the champion byte for byte.**
+The compiler of the platform finds no device and uses its default
+architecture, and that architecture is the architecture of the card: the
+control arm, the champion and the merge above sixty four splits all rebuild
+to the digests the measurements were taken with, on a machine that has no
+card in it.  The campaign can therefore prove the identity of what it is
+about to measure before it spends a GPU hour on it.
+
 `scripts/run_ceiling_campaign.sh` now runs the batched sweep with the number
 of splits that was never probed, the sweep with the counts above sixty four,
 and the model over both sweeps, so the campaign produces the next list of

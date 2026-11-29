@@ -467,7 +467,12 @@ def _run_python(cwd, env_extra=None, code="import sys; print('sitecustomize' in 
         timeout=120,
     )
     assert proc.returncode == 0, proc.stderr
-    return proc.stdout.strip()
+    # The answer is the last line the child prints.  A child that starts with
+    # the repository root on PYTHONPATH imports sitecustomize at interpreter
+    # start-up, and that imports the vLLM platform plugin, which logs to the
+    # same stream.  The logs come before the answer, never after it.
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    return lines[-1].strip() if lines else ""
 
 
 def test_sitecustomize_only_loads_when_root_is_on_sys_path(tmp_path):

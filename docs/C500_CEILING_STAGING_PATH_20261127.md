@@ -1707,6 +1707,76 @@ Evidence: `docs/results/decode_cost_model.json`,
 `docs/results/decode_traffic_model.json`,
 `docs/results/route_table_d128.json`, `docs/results/route_table_b1_full.json`.
 
+### 4.13 The instance and the repository had drifted, and the digest proved it
+
+The instance of the ceiling session was destroyed for want of a renewal, and
+the inventory of what came back with it turned up a file that is not the file
+the repository holds.  The copy of `mma_decode_kernel_v16.cpp` on the
+instance hashes to `c82484102422…` and the file in the repository hashes to
+`81a1a17d99bf…`.  The two differ in one place: the code that
+`MXFA_COMBINE_V7_MAX_GROUPS` compiles in.  The group limit was added to the
+source at 16:40 on the 27th, in the commit that introduced the cooperative
+merge, and the copy the instance had on disk was an earlier revision of the
+same file.
+
+**What that moves is the identity of a build, not a number.**  The recipe id
+of the static screen is a hash of the source, the flags and the compiler, so
+the recipe ids that the published ledger carries cannot be produced from the
+repository:
+
+| build | recipe in the published ledger | recipe from the source of the repository |
+|---|---|---|
+| `v3merge` | `068f4ae180d1f103` | `f3f817bc6611d051` |
+| `v7b4` | `d70f53ad68f91679` | not screened |
+| `v7b8` | `723ac97c06c0fe57` | `d726e964938ba613` |
+| `v7b16` | `028eb933f82db018` | not screened |
+| `v7b8g256` | `50ad05328bad5481` | `fd796be82ba63aaa` |
+
+**The binary did not move.**  The group limit is compiled out when the limit
+is zero, so the code of the champion is the same in both files, and the
+objects that carry the measurements rebuild byte for byte on a fresh instance
+with the same compiler, `mxcc 1.0.0 (6477545d4d)`:
+
+| object | digest of the measured object | digest of the rebuild |
+|---|---|---|
+| `mxmmadecv16_nw1.so` | `5acd0a97…1f63` | `5acd0a97…1f63` |
+| `mxmmadecv16_v7b8.so` | `660426a0…c50e0e` | `660426a0…c50e0e` |
+| `mxmmadecv17_v7b8.so` | `199876e1…757d5` | `199876e1…757d5` |
+
+The guard of the adapter compares the digest of the shared object and not the
+recipe id, so a rebuilt champion passes the guard of the published table and
+no measurement is affected.  The merge of v8 was never in that state: its
+source hashes to `cfdc97655ccf…` in both places, and its ledger is the same
+file in both places.
+
+**The object with the group limit was never what its name says.**  The object
+`mxmmadecv16_v7b8g256.so` of the old instance is the build of the source
+*without* the group limit, under the name of the build with it.  Rebuilding
+it from that source, with the same flags and the same name, reproduces
+`a63b7e1e…879d4` byte for byte; the same source under the name of the
+champion reproduces `660426a0…c50e0e` byte for byte, and the two objects
+differ by forty bytes, which is the module name that is compiled in.  So the
+adaptive behaviour - the cooperative merge above the limit, the merge of v3
+below it - was designed and committed, and **was never compiled into an object
+that was measured**.  The published table names two objects, the control arm
+and the champion, and the sweeps and the end to end run used those two, so no
+published number is wrong.  What was wrong is the sentence that says the
+adaptive build is that object.
+
+**What is done about it.**
+
+* The campaign of the next instance builds the object with the group limit
+  and records its digest, but gates only the two objects that carry a
+  measurement: a gate on an object that nothing measures is a way to stop a
+  run for no reason.
+* That object goes into the batched sweep as a third arm, so the fallback is
+  measured for the first time and the table can name it.
+* The static screen of the source of the repository is published next to the
+  one that was screened on the instance, so both are on the record:
+  `docs/results/static_ledger_repo_source.json`.
+* The rebuilds of the three objects that carry a measurement, and the digests
+  of all four, are on the record in `docs/results/build_sha256.txt`.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
