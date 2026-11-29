@@ -31,6 +31,47 @@ table end to end: the worst case is a property of the class and the served
 request is a property of the request.
 
 Evidence: `docs/results/e2e_ab_session33.json`.
+## Ceiling session nineteen: the first run of a session, and what a table is
+
+Two corrections to the reading of the four arm run, and the instrument that
+the count axis will use.
+
+**The first run of a session is not a measurement.**  The vendor of the four
+arm run sat in the first position of the first round and measured 100.395
+tok/s against a median of 101.600 over its three later rounds: the first run
+of a session pays 1.19 % for the clocks of the machine.  The other three arms
+of that round were in the second, third and fourth position and all of them
+stayed inside their own spread, so the cost is paid once, by the run that
+opens the session, and the baseline paid it alone.  The gain of the table of
+52 counts is therefore **+7.86 %** against the median of the three warm runs
+of the vendor and **+7.93 %** against their mean, and the **+8.00 %** that
+the entry above quotes is the one against the median of the four runs of the
+vendor, which holds the cold run inside it.  The run itself is sound - the
+order was rotated and every arm sat in every position exactly once - it is
+the reading that has to carry the correction.  The count axis opens with a
+warm up run that is thrown away.
+
+**A routing table is four numbers and a fingerprint.**  At runtime the
+adapter reads the route, the count, the build and the two ends of the KV
+range of a class, and it refuses a build whose fingerprint does not match the
+file on the disk.  The improvement numbers, the improvement by KV length, the
+request profiles and the gating block are not read at all.  The copies of the
+count axis therefore carry no improvement number of the base count, they are
+measurement tables and they are marked as such.  And an arm that was quietly
+replaced by the vendor cannot be seen in its throughput: it is only visible
+in the dispatch log, so the guard of the count axis reads the count that the
+runtime really used, and the token by token match with the vendor, out of
+every run of every arm.
+
+The count axis itself is ready: nine arms - the vendor, the table of the
+long context at 88 counts, and the swizzled build at 32, 40, 48, 52, 64, 80
+and 104 counts - six rounds in a rotated order, a warm up run that is thrown
+away, and a guard that has to pass before any of the numbers is read.  The
+script was run on this side against the tables of the repository, and it
+bakes the seven tables, checks the fingerprint of the build, routes every
+baked table through the adapter of the repository and refuses the results
+that are not the arm they name.
+
 ## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling
 
 v1.6.0 is a development line. It is not published: no tag, no PyPI upload, no

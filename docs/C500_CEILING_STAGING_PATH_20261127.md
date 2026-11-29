@@ -2340,6 +2340,51 @@ measurement is not the sweep.  That is the open direction this campaign
 leaves behind, and it is a direction with a device and an hour in it, not a
 direction with a new kernel in it.
 
+### 4.20 The first run of a session, and the four numbers that a table is
+
+Two facts came out of reading the run of section 4.19 again, and both of them
+belong to the instrument rather than to the operator.
+
+**The first run of a session pays for the clocks of the machine.**  The
+vendor ran in the first position of the first round and measured 100.395
+tok/s, against 101.600, 101.659 and 101.345 in the three rounds after it: the
+first run of the session is 1.19 % below the median of the other three.  The
+three other arms sat in the second, the third and the fourth position of that
+first round, and every one of them stayed inside its own spread, so the cost
+is paid once, by the run that opens the session, and not by the position of
+an arm inside a round.  The baseline paid it and the arms did not, so the
+number of section 4.19 is 0.14 points too high: against the median of the
+three warm runs of the vendor the table of 52 counts is +7.86 %, and against
+their mean it is +7.93 %.  Nothing in the run is wrong because of this - the
+order was rotated and every arm sat in every position exactly once - it is
+the reading of the number that has to carry it.  **The first run of a
+session is not a measurement**, and the count axis of the next session opens
+with a warm up run that is thrown away.
+
+**A routing table is four numbers and a fingerprint.**  The loader of the
+table keeps the classes of the payload, and for a class the runtime reads the
+route, the count, the build and the two ends of the KV range; the fingerprint
+of the build has to match the file on the disk.  Nothing else is read at
+runtime: not the improvement of the class, not the improvement by KV length,
+not the request profiles, not the gating block.  Two things follow.  The
+first is that the improvement numbers of a table are a claim about a build
+and a count, so a table that names another count does not carry them: the
+copies that the count axis uses have them taken out, and they are marked as
+measurement tables.  The second is that an arm that was quietly replaced by
+the vendor cannot be told from its throughput; it can only be told from the
+dispatch log, which is why the guard of the count axis reads the count that
+the runtime really used out of every run of every arm.
+
+**The count of a table is a decision, and the runtime can be told to
+disagree with it.**  The adapter honours `MXFA_GRAPH_SPLITS`, an override of
+the count of the class, and it honours it before it checks anything else.
+The harness of the end to end run removes that variable from the environment
+of every arm on purpose, so that a variable left over from an earlier
+experiment cannot make an arm measure something other than its table says.
+The override is the instrument for the measurements that compare counts
+inside one captured graph; the count axis is the other way of doing the same
+thing, one table per count, so that the table and the run cannot disagree.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
