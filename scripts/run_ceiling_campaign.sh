@@ -271,7 +271,9 @@ python "$REPO/scripts/decode_cost_model.py" \
   --sweep "$ART/route_table_$TAG.json" \
   --sweep "$ART/route_table_batched_$TAG.json" \
   --sweep "$ART/route_table_ns256_$TAG.json" \
-  --output "$ART/decode_cost_model_$TAG.json" | tail -60
+  --request 512:256 --request 1024:512 \
+  --request 2048:512 --request 4096:1024 \
+  --output "$ART/decode_cost_model_$TAG.json" | tail -80
 
 echo "=== 4. the routing table of the served request ==="
 V3_SHA=$(sha256sum mxmmadecv16_nw1.so | cut -d' ' -f1)

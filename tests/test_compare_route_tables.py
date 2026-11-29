@@ -82,3 +82,26 @@ def test_the_payload_is_json_serialisable_and_carries_the_provenance():
     payload = compare(_table(cases), _table(cases))
     assert json.loads(json.dumps(payload))["kind"] == "mma_route_table_reproducibility"
     assert payload["old"]["device"] == "MetaX C500"
+
+
+def test_the_vendor_arm_and_our_arms_are_counted_apart():
+    # The comparison of two tables is a comparison against the vendor, so the
+    # uncertainty of the vendor arm is the uncertainty of the comparison.
+    old = _table([_case(1, 4, 128, {"vendor": 0.10, "mma_s8_v7b8": 0.08})])
+    new = _table([_case(1, 4, 128, {"vendor": 0.13, "mma_s8_v7b8": 0.08})])
+    payload = compare(old, new)
+    groups = payload["drift_by_group"]
+    assert groups["vendor"]["arms"] == 1
+    assert abs(groups["vendor"]["median"] - 30.0) < 1e-9
+    assert groups["vendor"]["beyond_two_percent"] == 1
+    assert groups["ours"]["arms"] == 1
+    assert abs(groups["ours"]["median"]) < 1e-9
+    assert groups["ours"]["beyond_two_percent"] == 0
+
+
+def test_a_table_without_a_vendor_arm_leaves_the_group_empty():
+    old = _table([_case(1, 4, 128, {"mma_s8_v7b8": 0.08})])
+    new = _table([_case(1, 4, 128, {"mma_s8_v7b8": 0.08})])
+    payload = compare(old, new)
+    assert payload["drift_by_group"]["vendor"]["arms"] == 0
+    assert payload["drift_by_group"]["ours"]["arms"] == 1

@@ -76,10 +76,27 @@ def _median(samples):
     return statistics.median(samples)
 
 
+def _merge_case(base, other):
+    """The union of the arms of two sweeps that measured the same shape.
+
+    A shape that two sweeps measured has two sets of arms, and the later
+    sweep only says something about the arms it measured.  Replacing the case
+    would throw the arms of the first sweep away, and the model would never
+    see the 64 splits of the old build next to the 128 and 256 splits of the
+    new one.
+    """
+    for field in ("timing_samples_ms", "quality"):
+        target = base.setdefault(field, {})
+        for key, value in (other.get(field) or {}).items():
+            target[key] = value
+    return base
+
+
 def load_cases(paths):
     """The measured cases of the sweeps, keyed by the shape.
 
-    A case that appears in two sweeps is taken from the later one.
+    The arms of two sweeps of the same shape are merged, and the arm that
+    both sweeps measured is taken from the later one.
     """
     cases = {}
     for path in paths:
@@ -91,7 +108,10 @@ def load_cases(paths):
                 int(case["gq"]),
                 int(case["head_dim"]),
             )
-            cases[key] = case
+            if key in cases:
+                _merge_case(cases[key], case)
+            else:
+                cases[key] = case
     return cases
 
 
@@ -716,6 +736,39 @@ def bandwidth_curve(ours_series):
     }
 
 
+def _growing_range(beta, grid):
+    """The range of number of splits over which the fitted fixed cost grows.
+
+    The fixed cost of a shape is a cost: more splits cost more, because the
+    partial traffic grows with them and the chain of the merge grows with
+    them.  A quadratic that turns over has left the regime it was fitted in,
+    and every number it gives past the turn is an artefact and not a
+    prediction.  The range is where the fit still grows, and the value at the
+    low end of the range has to be positive for the range to mean anything.
+    """
+    a, b, c = beta
+    lo, hi = float(min(grid)), float(max(grid))
+    if c < 0.0:
+        # opens downward: the vertex is a maximum, so the growth stops there
+        if b <= 0.0:
+            return None
+        hi = min(hi, -b / (2.0 * c))
+    elif c > 0.0:
+        # opens upward: a negative slope means the fit dips before it grows
+        if b < 0.0:
+            lo = max(lo, -b / (2.0 * c))
+    elif b < 0.0:
+        # a straight line that goes down is not a cost
+        return None
+    if lo > hi:
+        return None
+    value_lo = a + b * lo + c * lo * lo
+    value_hi = a + b * hi + c * hi * hi
+    if min(value_lo, value_hi) < 0.0:
+        return None
+    return lo, hi
+
+
 def fixed_cost_model(ours_series):
     """The fixed cost of a shape as a function of the number of splits.
 
@@ -724,6 +777,11 @@ def fixed_cost_model(ours_series):
     part that grows with it (the partial traffic and the grid), and a part
     that grows with its square (the dependent chain of the merge, which walks
     the splits one after the other).
+
+    The fit is an interpolation between the measured numbers of splits and
+    an extrapolation outside of them, and the extrapolation is only made
+    where the fit still grows: a number of splits is a cost, and a fit that
+    turns over says that a cost that was measured to grow would shrink.
     """
     groups = {}
     for entry in ours_series:
@@ -739,13 +797,34 @@ def fixed_cost_model(ours_series):
             beta = polyfit(xs, ys, 2)
         except ValueError:
             continue
+        grid = tuple(range(1, 257))
+        valid = _growing_range(beta, grid)
+        if valid is None:
+            # the fit is already negative at the smallest number of splits:
+            # there is no range of it that can be used.
+            continue
+        lo, hi = valid
         out[key] = {
             "coefficients": beta,
+            "measured_splits": sorted({int(x) for x in xs}),
+            "valid_splits": [lo, hi],
             "at": lambda splits, beta=beta: (
-                beta[0] + beta[1] * splits + beta[2] * splits * splits
+                max(0.0, beta[0] + beta[1] * splits + beta[2] * splits * splits)
             ),
+            "valid": lambda splits, lo=lo, hi=hi: lo <= splits <= hi,
         }
     return out
+
+
+def _valid_splits(model, grid):
+    """The numbers of splits the model is allowed to talk about.
+
+    The fit of the fixed cost is an interpolation between the measured numbers
+    of splits and an extrapolation inside the range where it still grows.  Past
+    that range the model has a probe and not a prediction, so every caller
+    that asks the model for a time has to go through here.
+    """
+    return [splits for splits in grid if model["valid"](splits)]
 
 
 def optimize_splits(ours, ours_series, vendor=None,
@@ -797,6 +876,10 @@ def optimize_splits(ours, ours_series, vendor=None,
         compulsory = group[0]["compulsory_bytes"]
         predicted = {}
         for splits in grid:
+            if not model["valid"](splits):
+                # outside the range where the fit still grows, the model has
+                # no prediction to make; it has a probe.
+                continue
             ctas = batch * kv_heads * splits
             bandwidth = curve["at"](ctas)
             if bandwidth is None:
@@ -807,6 +890,8 @@ def optimize_splits(ours, ours_series, vendor=None,
         if not predicted:
             continue
         best = min(predicted, key=lambda s: predicted[s])
+        measured_splits = set(model["measured_splits"])
+        extrapolated = best not in measured_splits
         measured = {}
         for row in group:
             measured.setdefault(row["splits"], []).append(row["time_us"])
@@ -854,6 +939,7 @@ def optimize_splits(ours, ours_series, vendor=None,
                 "measured_best_vs_vendor_percent": round(best_overall_pct, 2)
                 if best_overall_pct is not None else None,
                 "supported_by_merge": best <= 64,
+                "model_best_is_extrapolated": extrapolated,
                 "predicted_us": {str(s): round(v, 2) for s, v in
                                  predicted.items()},
             }
@@ -922,6 +1008,10 @@ def propose_classes(ours, ours_series, vendor, cases,
             if model is None:
                 continue
             for splits in grid:
+                if not model["valid"](splits):
+                    # outside the range where the fit still grows there is no
+                    # prediction, only a probe
+                    continue
                 ctas = batch * kv_heads * splits
                 bandwidth = curve["at"](ctas)
                 if bandwidth is None:
@@ -1123,11 +1213,17 @@ def class_trajectory(ours, ours_series, vendor, cases, profiles,
             return min(scores), scores
 
         arms = []
+        # every arm that the ceiling may use: the arms the model predicts and
+        # the arms that were measured.  A number of splits outside the range
+        # where the fit still grows is not a candidate at all.
+        candidates = []
         for variant in variants:
             model = fixed.get((batch, gqa, variant))
             if model is None:
                 continue
             for splits in grid:
+                if not model["valid"](splits):
+                    continue
                 ctas = batch * kv_heads * splits
                 bandwidth = curve["at"](ctas)
                 if bandwidth is None:
@@ -1140,6 +1236,7 @@ def class_trajectory(ours, ours_series, vendor, cases, profiles,
                         compulsory / (bandwidth * 1000.0)
                     )
 
+                candidates.append(predicted_at)
                 score, scores = trajectory(predicted_at)
                 if score is None:
                     continue
@@ -1168,6 +1265,7 @@ def class_trajectory(ours, ours_series, vendor, cases, profiles,
                 def measured_at(kv, series=series):
                     return _interpolate(series, kv)
 
+                candidates.append(measured_at)
                 score, scores = trajectory(measured_at)
                 if score is None:
                     continue
@@ -1188,21 +1286,10 @@ def class_trajectory(ours, ours_series, vendor, cases, profiles,
         # the upper bound: the number of splits follows the KV length
         def best_at(kv):
             best = None
-            for variant in variants:
-                model = fixed.get((batch, gqa, variant))
-                if model is None:
-                    continue
-                for splits in grid:
-                    ctas = batch * kv_heads * splits
-                    bandwidth = curve["at"](ctas)
-                    if bandwidth is None:
-                        continue
-                    compulsory = batch * kv_heads * kv * head_dim * 2 * 2
-                    value = model["at"](splits) + (
-                        compulsory / (bandwidth * 1000.0)
-                    )
-                    if best is None or value < best:
-                        best = value
+            for candidate in candidates:
+                value = candidate(kv)
+                if best is None or value < best:
+                    best = value
             return best if best is not None else 0.0
 
         ceiling, ceiling_profiles = trajectory(best_at)
@@ -1383,6 +1470,8 @@ def class_banded_trajectory(ours, ours_series, vendor, cases, profiles,
             if model is None:
                 continue
             for splits in grid:
+                if not model["valid"](splits):
+                    continue
                 ctas = batch * kv_heads * splits
                 bandwidth = curve["at"](ctas)
                 if bandwidth is None:
@@ -1469,28 +1558,36 @@ def class_banded_trajectory(ours, ours_series, vendor, cases, profiles,
             measured_pool
         )
 
-        # the table of today: one arm for the whole class
-        single = None
-        for arm in arms:
-            scores = []
-            for prompt_len, generate_tokens in profiles:
-                vendor_total = 0.0
-                arm_total = 0.0
-                for kv in range(prompt_len + 1, prompt_len + generate_tokens + 1):
-                    vendor_total += vendor_at(kv)
-                    arm_total += arm["at"](kv)
-                if vendor_total <= 0.0:
+        def single_arm(pool):
+            """The best one arm for the whole class, over a pool of arms."""
+            best = None
+            for arm in pool:
+                scores = []
+                for prompt_len, generate_tokens in profiles:
+                    vendor_total = 0.0
+                    arm_total = 0.0
+                    for kv in range(prompt_len + 1,
+                                    prompt_len + generate_tokens + 1):
+                        vendor_total += vendor_at(kv)
+                        arm_total += arm["at"](kv)
+                    if vendor_total <= 0.0:
+                        continue
+                    scores.append(
+                        (vendor_total - arm_total) / vendor_total * 100.0
+                    )
+                if not scores:
                     continue
-                scores.append(
-                    (vendor_total - arm_total) / vendor_total * 100.0
-                )
-            if not scores:
-                continue
-            value = min(scores)
-            if single is None or value > single[0]:
-                single = (value, arm)
+                value = min(scores)
+                if best is None or value > best[0]:
+                    best = (value, arm)
+            return best
+
+        # the table of today: one measured arm for the whole class
+        single = single_arm(measured_pool)
         if single is None:
             continue
+        # what the model would build with one arm, extrapolations included
+        single_model = single_arm(arms)
         out.append(
             {
                 "batch": batch,
@@ -1503,6 +1600,13 @@ def class_banded_trajectory(ours, ours_series, vendor, cases, profiles,
                 "one_arm": "%s/%s" % (
                     single[1]["variant"], single[1]["splits"]
                 ),
+                "one_arm_score_model": (
+                    round(single_model[0], 2) if single_model else None
+                ),
+                "one_arm_model": (
+                    "%s/%s" % (single_model[1]["variant"], single_model[1]["splits"])
+                    if single_model else None
+                ),
                 "banded_score": round(banded, 2) if banded is not None else None,
                 "banded_score_measured_arms": (
                     round(banded_measured, 2)
@@ -1511,8 +1615,12 @@ def class_banded_trajectory(ours, ours_series, vendor, cases, profiles,
                 "band_arms": band_arms,
                 "band_arms_measured": band_arms_measured,
                 "gain_of_a_band_table": (
-                    round(banded - single[0], 2)
-                    if banded is not None else None
+                    round(banded_measured - single[0], 2)
+                    if banded_measured is not None else None
+                ),
+                "gain_of_a_band_table_with_the_model": (
+                    round(banded - single_model[0], 2)
+                    if banded is not None and single_model else None
                 ),
             }
         )
@@ -1686,19 +1794,19 @@ def main() -> int:
             print()
             print("the price of the class key: the table that re-captures when the "
                   "KV length crosses a band")
-            print("%5s %4s %14s %14s %14s %8s"
-                  % ("batch", "gqa", "one arm", "banded", "banded measured",
-                     "gain"))
+            print("%5s %4s %16s %16s %8s %16s"
+                  % ("batch", "gqa", "one arm", "banded", "gain",
+                     "banded model"))
             for row in banded:
-                print("%5d %4d %14s %14s %14s %8s"
+                print("%5d %4d %16s %16s %8s %16s"
                       % (row["batch"], row["gqa"],
                          ("%s %+.2f%%" % (row["one_arm"], row["one_arm_score"])),
-                         ("%+.2f%%" % row["banded_score"])
-                         if row["banded_score"] is not None else "-",
                          ("%+.2f%%" % row["banded_score_measured_arms"])
                          if row["banded_score_measured_arms"] is not None else "-",
                          ("%+.2f" % row["gain_of_a_band_table"])
-                         if row["gain_of_a_band_table"] is not None else "-"))
+                         if row["gain_of_a_band_table"] is not None else "-",
+                         ("%+.2f%%" % row["banded_score"])
+                         if row["banded_score"] is not None else "-"))
             print()
     print("the routing table that the model would build (the score of an arm "
           "is its worst profile over the KV lengths of the class):")

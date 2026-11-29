@@ -47,6 +47,20 @@ def _best(medians: dict[str, float]) -> str | None:
     return min(medians, key=lambda name: medians[name])
 
 
+def _drift_stats(values: list[float]) -> dict[str, Any]:
+    if not values:
+        return {"arms": 0}
+    ordered = sorted(values)
+    return {
+        "arms": len(values),
+        "median": statistics.median(ordered),
+        "mean": statistics.fmean(ordered),
+        "max": max(ordered),
+        "min": min(ordered),
+        "beyond_two_percent": sum(1 for v in values if abs(v) > 2.0),
+    }
+
+
 def compare(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     old_cases = {_key(c): c for c in old.get("cases", [])}
     new_cases = {_key(c): c for c in new.get("cases", [])}
@@ -54,6 +68,8 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
 
     per_case: list[dict[str, Any]] = []
     drifts: list[float] = []
+    vendor_drifts: list[float] = []
+    our_drifts: list[float] = []
     best_agree = 0
     best_total = 0
 
@@ -70,6 +86,10 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
                 continue
             drift = (new_med[name] / old_med[name] - 1.0) * 100.0
             drifts.append(drift)
+            if name == "vendor":
+                vendor_drifts.append(drift)
+            else:
+                our_drifts.append(drift)
             arms[name] = {"old_ms": old_med[name], "new_ms": new_med[name],
                           "drift_pct": drift}
         old_best = _best(old_med)
@@ -112,6 +132,14 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
             "max": max(drift_sorted) if drift_sorted else None,
             "min": min(drift_sorted) if drift_sorted else None,
         },
+        "drift_by_group": {
+            # The comparison of the two tables is a comparison against the
+            # vendor, so the uncertainty of the vendor arm is the uncertainty
+            # of the comparison.  The two groups are reported apart for that
+            # reason.
+            "vendor": _drift_stats(vendor_drifts),
+            "ours": _drift_stats(our_drifts),
+        },
         "best_arm_agreement": {
             "cases": best_total,
             "agree": best_agree,
@@ -141,6 +169,12 @@ def main() -> int:
     if drift["median"] is not None:
         print("drift %%  median %.2f  mean %.2f  max %+.2f  min %+.2f"
               % (drift["median"], drift["mean"], drift["max"], drift["min"]))
+    for group, stats in (payload.get("drift_by_group") or {}).items():
+        if not stats.get("arms"):
+            continue
+        print("  %-7s n=%3d  median %+6.2f  max %+6.2f  min %+6.2f  beyond 2%%: %d"
+              % (group, stats["arms"], stats["median"], stats["max"],
+                 stats["min"], stats["beyond_two_percent"]))
     print("best arm agrees     : %d of %d"
           % (agreement["agree"], agreement["cases"]))
     print("WROTE %s" % args.output)
