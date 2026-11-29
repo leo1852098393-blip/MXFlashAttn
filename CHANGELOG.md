@@ -1335,6 +1335,34 @@ records of the remote byte for byte.  The only binary that did not come back is
 source and its recipe are local, so a new instance rebuilds it.  The campaign of
 the next section had never been run, so no measurement was lost with it.
 
+**The campaign was broken, and the inventory found it.**  The instance was
+destroyed, so the campaign script was never run on a machine where nothing
+existed yet, and two faults sat in it.  The build helper tested for
+`mxmmadecv16$SUFFIX.so` in a variable that was never defined, which under
+`set -u` ends the script on the first build.  And the sweep compares against
+`mxmmadecv16_nw1.so`, the control arm of the merge of v3, and nothing in the
+script ever built it, so the third step of the campaign could not have found
+the file.  Both are fixed, and the campaign now also checks the digest of
+the four objects against the ones the measurements were taken with,
+refuses to measure a build it cannot identify, and checks the device, the
+compiler, the model and the room before it spends anything.
+
+**The card does not have to be the 64 GiB one.**  The sweep, which is the
+part that costs the hours, peaks at about three gibibytes: the two kibibytes
+of the cache at the largest batched shape, a half gibibyte of flush buffer,
+the private pool of the graph of the vendor and the partials.  The end to
+end run is what wanted the big card, and only because the engine takes eighty
+per cent of it: the weights of Qwen3-4B take 7.56 gibibytes and the profiling
+of the activations takes about 2.1 more, and the rest becomes the cache of
+the keys, which on the 64 gibibyte card held 302400 tokens while one request
+of 16384 tokens needs 2250.  A 32 gibibyte card holds about 116000 tokens and a
+16 gibibyte card about 22800, so every card of the three runs the whole
+campaign, and the size of the cache does not touch the number that is
+measured, which is one request.  The campaign now reads the card and sizes the
+engine itself.  The laws of the ceiling session are absolute constants of the
+card they were measured on, so the campaign probes the bandwidth of the new
+card first and says whether it is the same die.
+
 `scripts/run_ceiling_campaign.sh` now runs the batched sweep with the number
 of splits that was never probed, the sweep with the counts above sixty four,
 and the model over both sweeps, so the campaign produces the next list of
