@@ -2294,6 +2294,52 @@ bytes of it per warp, which is the whole of the arithmetic of this section:
 the count of a wave is the product of the CTAs per AP and the count per CTA,
 and at one request the only free variable is the number of CTAs per AP.
 
+### 4.19 The end to end run of the four arms, and the count that the served request wants
+
+**The operator sweep and the served request do not order the counts the same
+way.**  The sweep of section 4.18 says that at 8192 tokens and four query heads
+per key head the swizzled build is fastest at 104 counts: 0.0701 ms against
+0.0712 ms at 88 and 0.0717 ms at 52.  The end to end run says the opposite.
+Four arms, four repeats, and every arm sits in every position exactly once, so
+the position cancels out of the comparison:
+
+| arm | the table it names | median tok/s | against the vendor |
+| --- | --- | --- | --- |
+| vendor | none | 101.473 | - |
+| s88v17 | the table of the long context, the champion build, 88 counts | 108.729 | +7.15 % |
+| **swz52** | **the swizzled build, 52 counts** | **109.586** | **+8.00 %** |
+| swz104 | the swizzled build, 104 counts | 108.688 | +7.11 % |
+
+The spread of every arm is in the result file, and it is 0.4 % to 1.1 %, so the
+0.79 % between the two swizzled arms is outside the noise of the arms
+themselves.  The table of 52 counts wins.
+
+**Why the two orders differ.**  The sweep times one attention call with the KV
+cache cold and the pages scattered; the end to end run times a served request
+of thirty six layers, and the merge of the splits is paid once per layer.  The
+merge reads the partials of every split, so its cost grows with the count:
+the trace of section 4.17 measured 8.16 us at 88 counts.  A count of 104 asks
+the merge for twice the partials of a count of 52, and in the served request
+that price is paid thirty six times per step, while the decode saving of the
+higher count is paid once.  **The count that the operator wants is not the
+count that the served request wants**, and the second one is the number that
+ships.
+
+**What this does to the tables.**  The table of the long context names the
+champion build at 88 counts and is worth +7.15 % end to end.  The table of the
+swizzled build at 52 counts is worth +8.00 %, and it is the table that covers
+the KV lengths 128 to 12288 with a worst case of +13.89 % (section 4.18).
+The table of the swizzled build at 104 counts covers 512 to 12288 with a worst
+case of +15.42 %, and it is the worse table end to end.  **A table with the
+better worst case is the worse table**: the worst case is a property of the
+class, and the served request is a property of the request.
+
+**The count of the table is a deployment decision, not a kernel decision.**
+Every count that the table may name has to be measured end to end, and the
+measurement is not the sweep.  That is the open direction this campaign
+leaves behind, and it is a direction with a device and an hour in it, not a
+direction with a new kernel in it.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -2332,7 +2378,10 @@ and at one request the only free variable is the number of CTAs per AP.
 | the merge with the dimensions of a group split over more CTAs (mma_combine_v9.cpp, v18) | +1.8 % with two CTAs per group and +9.5 % with four, against the merge of v8 | rejected: the merge is not bound by the number of groups, and narrower reads cost more than the CTAs save |
 | the merge with sixteen warps (mma_combine_v9.cpp, v18) | +3.9 % against the merge of v8 at 88 splits | rejected, and it agrees with the record of the merge of v7 above |
 | two and four warps per CTA of the decode, at the counts of the fine sweep (mma_decode_kernel_v16.cpp with MXFA_NWARP, v18) | the best arm of the two warp build is -6.2 % against the vendor against -13.3 % for the champion, and the four warp build is +10.8 % | rejected: a CTA of two warps needs twice the shared memory and the card has 64 KiB of it per AP, so the wave holds six warps per AP instead of seven |
-| the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits |
+| the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits || the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits |
+| the table of the swizzled build at 104 counts, end to end (session 33) | 108.688 tok/s against 109.586 for the table at 52 counts and 108.729 for the table of the champion at 88 counts | rejected as the table of the campaign: the operator sweep wants 104 counts and the served request does not, because the merge of the splits is paid once per layer |
+| the table of the long context, the champion build at 88 counts, end to end (session 33) | 108.729 tok/s against 109.586 for the swizzled build at 52 counts | superseded: the swizzled layout is the better table end to end, not only at the operator level |
+
 
 ## 5.1 What is left
 
@@ -2431,6 +2480,30 @@ Three items were open, and all three are closed now:
   direction is not more warps.
 
 ---
+
+
+**What sections 4.17 and 4.18 close.**  The three items above were written
+before the split count was swept finely, and two of them are closed by the
+work of the campaign:
+
+* **The deployment assumption is part of the table.**  The answer above said
+  that a 128 token prompt in the profile set sends every class back to the
+  vendor.  The swizzled build of section 4.18 changes that answer: at 52
+  counts it wins at 128 tokens as well, and the table built for the four
+  profiles of the campaign covers the KV lengths 128 to 12288 with a worst
+  case of **+13.89 %**, against the +10.47 % of the table of the champion,
+  which could not cover 128 at all and started at 512.
+* **The merge is still 7.2 us against a floor of about 1 us.**  The direction
+  that had not been tried is the number of CTAs of the merge: the sum over
+  the splits does not couple the dimensions of a head, so the dimensions of a
+  group can be split over more CTAs.  It was built and measured in section
+  4.17 and it is worse: +1.8 % with two CTAs per group and +9.5 % with four,
+  against the merge of v8, and a template for every count changes nothing.
+  The merge is a launch cost and not an arithmetic cost, as section 4.2
+  said, and the only two ways to take the launch away are to fuse it into the
+  decode - measured in v15 and rejected, because the merge loses its
+  parallelism - and to overlap it with something else, and nothing can run
+  between the merge of a layer and the projection that consumes its result.
 
 ## 6. Reproduction
 

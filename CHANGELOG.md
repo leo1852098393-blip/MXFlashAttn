@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## Ceiling session eighteen: the end to end run of the four arms
+
+The campaign now has an end to end number that is not a projection.  Four arms
+of a balanced A/B - every arm in every position exactly once, four repeats -
+over a served request of 8128 prompt tokens and 64 generated ones, on the
+Qwen3-4B model, with the tokens of every arm checked against the vendor:
+
+| arm | the table it names | median tok/s | against the vendor |
+| --- | --- | --- | --- |
+| vendor | none | 101.473 | - |
+| s88v17 | the champion build at 88 counts | 108.729 | +7.15 % |
+| **swz52** | **the swizzled build at 52 counts** | **109.586** | **+8.00 %** |
+| swz104 | the swizzled build at 104 counts | 108.688 | +7.11 % |
+
+The table of the swizzled build at 52 counts is the table of the campaign.  It
+is 0.79 % faster than the table of the long context, and the spread of the arms
+is 0.4 % to 1.1 %, so the difference is outside the noise.
+
+**The count that the operator wants is not the count that the served request
+wants.**  The operator sweep puts the swizzled build at 8192 tokens and four
+query heads per key head fastest at 104 counts (0.0701 ms, against 0.0712 ms
+at 88 and 0.0717 ms at 52), and the end to end run puts the same build at 52
+counts first.  The merge of the splits reads the partials of every split and is
+paid once per layer, so in a request of thirty six layers a count of 104 asks
+for twice the partials of a count of 52 and pays for it thirty six times,
+while the decode saving of the higher count is paid once.  A table with the
+better worst case (the swizzled build at 104 counts, +15.42 %) is the worse
+table end to end: the worst case is a property of the class and the served
+request is a property of the request.
+
+Evidence: `docs/results/e2e_ab_session33.json`.
 ## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling
 
 v1.6.0 is a development line. It is not published: no tag, no PyPI upload, no
