@@ -1931,7 +1931,12 @@ Evidence: `docs/results/route_table_session12.json`,
 `docs/results/graph_profile_session12_s32.json`,
 `docs/results/graph_profile_session12_s64.json`,
 `docs/results/session12_vendor_*.json`,
-`docs/results/session12_table_*.json`.
+`docs/results/session12_table_*.json`,
+`docs/results/e2e_ab_session13.json`,
+`docs/results/e2e_ab_session14.json`,
+`docs/results/e2e_ab_session15_k1536.json`,
+`docs/results/e2e_ab_session15_k4096.json`,
+`docs/results/session1*_*.json`.
 
 ## 5. Negative records kept from this session
 
