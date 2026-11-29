@@ -296,7 +296,22 @@ def _graph_class(query, key_cache):
     return table.get(key)
 
 
-def _graph_mma_selection(query, key_cache):
+def _graph_kv_extent(key_cache, block_table):
+    """The KV length the captured graph can serve, in tokens.
+
+    The block table of a capture is padded to the KV extent of the graph, and
+    every block holds a page of the KV cache, so the extent is the width of
+    the block table times the page size.  The number of splits is baked into
+    the graph, so this extent is the range over which the baked decision has
+    to hold.
+    """
+    if block_table is None or getattr(block_table, "ndim", 0) != 2:
+        return None
+    page = int(key_cache.shape[1])
+    return int(block_table.shape[1]) * page
+
+
+def _graph_mma_selection(query, key_cache, block_table=None):
     """The capture-time decision: host-side, no device synchronisation.
 
     It returns the split count, the reason and the build that serves the
@@ -327,6 +342,19 @@ def _graph_mma_selection(query, key_cache):
         # The build that the table names is not the artifact that was
         # measured, so the measurement behind the table does not describe it.
         return None, mismatch, None
+    limit = entry.get("max_kv_len")
+    if limit:
+        extent = _graph_kv_extent(key_cache, block_table)
+        if extent is not None and extent > int(limit):
+            # The table was proven over a KV range that the graph can serve
+            # past, and the decision of the graph cannot be taken back at
+            # replay time, so the graph falls back to the vendor.
+            return (
+                None,
+                "graph_profile_kv_extent_beyond_the_table:%d>%d"
+                % (extent, int(limit)),
+                None,
+            )
     return int(splits), "graph_profile_class_match", build
 
 
@@ -600,7 +628,9 @@ def _try_mma_split_decode(
             if capturing:
                 # A capture may not synchronize with the device and bakes its
                 # decision, so the host-side routing table decides.
-                splits, selection, build = _graph_mma_selection(query, key_cache)
+                splits, selection, build = _graph_mma_selection(
+                    query, key_cache, block_table
+                )
                 if splits is None:
                     return skip(selection)
             else:
@@ -617,7 +647,9 @@ def _try_mma_split_decode(
             # split count has to come from the host-side routing table.  The
             # operator's limit still applies.
             limit = int(os.getenv("MXFA_MMA_SPLITS", "0") or 0)
-            graph_splits, _, build = _graph_mma_selection(query, key_cache)
+            graph_splits, _, build = _graph_mma_selection(
+                query, key_cache, block_table
+            )
             if graph_splits:
                 splits = max(1, min(limit, graph_splits))
                 selection = "forced_graph_profile"

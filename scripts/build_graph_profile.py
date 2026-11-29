@@ -44,6 +44,20 @@ def load_cases(path: Path) -> tuple[list[dict], dict]:
     return payload.get("cases", []), payload
 
 
+def _merge_case(base: dict, other: dict) -> dict:
+    """The union of the arms of two sweeps that measured the same shape.
+
+    A shape that two sweeps measured has two sets of arms, and the later
+    sweep only says something about the arms it measured.  Replacing the case
+    would throw the arms of the first sweep away.
+    """
+    for field in ("timing_samples_ms", "quality"):
+        target = base.setdefault(field, {})
+        for key, value in (other.get(field) or {}).items():
+            target[key] = value
+    return base
+
+
 def _parse_arm(label: str) -> tuple[int, str] | None:
     """The split count and the build of an arm label.
 
@@ -70,6 +84,28 @@ def _parse_arm(label: str) -> tuple[int, str] | None:
     if splits < 1:
         return None
     return splits, build
+
+
+def _winning_run(improvements: dict[int, float]) -> tuple[int, int] | None:
+    """The longest run of KV lengths where the arm is not slower than the vendor.
+
+    The number of splits is baked into a captured graph, and the graph serves
+    any KV length up to the extent it was captured at.  The arm therefore has
+    to be at least as fast as the vendor over that whole extent, and the run
+    says how far up the extent the arm is allowed to go.  A run that starts
+    above the shortest swept KV length says that the deployment must not
+    serve a context below it.
+    """
+    best = None
+    current = None
+    for kv in sorted(improvements):
+        if improvements[kv] < 0.0:
+            current = None
+            continue
+        current = (kv, kv) if current is None else (current[0], kv)
+        if best is None or (current[1] - current[0]) > (best[1] - best[0]):
+            best = current
+    return best
 
 
 def _case_improvements(case: dict) -> dict[tuple[int, str], float]:
@@ -306,6 +342,34 @@ def build_lifetime_classes(
         if not entry["error_gate_ok"]:
             route = "vendor"
             note = "the error gate failed"
+
+        # the KV range over which the chosen arm is not slower than the
+        # vendor, and the improvement of the arm at every swept KV length
+        improvements = {}
+        if best_arm is not None:
+            label = f"mma_s{best_arm[0]}" + (
+                f"_{best_arm[1]}" if best_arm[1] else ""
+            )
+            for kv in kv_lens:
+                vendor = entry["series"][kv].get("vendor")
+                candidate = entry["series"][kv].get(label)
+                if vendor is None or candidate is None or vendor <= 0.0:
+                    continue
+                improvements[kv] = (vendor - candidate) / vendor * 100.0
+        winning = _winning_run(improvements)
+        max_kv_len = winning[1] if winning else None
+        coverage_note = None
+        if route == "mma" and winning is None:
+            route = "vendor"
+            note = "the arm is slower than the vendor at every swept KV length"
+        elif route == "mma" and max_kv_len < kv_lens[-1]:
+            coverage_note = (
+                "the arm is not slower than the vendor up to a KV length of "
+                "%d; the swept range goes to %d, so a graph captured above "
+                "%d must not use this table" % (
+                    max_kv_len, kv_lens[-1], max_kv_len
+                )
+            )
         classes.append(
             {
                 "batch": entry["batch"],
@@ -321,6 +385,13 @@ def build_lifetime_classes(
                 "lifetime_improvement_pct": round(best_score, 4),
                 "request_profiles": best_per_profile or [],
                 "note": note,
+                "coverage_note": coverage_note,
+                "kv_range": list(winning) if winning else None,
+                "max_kv_len": max_kv_len,
+                "improvement_by_kv_len": {
+                    str(kv): round(value, 4)
+                    for kv, value in sorted(improvements.items())
+                },
                 "kv_lens": kv_lens,
             }
         )
@@ -419,6 +490,25 @@ def build_classes(
             route = "vendor"
         if not entry["error_gate_ok"]:
             route = "vendor"
+        improvements = {}
+        if best_arm is not None:
+            for kv, per_len in entry["by_kv_len"].items():
+                value = per_len.get(best_arm)
+                if value is not None:
+                    improvements[int(kv)] = value
+        winning = _winning_run(improvements)
+        max_kv_len = winning[1] if winning else None
+        coverage_note = None
+        if route == "mma" and winning is None:
+            route = "vendor"
+        elif route == "mma" and max_kv_len < sorted(entry["kv_lens"])[-1]:
+            coverage_note = (
+                "the arm is not slower than the vendor up to a KV length of "
+                "%d; the swept range goes to %d, so a graph captured above "
+                "%d must not use this table" % (
+                    max_kv_len, sorted(entry["kv_lens"])[-1], max_kv_len
+                )
+            )
         classes.append(
             {
                 "batch": entry["batch"],
@@ -431,6 +521,9 @@ def build_classes(
                 "build": best_arm[1] if best_arm else None,
                 "worst_case_improvement_pct": round(best_worst, 4),
                 "median_improvement_pct": round(best_median, 4),
+                "kv_range": list(winning) if winning else None,
+                "max_kv_len": max_kv_len,
+                "coverage_note": coverage_note,
                 "kv_lens": sorted(entry["kv_lens"]),
                 "improvement_by_kv_len": {
                     seqlen: {
@@ -458,13 +551,26 @@ def build_payload(
     build_recipe: dict[str, str] | None = None,
 ) -> dict:
     cases: list[dict] = []
+    index: dict[tuple, dict] = {}
     provenance: list[dict] = []
     digests: set[str] = set()
     devices: set[str] = set()
     builds: dict[str, object] = {}
     for path in sources:
         loaded, payload = load_cases(path)
-        cases.extend(loaded)
+        for case in loaded:
+            key = (
+                int(case["batch"]),
+                int(case["seqlen"]),
+                int(case["gq"]),
+                int(case["head_dim"]),
+            )
+            if key in index:
+                # two sweeps of the same shape: the arms of both are kept
+                _merge_case(index[key], case)
+            else:
+                index[key] = case
+                cases.append(case)
         provenance.append(
             {
                 "path": str(path),
