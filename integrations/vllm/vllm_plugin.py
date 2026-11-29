@@ -480,7 +480,7 @@ class MXFlashAttnImpl(FlashAttentionImpl):
         try:
             result, _ = decode_forward(
                 query, kv_cache, attn_metadata, softmax_scale=self.scale,
-                causal=bool(attn_metadata.causal),
+                causal=bool(attn_metadata.causal), out=output,
             )
         except DecoderAdapterBlocked as exc:
             if _plugin_log:
@@ -518,7 +518,12 @@ class MXFlashAttnImpl(FlashAttentionImpl):
                 f"MXFlashAttn decoder output size mismatch: target={tuple(target.shape)} "
                 f"result={tuple(result.shape)}"
             )
-        target.copy_(result.reshape_as(target))
+        if result.data_ptr() != target.data_ptr():
+            # The tensor-core kernel writes into the buffer of the caller, so
+            # there is nothing to copy.  The vendor attention returns a new
+            # tensor, and the copy of a few kilobytes has a fixed cost of
+            # about ten microseconds on this card.
+            target.copy_(result.reshape_as(target))
         return output
 
 

@@ -439,6 +439,31 @@ def _mma_output_buffer(batch, q_heads, head_dim, dtype, device):
     return buffer
 
 
+def _mma_output_target(out, batch, q_heads, head_dim, dtype, device):
+    """The buffer the kernel writes into, the caller's own when it fits.
+
+    The caller of the attention owns the output buffer, and the kernel can
+    write into it.  A separate buffer needs a copy afterwards, and a device to
+    device copy of a few kilobytes has a fixed cost of about ten microseconds
+    on this card: the trace of a decode step shows one such copy per layer per
+    step, which is a fifth of the time the attention itself takes.  The
+    vendor attention cannot avoid it, because the interface of the vendor
+    kernel returns a new tensor instead of writing into a buffer of the
+    caller.
+    """
+    if out is None or os.getenv("MXFA_MMA_DIRECT_OUT", "1") != "1":
+        return _mma_output_buffer(batch, q_heads, head_dim, dtype, device)
+    target = out[:batch]
+    if (
+        target.dtype != dtype
+        or target.device != device
+        or not target.is_contiguous()
+        or target.numel() != batch * q_heads * head_dim
+    ):
+        return _mma_output_buffer(batch, q_heads, head_dim, dtype, device)
+    return target.view(batch, q_heads, head_dim)
+
+
 def _load_mma_profile():
     global _MMA_PROFILE, _MMA_PROFILE_PATH, _MMA_PROFILE_ERROR
     path = os.getenv("MXFA_MMA_PROFILE", "").strip()
@@ -601,6 +626,7 @@ def _try_mma_split_decode(
        cache_seqlens: torch.Tensor,
        *,
        softmax_scale: float,
+       out: torch.Tensor | None = None,
 ):
     """Use the C500 tensor-core decode kernel when enabled and applicable."""
     debug_path = os.getenv("MXFLASHATTN_M1_DEBUG_LOG")
@@ -688,8 +714,8 @@ def _try_mma_split_decode(
 
         extension = _load_mma_extension(build)
         stream = torch.cuda.current_stream().cuda_stream
-        output = _mma_output_buffer(
-            batch, q_heads, head_dim, query.dtype, query.device)
+        output = _mma_output_target(
+            out, batch, q_heads, head_dim, query.dtype, query.device)
         o_scratch = lse_scratch = 0
         if splits > 1:
             scratch = _mma_split_scratch(
@@ -976,6 +1002,7 @@ def decode_forward(
     *,
     softmax_scale: float,
     causal: bool = True,
+    out: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, DecoderLayout]:
     """Run the verified one-token paged decode path through MXFlashAttn.
 
@@ -1023,7 +1050,8 @@ def decode_forward(
                 f"only_single_token_decode_supported:max_query_len={int(getattr(attn_metadata, 'max_query_len', 0))}"
             )
         return _decode_forward_graph(query, kv_cache, attn_metadata,
-                                     softmax_scale=softmax_scale, causal=causal)
+                                     softmax_scale=softmax_scale, causal=causal,
+                                     out=out)
     if _transparent_enabled():
         # Transparent mode still only owns the verified one-token decoder
         # contract. Prefill has one seq_lens entry but many query tokens, so
@@ -1101,7 +1129,7 @@ def decode_forward(
                                query.shape[1], query.shape[2]), layout
     result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
-        softmax_scale=softmax_scale,
+        softmax_scale=softmax_scale, out=out,
     )
     if result is None:
         result = _try_m1_split_decode(
@@ -1140,6 +1168,7 @@ def _decode_forward_graph(
     *,
     softmax_scale: float,
     causal: bool = True,
+    out: torch.Tensor | None = None,
 ):
     """Run the static-shape graph decode using MetaX's split decode metadata.
 
@@ -1184,7 +1213,7 @@ def _decode_forward_graph(
                                q.shape[3]), None
     result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
-        softmax_scale=softmax_scale,
+        softmax_scale=softmax_scale, out=out,
     )
     if result is None:
         result = _try_m1_split_decode(

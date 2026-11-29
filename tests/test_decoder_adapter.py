@@ -257,9 +257,11 @@ class FakeMmaExtension:
     def __init__(self):
         self.decode_splits = []
         self.combine_splits = []
+        self.output_ptrs = []
 
     def decode(self, *args):
         self.decode_splits.append(args[17])
+        self.output_ptrs.append(args[3])
 
     def combine(self, *args):
         self.combine_splits.append(args[7])
@@ -685,3 +687,70 @@ def test_mma_graph_capture_clamps_forced_split_to_one(monkeypatch):
     assert result.shape == (1, 16, 128)
     assert extension.decode_splits == [1]
     assert extension.combine_splits == []
+
+
+def test_mma_writes_into_the_output_buffer_of_the_caller(monkeypatch):
+    """The kernel writes into the buffer the caller owns.
+
+    A separate buffer needs a copy afterwards, and a device to device copy of
+    a few kilobytes has a fixed cost of about ten microseconds on this card:
+    the trace of a decode step shows one such copy per layer per step.
+    """
+    extension = FakeMmaExtension()
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    monkeypatch.setenv("MXFA_MMA_DECODE", "1")
+    monkeypatch.setenv("MXFA_MMA_SPLITS", "4")
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+
+    out = torch.zeros((1, 16 * 128), dtype=torch.float16)
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
+        out=out,
+    )
+
+    assert result.shape == (1, 16, 128)
+    assert result.data_ptr() == out.data_ptr()
+    assert extension.output_ptrs == [out.data_ptr()]
+
+
+def test_mma_keeps_its_own_buffer_when_the_output_does_not_fit(monkeypatch):
+    """A buffer of another type is not written into."""
+    extension = FakeMmaExtension()
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    monkeypatch.setenv("MXFA_MMA_DECODE", "1")
+    monkeypatch.setenv("MXFA_MMA_SPLITS", "4")
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+
+    out = torch.zeros((1, 16 * 128), dtype=torch.float32)
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
+        out=out,
+    )
+
+    assert result.dtype == torch.float16
+    assert result.data_ptr() != out.data_ptr()
+    assert extension.output_ptrs != [out.data_ptr()]
+
+
+def test_mma_direct_output_can_be_turned_off(monkeypatch):
+    """The direct write is a switch, so the old path stays reachable."""
+    extension = FakeMmaExtension()
+    query, key, value, block_table, cache_seqlens = make_mma_case()
+    monkeypatch.setenv("MXFA_MMA_DECODE", "1")
+    monkeypatch.setenv("MXFA_MMA_SPLITS", "4")
+    monkeypatch.setenv("MXFA_MMA_DIRECT_OUT", "0")
+    monkeypatch.setattr(decoder_adapter, "_load_mma_extension", lambda build=None: extension)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: type("S", (), {"cuda_stream": 0})())
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+
+    out = torch.zeros((1, 16 * 128), dtype=torch.float16)
+    result = decoder_adapter._try_mma_split_decode(
+        query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
+        out=out,
+    )
+
+    assert result.data_ptr() != out.data_ptr()
