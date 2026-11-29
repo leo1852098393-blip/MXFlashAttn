@@ -1444,6 +1444,14 @@ because its range ends at 6144 and the 64 split table is served because its
 range ends at 12288; the dispatch log of the refused arm has no
 `mma_split_decode` event in it at all.
 
+At a context of 8192 tokens the three arms measure 99.640, 100.050 and
+101.848 tok/s for the vendor, 98.862, 100.769 and 100.957 for the refused
+table and 104.055, 103.090 and 104.153 for the served one: **+4.00 percent
+over the median of the vendor and +3.24 percent over its mean**, and
++4.43, +3.04 and +2.26 percent round by round.  The refused arm has no
+`mma_split_decode` event in any of its three rounds and the served arm has
+36 of them in every round.
+
 **The model had to be fixed to say any of this.**  The fit of the fixed
 cost is a quadratic in the number of splits, and past the point where it
 turns over it predicts a negative time: the model published -2672 us and a

@@ -100,7 +100,7 @@
         }
       ],
       "note": null,
-      "coverage_note": "the arm is not slower than the vendor up to a KV length of 6144; the swept range goes to 32768, so a graph captured above 6144 must not use this table",
+      "coverage_note": "the arm is not slower than the vendor between the KV lengths 128 and 6144; the swept range goes to 32768, so a graph captured above 6144 must not use this table, and the deployment must not serve a context below 128",
       "kv_range": [
         128,
         6144
@@ -176,7 +176,7 @@
         }
       ],
       "note": null,
-      "coverage_note": "the arm is not slower than the vendor up to a KV length of 6144; the swept range goes to 32768, so a graph captured above 6144 must not use this table",
+      "coverage_note": "the arm is not slower than the vendor between the KV lengths 128 and 6144; the swept range goes to 32768, so a graph captured above 6144 must not use this table, and the deployment must not serve a context below 128",
       "kv_range": [
         128,
         6144

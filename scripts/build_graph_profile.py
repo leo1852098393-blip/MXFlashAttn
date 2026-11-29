@@ -362,12 +362,13 @@ def build_lifetime_classes(
         if route == "mma" and winning is None:
             route = "vendor"
             note = "the arm is slower than the vendor at every swept KV length"
-        elif route == "mma" and max_kv_len < kv_lens[-1]:
+        elif route == "mma" and (max_kv_len < kv_lens[-1] or winning[0] > kv_lens[0]):
             coverage_note = (
-                "the arm is not slower than the vendor up to a KV length of "
-                "%d; the swept range goes to %d, so a graph captured above "
-                "%d must not use this table" % (
-                    max_kv_len, kv_lens[-1], max_kv_len
+                "the arm is not slower than the vendor between the KV lengths "
+                "%d and %d; the swept range goes to %d, so a graph captured "
+                "above %d must not use this table, and the deployment must "
+                "not serve a context below %d" % (
+                    winning[0], max_kv_len, kv_lens[-1], max_kv_len, winning[0]
                 )
             )
         classes.append(
@@ -503,10 +504,12 @@ def build_classes(
             route = "vendor"
         elif route == "mma" and max_kv_len < sorted(entry["kv_lens"])[-1]:
             coverage_note = (
-                "the arm is not slower than the vendor up to a KV length of "
-                "%d; the swept range goes to %d, so a graph captured above "
-                "%d must not use this table" % (
-                    max_kv_len, sorted(entry["kv_lens"])[-1], max_kv_len
+                "the arm is not slower than the vendor between the KV lengths "
+                "%d and %d; the swept range goes to %d, so a graph captured "
+                "above %d must not use this table, and the deployment must "
+                "not serve a context below %d" % (
+                    winning[0], max_kv_len, sorted(entry["kv_lens"])[-1],
+                    max_kv_len, winning[0],
                 )
             )
         classes.append(

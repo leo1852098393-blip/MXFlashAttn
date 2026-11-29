@@ -1865,6 +1865,22 @@ at 6144 - and the 64 split table is served, because its range ends at
 12288.  The dispatch log of the refused arm has no `mma_split_decode` event
 in it at all, which is the gate proving itself on the device.
 
+A third campaign ran the three arms at a context of 8192 tokens, with the
+gate in place:
+
+| arm | round 1 | round 2 | round 3 | mean | median |
+| --- | --- | --- | --- | --- | --- |
+| vendor | 99.640 | 100.050 | 101.848 | 100.513 | 100.050 |
+| table, 32 splits (refused) | 98.862 | 100.769 | 100.957 | 100.196 | 100.769 |
+| table, 64 splits (served) | 104.055 | 103.090 | 104.153 | 103.766 | 104.055 |
+
+The refused arm has no `mma_split_decode` event in any of its three rounds
+and the served arm has 36 of them in every round.  The served table is
++4.43, +3.04 and +2.26 percent over the vendor of the same round, and +3.24
+percent over the mean of the vendor: this is the configuration that can be
+deployed, because the graph of its capture cannot serve past the range of
+the table.
+
 **The model had to be fixed to say any of this.**  The fit of the fixed
 cost is a quadratic in the number of splits, and past the point where it
 turns over it predicts a cost that shrinks as the number of splits grows:
