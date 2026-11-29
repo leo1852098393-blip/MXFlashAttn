@@ -1881,6 +1881,21 @@ percent over the mean of the vendor: this is the configuration that can be
 deployed, because the graph of its capture cannot serve past the range of
 the table.
 
+**The gain is a function of the context length.**  The operator sweep says the
+MMA path wins by +18.67 percent at 1536 tokens of KV and by +6.87 percent at
+8192, so the end to end gain could have been expected to shrink as the
+context grows.  It does not, because the attention operator is a growing
+share of a decode step.  The same three arms, at three contexts:
+
+| context | vendor tok/s | our table tok/s | gain |
+| --- | --- | --- | --- |
+| 1536 | 113.671 | 114.982 | +1.15 % |
+| 4096 | 107.177 | 110.886 | +3.46 % |
+| 8192 | 100.513 | 103.766 | +3.24 % |
+
+The path pays off from about four thousand tokens of context on, and the
+table of the workload names 64 splits over the whole range.
+
 **The model had to be fixed to say any of this.**  The fit of the fixed
 cost is a quadratic in the number of splits, and past the point where it
 turns over it predicts a cost that shrinks as the number of splits grows:

@@ -1452,6 +1452,15 @@ over the median of the vendor and +3.24 percent over its mean**, and
 `mma_split_decode` event in any of its three rounds and the served arm has
 36 of them in every round.
 
+**The end to end gain is a function of the context length.**  The same two
+arms at three contexts measure 113.671 against 114.982 tok/s at 1536
+tokens of context, 107.177 against 110.886 at 4096 and 100.513 against
+103.766 at 8192: **+1.15, +3.46 and +3.24 percent**.  The operator gain
+shrinks with the context (+18.67 percent at 1536, +6.87 percent at 8192)
+but the end to end gain does not, because the attention operator is a
+growing share of a decode step.  The path pays off from about four
+thousand tokens of context on.
+
 **The model had to be fixed to say any of this.**  The fit of the fixed
 cost is a quadratic in the number of splits, and past the point where it
 turns over it predicts a negative time: the model published -2672 us and a
