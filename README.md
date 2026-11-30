@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![PyPI](https://img.shields.io/pypi/v/mxflashattn.svg)](https://pypi.org/project/mxflashattn/)
 
-**版本**：v1.5.0（2026-10-24） · **设备**：MetaX C500 64 GiB ·
+**版本**：v1.6.0（发布候选，尚未上传；最新已发布 v1.5.0） · **设备**：MetaX C500 64 GiB ·
 **已验证引擎**：vLLM 0.17.0 / 0.28.0 · **许可证**：Apache-2.0
 
 MXFlashAttn 把自研 Attention 优化接入真实 C500 推理链路：读取 vLLM paged
@@ -22,12 +22,15 @@ MetaX vendor 路径。
 
 | 结论 | 实测范围 | 证据 |
 | --- | --- | --- |
+| 自研 MMA 路径在真实推理里端到端 **+9.47%**（batch=1，12288 token 上下文），batch 8/16/32 上与厂商的差距在 **1.3%** 以内 | vLLM 0.17.0，Qwen3-4B，同轮对照 | [天花板文档](docs/C500_CEILING_STAGING_PATH_20261127.md) |
+| 注意力与权重两条内存线都贴着卡片的读屋顶：**1433 GB/s** 与 **1408 GB/s**（读峰值 1611 GB/s） | 同一台 C500，算子级测量 + 真实解码步的逐步 trace 解析 | [4.29 节](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | M1 达到项目 v7 路径的 **2.67-3.54x**，达到 MetaX vendor 吞吐的 **79.2%-86.5%** | vLLM 0.17.0，Qwen3-4B/8B，4 组长 decode workload | [复测报告](docs/V1_5_017_RECHECK.md) |
 | MMA 中位延迟 `43.520 us`，vendor 为 `46.592 us`，该精确 shape 低约 **6.6%** | FP16，batch=1，KV=128，32 Q heads / 8 KV heads，GQA=4，head_dim=128，split=4 | [发布复核](docs/V1_5_RELEASE_VALIDATION.md) |
 | 自研路径已进入真实 EngineCore worker，并可区分候选命中、回退与未标定输入 | vLLM 0.17.0 / 0.28.0 的 C500 实例 | [证据索引](docs/EVIDENCE.md) |
 
 这里的 v7 是项目自有历史内核，不是 MetaX vendor。MMA 的 6.6% 是一个精确
-算子 shape 的结果，不是端到端请求加速结论。
+算子 shape 的结果，不是端到端请求加速结论；v1.6.0 的 +9.47% 才是端到端
+请求级结论，且只在 batch=1 的单请求区间成立。
 
 | 你想了解什么 | 从这里开始 |
 | --- | --- |
@@ -87,7 +90,7 @@ MXFlashAttn 围绕这条完整链路建设。项目的目标不是只展示一�
 ### 3. 把后端注册送进真正执行它的进程
 
 vLLM 会在独立解释器中创建 EngineCore。只在启动脚本注册后端，会出现父进程
-显示 `registered=true`、worker 仍走 vendor 的假阳性。v1.5.0 通过
+显示 `registered=true`、worker 仍走 vendor 的假阳性。MXFlashAttn 通过
 `vllm.general_plugins` entry point 在各进程重复注册，并在报告成功前检查
 最终解析到的实现类。
 
@@ -158,7 +161,7 @@ Qwen3-4B / 8B 每组生成 1024 token，关闭 prefix caching。四组 workload
 ### Python API
 
 ```bash
-python -m pip install mxflashattn==1.5.0
+python -m pip install mxflashattn==1.6.0
 ```
 
 ```python

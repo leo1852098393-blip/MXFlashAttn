@@ -1,8 +1,8 @@
 # MXFlashAttn Evidence Index
 
-Version: v1.5.0
+Version: v1.6.0 (release candidate)
 
-Updated: 2026-10-24
+Updated: 2026-11-30
 
 This index maps every headline claim to its measurement scope, public data, and
 explicit limitation. Results from different MACA, PyTorch, or vLLM stacks are
@@ -24,6 +24,11 @@ project v7 is never presented as a result relative to MetaX vendor.
 
 | Claim | Scope | Public evidence | Limit |
 | --- | --- | --- | --- |
+| The in-house MMA path is `+9.47%` end to end on a single request | vLLM 0.17.0, Qwen3-4B, FP16, 12288-token context, batch 1, same-session control | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md), [`results/e2e_ab_session41_b1.json`](results/e2e_ab_session41_b1.json) | Single-request regime; at batch 8/16/32 the same path is within `1.3%` of vendor, not ahead |
+| The attention decode kernel is at the read roofline of the card | FP16, Qwen3-4B, `1433 GB/s` against the `1611 GB/s` read peak of the C500, operator level | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md) | Operator level; the roofline number is the measured read peak of one card |
+| The weight GEMV of a decode step is at the read roofline of the card | FP16, Qwen3-4B, `1408 GB/s` for the `8.045 GB` a step reads, parsed from the trace of a running server | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md) (4.29), [`results/gemv_step_session45.json`](results/gemv_step_session45.json) | bf16 weights; eight-bit weights would move half the bytes |
+| A routing table refuses a request it cannot serve and sends it to the vendor | CUDA-graph capture, KV extent against the proven range of the table | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md) (4.23, 4.28), [`tests/test_kv_range_gate.py`](../tests/test_kv_range_gate.py) | The table of the campaign covers 12288 tokens; above it the vendor serves the request |
+| A page belongs to a sequence when its first key is inside it | One comparison, no division, no runtime bound of its own; the wide rows of a service | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md) (4.27), [`tests/test_kv_range_gate.py`](../tests/test_kv_range_gate.py) | The rule is about the page table, not about the sequence length |
 | M1 reaches `2.67-3.54x` project v7 | Qwen3-4B/8B, vLLM 0.17.0, four 1024-token long-decode workloads | [`V1_5_017_RECHECK.md`](V1_5_017_RECHECK.md), [`results/readme-data-2026-10-24.json`](results/readme-data-2026-10-24.json) | v7 is an in-house historical baseline |
 | M1 reaches `79.2%-86.5%` of vendor throughput | Same four vLLM 0.17.0 workloads | [`V1_5_017_RECHECK.md`](V1_5_017_RECHECK.md), [throughput chart](results/readme-vllm017-e2e-2026-10-23.png) | M1 remains `13.5%-20.8%` below vendor |
 | MMA median latency is `43.520 us` vs vendor `46.592 us` | Qwen3-4B, FP16, batch 1, KV 128, 32 Q heads, 8 KV heads, GQA 4, head dimension 128, split 4, 100 rounds | [source sweep](results/c500-mma-qwen3-4b-hkv8-2026-10-24.json), [exact profile](results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json), [`V1_5_RELEASE_VALIDATION.md`](V1_5_RELEASE_VALIDATION.md) | One exact operator shape; not an end-to-end speedup |

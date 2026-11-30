@@ -1,6 +1,6 @@
 # MXFlashAttn
 
-**MXFlashAttn 1.5.0** provides a FlashAttention-compatible Python API and an
+**MXFlashAttn 1.6.0** provides a FlashAttention-compatible Python API and an
 observable paged-decode integration for **MetaX C500 / MXMACA**.
 
 The package combines:
@@ -18,7 +18,7 @@ and registration entry point.
 ## Install
 
 ```bash
-python -m pip install mxflashattn==1.5.0
+python -m pip install mxflashattn==1.6.0
 ```
 
 Base requirements:
@@ -30,7 +30,7 @@ Base requirements:
 For the vLLM 0.17 dependency contract:
 
 ```bash
-python -m pip install "mxflashattn[vllm]==1.5.0"
+python -m pip install "mxflashattn[vllm]==1.6.0"
 ```
 
 MetaX deployments normally provide their own compatible PyTorch, vLLM, and
@@ -105,14 +105,21 @@ A performance result is attributed to MXFlashAttn only when the associated
 
 ## Verified Scope
 
-| Area | v1.5.0 status |
+| Area | v1.6.0 status |
 | --- | --- |
 | M1 decode | FP16 / BF16, head dimensions 64 / 128, GQA ratios 2 / 4 / 8 |
-| vLLM 0.17.0 | Real Qwen3-4B/8B generation, M1 dispatch, fallback, and long-decode measurements |
+| vLLM 0.17.0 | Real Qwen3-4B/8B generation, M1 and MMA dispatch, the routing table, the captured graph, the safe fallback to vendor, and long-decode measurements |
 | vLLM 0.28.0 | EngineCore plugin registration, real M1 dispatch, and a Qwen3-8B shape matrix |
-| MMA decode | FP16 single-token decode, exact calibrated profiles only |
+| MMA decode | FP16 single-token decode, routed by a shape class and a KV range; the table of the campaign covers 12288 tokens |
 | Prefill | MetaX vendor production path; chunked prefill remains a correctness reference |
 | Backward | Explicit MetaX provider integration; no in-house backward kernel |
+
+In v1.6.0 the in-house path is **+9.47%** on a real request at a batch of one
+and a context of 12288 tokens (111.208 against 101.587 tok/s on one C500),
+and within 1.3% of the vendor at a batch of 8, 16 and 32.  Both memory-bound
+lines of a decode step were measured against the read peak of the card: the
+attention at 1433 GB/s and the weight GEMV at 1408 GB/s, against a read peak
+of 1611 GB/s.
 
 In four vLLM 0.17.0 long-decode workloads, M1 delivered 2.67-3.54x the
 throughput of the project's historical v7 path and reached 79.2%-86.5% of
@@ -132,11 +139,13 @@ request-speedup claim.
 
 - Prefill and unprofiled decode shapes retain the MetaX vendor path.
 - M1 requires its documented dtype, layout, head-dimension, and GQA contract.
-- MMA requires an exact profile match, including KV heads, page size, binary
-  variant, and shared-object identity.
+- MMA requires a routing-table match: the shape class, the KV range the table
+  was proven over, the KV heads, the page size, the binary variant, and the
+  identity of the shared object.  A request outside the range is served by
+  the vendor.
 - Short or low-concurrency requests may not benefit from M1.
 - FP8 KV cache, multi-card execution, SGLang, GQ=7, and general TTFT gains are
-  not v1.5.0 support claims.
+  not v1.6.0 support claims.
 - Unsupported API options fail explicitly or follow a documented fallback.
 
 ## Development and Audit

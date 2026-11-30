@@ -10,7 +10,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![PyPI](https://img.shields.io/pypi/v/mxflashattn.svg)](https://pypi.org/project/mxflashattn/)
 
-**Version**: v1.5.0 (2026-10-24) · **Device**: MetaX C500 64 GiB ·
+**Version**: v1.6.0 (release candidate, not uploaded; latest published v1.5.0) · **Device**: MetaX C500 64 GiB ·
 **Verified engines**: vLLM 0.17.0 / 0.28.0 · **License**: Apache-2.0
 
 MXFlashAttn brings in-house Attention optimization into a real C500 inference
@@ -23,13 +23,16 @@ the MetaX vendor path.
 
 | Result | Measured scope | Evidence |
 | --- | --- | --- |
+| The in-house MMA path is **+9.47%** end to end on a real request (batch 1, 12288-token context), and within **1.3%** of vendor at batch 8/16/32 | vLLM 0.17.0, Qwen3-4B, same-session control | [Ceiling document](docs/C500_CEILING_STAGING_PATH_20261127.md) |
+| Both memory-bound lines of a decode step sit at the card's read roofline: **1433 GB/s** for attention and **1408 GB/s** for the weight GEMV (read peak 1611 GB/s) | One C500, operator-level measurement plus a per-step parse of a real decode trace | [Section 4.29](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | M1 delivers **2.67-3.54x** project-v7 throughput and reaches **79.2%-86.5%** of MetaX vendor throughput | vLLM 0.17.0, Qwen3-4B/8B, four long-decode workloads | [Recheck report](docs/V1_5_017_RECHECK.md) |
 | MMA median latency is `43.520 us` versus vendor `46.592 us`, about **6.6% lower at this exact shape** | FP16, batch=1, KV=128, 32 Q heads / 8 KV heads, GQA=4, head_dim=128, split=4 | [Release validation](docs/V1_5_RELEASE_VALIDATION.md) |
 | In-house paths execute inside the real EngineCore worker, with distinct candidate, fallback, and unprofiled records | C500 instances with vLLM 0.17.0 / 0.28.0 | [Evidence index](docs/EVIDENCE.md) |
 
 Project v7 is an in-house historical kernel, not the MetaX vendor baseline.
 The 6.6% MMA result covers one exact operator shape and is not an end-to-end
-request-speedup claim.
+request-speedup claim. The +9.47% of v1.6.0 is an end-to-end request-level
+result, and it holds in the single-request regime only.
 
 | What you need | Start here |
 | --- | --- |
@@ -93,7 +96,7 @@ CTA. After the fix:
 
 vLLM may create EngineCore in a separate interpreter. Launcher-only
 registration can therefore print `registered=true` while the worker continues
-to use vendor. v1.5.0 publishes a `vllm.general_plugins` entry point, repeats
+to use vendor. MXFlashAttn publishes a `vllm.general_plugins` entry point, repeats
 registration in every process, and verifies the resolved implementation class
 before reporting success.
 
@@ -171,7 +174,7 @@ Data and method: [MMA Split-KV notes](docs/V1_5_MMA_KV_SPLIT.md) ·
 ### Python API
 
 ```bash
-python -m pip install mxflashattn==1.5.0
+python -m pip install mxflashattn==1.6.0
 ```
 
 ```python
