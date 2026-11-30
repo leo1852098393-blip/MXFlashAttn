@@ -1,0 +1,17 @@
+cycles 63, the head is at the position 0 of the cycle
+head: 63 calls, median 475.65 us, min 472.58, max 488.70, total 29.966 ms
+
+=== the four projections of a layer
+  qkv      gemvt<64>        24.10 us x 36 layers =    867.6 us      1.132 GB/step    1305.3 GB/s
+  o_proj   gemvtwave<512>   18.46 us x 36 layers =    664.6 us      0.755 GB/step    1136.1 GB/s
+  gate_up  gemvt<128>       67.13 us x 36 layers =   2416.6 us      3.586 GB/step    1483.9 GB/s
+  down     gemvtwave<64>    35.85 us x 36 layers =   1290.6 us      1.793 GB/step    1389.3 GB/s
+  lm_head  gemvt<128>      475.65 us x 1        =    475.6 us      0.778 GB/step    1635.5 GB/s
+
+the step: 5715.1 us, 8.045 GB, 1407.6 GB/s
+
+=== every call, by shape
+  gemvt<128>      2332 calls   182.825 ms    78.40 us each
+  gemvtwave<64>   2268 calls    81.434 ms    35.91 us each
+  gemvt<64>       2268 calls    54.746 ms    24.14 us each
+  gemvtwave<512>  2268 calls    41.945 ms    18.49 us each

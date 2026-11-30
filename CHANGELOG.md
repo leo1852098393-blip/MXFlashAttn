@@ -1,5 +1,52 @@
 # CHANGELOG
 
+- Session twenty three: the weight GEMV, the half of the step that nobody
+  measured.
+  - The traffic is fixed by the model:  Qwen3-4B in bfloat16 reads 8.045 GB
+    of weights per decode step, 4.022 G parameters, 100.9 M of them per layer
+    across the thirty six layers and 389 M of the head.  At the 1611 GB/s read
+    peak of the C500 that is 4.99 ms of a step, which is the roofline of the
+    weight GEMV.
+  - The trace of the running server says what is actually paid:  the weight
+    GEMV calls come in a cycle of exactly 145 calls, and the cycle repeats
+    exactly sixty three times in the window of the trace - one head and four
+    projections for each of the thirty six layers.  That is 5.715 ms of a
+    step, 8.045 GB, 1408 GB/s, which is 87.4 per cent of the read peak.  The
+    whole step is 9.33 ms of wall clock, 107 tok/s with the profiler on,
+    against the 111 tok/s of the end to end run of the campaign:  the trace is
+    the same engine.
+  - The matrix to shape map is exact, because the order inside a step is
+    fixed by the model:  the fused qkv at 1305 GB/s, o_proj at 1136, the fused
+    gate and up at 1484, down_proj at 1389, and the head at 1636 GB/s, which
+    is above the read peak of the campaign.  1611 GB/s is a probe and not a
+    wall.  The two small projections are the only gap left on this line:
+    260 us of a step, 2.8 per cent of a token, if they ran at the rate of the
+    big ones.
+  - The first micro benchmark of the weights said 14.541 ms per step, and it
+    was wrong twice:  the instrument paid a window of 30 us for each of the
+    253 matrices of a step, which is 6.9 ms of pure instrument, and the model
+    of the step did not fuse the projections.  Measured the way the model
+    runs it, one graph of 145 calls is 6.167 ms and the unfused structure of
+    253 calls is 7.659 ms.  The 14.541 ms is 6.167 ms of work, 1.492 ms of
+    the price of not fusing and 6.882 ms of the price of the instrument.
+  - The control settles the headroom:  a pure read of the same 8.045 GB, as
+    145 reductions in the same structure, takes 6.575 ms, and the GEMV is
+    0.408 ms faster than the read that moves the same bytes in the same
+    structure.  There is nothing left inside the weight GEMV at bfloat16.
+  - The ceiling of the decode is therefore measured on both of its axes:  the
+    attention at 1433 GB/s, 88.9 per cent of the read peak, and the weights at
+    1408 GB/s, 87.4 per cent.  The last per cent of this campaign is not in a
+    kernel, it is in the number of bytes:  the weights at eight bits would
+    take 2.7 ms off a step, the KV cache at eight bits is the other axis and
+    the same trade, and the batch amortises the weights over the tokens, so
+    the question of the weights is a question of the single request regime
+    only.
+  - The measurement is in the repository:  `scripts/map_weight_gemv.py` (the
+    micro benchmark that was wrong), `scripts/map_weight_gemv_step.py` (the
+    step as the model runs it, with the control of the same bytes and the
+    cost of the window), `scripts/analyze_gemv_cycle.py` and
+    `scripts/analyze_gemv_matrices.py` (the trace).  The seven evidence
+    files are in `docs/results/` under the name `gemv_`.
 - Session twenty two: the rule that makes the service safe, and the recipe
   that makes the build.
   - The fault of the batch axis was pinned to three conditions at once:  a

@@ -1,0 +1,190 @@
+INFO 11-30 21:10:49 [__init__.py:44] Available plugins for group vllm.platform_plugins:
+INFO 11-30 21:10:49 [__init__.py:46] - metax -> vllm_metax:register
+INFO 11-30 21:10:49 [__init__.py:49] All plugins in this group will be loaded. Set `VLLM_PLUGINS` to control which plugins to load.
+INFO 11-30 21:10:50 [__init__.py:212] Platform plugin metax is activated
+INFO 11-30 21:10:50 [envs.py:104] Plugin sets VLLM_USE_FLASHINFER_SAMPLER to False. Reason: flashinfer sampler are not supported on maca
+INFO 11-30 21:10:50 [envs.py:104] Plugin sets VLLM_ENGINE_READY_TIMEOUT_S to 3600. Reason: set timeout to 3600s for model loading
+INFO 11-30 21:10:50 [envs.py:104] Plugin sets VLLM_DISABLE_SHARED_EXPERTS_STREAM to True. Reason: no used on maca
+W1130 21:10:55.705000 2003 site-packages/torch/utils/cpp_extension.py:2527] TORCH_CUDA_ARCH_LIST is not set, all archs for visible cards are included for compilation. 
+W1130 21:10:55.705000 2003 site-packages/torch/utils/cpp_extension.py:2527] If this is not desired, please set os.environ['TORCH_CUDA_ARCH_LIST'] to specific architectures.
+INFO Print the version information of mcoplib during compilation.
+
+Version info:Mcoplib_Version = '0.4.2'
+Build_Maca_Version = '3.5.3.20'
+GIT_BRANCH = 'HEAD'
+GIT_COMMIT = 'e482051'
+Vllm Op Version = 0.17.0
+SGlang Op Version  = 0.5.8 && 0.5.9 
+
+INFO Staring Check the current MACA version of the operating environment.
+
+INFO: Release major.minor matching,  successful:3.5. 
+
+ERROR 11-30 21:11:00 [fa_utils.py:131] Cannot use FA version 2 is not supported due to FA2 is unavailable due to: libcudart.so.12: cannot open shared object file: No such file or directory
+=== artifacts/campaign/trace_swz.json
+gemv calls 9136, cycle length 145, full cycles 63, leftover 1
+the cycle of the shapes (index: shape):
+  0:gemvt<128> 1:gemvt<64> 2:gemvtwave<512> 3:gemvt<128> 4:gemvtwave<64> 5:gemvt<64> 6:gemvtwave<512> 7:gemvt<128> 8:gemvtwave<64> 9:gemvt<64> 10:gemvtwave<512> 11:gemvt<128> 12:gemvtwave<64> 13:gemvt<64> 14:gemvtwave<512> 15:gemvt<128> 16:gemvtwave<64> 17:gemvt<64> 18:gemvtwave<512> 19:gemvt<128> 20:gemvtwave<64> 21:gemvt<64> 22:gemvtwave<512> 23:gemvt<128> 24:gemvtwave<64> 25:gemvt<64> 26:gemvtwave<512> 27:gemvt<128> 28:gemvtwave<64> 29:gemvt<64> 30:gemvtwave<512> 31:gemvt<128> 32:gemvtwave<64> 33:gemvt<64> 34:gemvtwave<512> 35:gemvt<128> 36:gemvtwave<64> 37:gemvt<64> 38:gemvtwave<512> 39:gemvt<128> 40:gemvtwave<64> 41:gemvt<64> 42:gemvtwave<512> 43:gemvt<128> 44:gemvtwave<64> 45:gemvt<64> 46:gemvtwave<512> 47:gemvt<128> 48:gemvtwave<64> 49:gemvt<64> 50:gemvtwave<512> 51:gemvt<128> 52:gemvtwave<64> 53:gemvt<64> 54:gemvtwave<512> 55:gemvt<128> 56:gemvtwave<64> 57:gemvt<64> 58:gemvtwave<512> 59:gemvt<128> 60:gemvtwave<64> 61:gemvt<64> 62:gemvtwave<512> 63:gemvt<128> 64:gemvtwave<64> 65:gemvt<64> 66:gemvtwave<512> 67:gemvt<128> 68:gemvtwave<64> 69:gemvt<64> 70:gemvtwave<512> 71:gemvt<128> 72:gemvtwave<64> 73:gemvt<64> 74:gemvtwave<512> 75:gemvt<128> 76:gemvtwave<64> 77:gemvt<64> 78:gemvtwave<512> 79:gemvt<128> 80:gemvtwave<64> 81:gemvt<64> 82:gemvtwave<512> 83:gemvt<128> 84:gemvtwave<64> 85:gemvt<64> 86:gemvtwave<512> 87:gemvt<128> 88:gemvtwave<64> 89:gemvt<64> 90:gemvtwave<512> 91:gemvt<128> 92:gemvtwave<64> 93:gemvt<64> 94:gemvtwave<512> 95:gemvt<128> 96:gemvtwave<64> 97:gemvt<64> 98:gemvtwave<512> 99:gemvt<128> 100:gemvtwave<64> 101:gemvt<64> 102:gemvtwave<512> 103:gemvt<128> 104:gemvtwave<64> 105:gemvt<64> 106:gemvtwave<512> 107:gemvt<128> 108:gemvtwave<64> 109:gemvt<64> 110:gemvtwave<512> 111:gemvt<128> 112:gemvtwave<64> 113:gemvt<64> 114:gemvtwave<512> 115:gemvt<128> 116:gemvtwave<64> 117:gemvt<64> 118:gemvtwave<512> 119:gemvt<128> 120:gemvtwave<64> 121:gemvt<64> 122:gemvtwave<512> 123:gemvt<128> 124:gemvtwave<64> 125:gemvt<64> 126:gemvtwave<512> 127:gemvt<128> 128:gemvtwave<64> 129:gemvt<64> 130:gemvtwave<512> 131:gemvt<128> 132:gemvtwave<64> 133:gemvt<64> 134:gemvtwave<512> 135:gemvt<128> 136:gemvtwave<64> 137:gemvt<64> 138:gemvtwave<512> 139:gemvt<128> 140:gemvtwave<64> 141:gemvt<64> 142:gemvtwave<512> 143:gemvt<128> 144:gemvtwave<64>
+
+=== per shape inside a cycle (median over the cycles)
+  gemvt<128>              37 calls/cycle  median    67.15 us   min    66.89  max    67.45
+  gemvtwave<64>           36 calls/cycle  median    35.86 us   min    35.66  max    36.03
+  gemvt<64>               36 calls/cycle  median    24.09 us   min    23.91  max    24.22
+  gemvtwave<512>          36 calls/cycle  median    18.46 us   min    18.32  max    18.61
+
+=== the first cycle, shape and duration, with the position of the shape
+    0  gemvt<128>               488.70 us
+    1  gemvt<64>                 25.89 us
+    2  gemvtwave<512>            18.22 us
+    3  gemvt<128>                68.03 us
+    4  gemvtwave<64>             35.51 us
+    5  gemvt<64>                 23.98 us
+    6  gemvtwave<512>            18.48 us
+    7  gemvt<128>                67.57 us
+    8  gemvtwave<64>             35.87 us
+    9  gemvt<64>                 24.32 us
+   10  gemvtwave<512>            18.14 us
+   11  gemvt<128>                67.69 us
+   12  gemvtwave<64>             36.61 us
+   13  gemvt<64>                 24.15 us
+   14  gemvtwave<512>            19.20 us
+   15  gemvt<128>                67.35 us
+   16  gemvtwave<64>             36.40 us
+   17  gemvt<64>                 24.61 us
+   18  gemvtwave<512>            19.16 us
+   19  gemvt<128>                67.84 us
+   20  gemvtwave<64>             35.81 us
+   21  gemvt<64>                 24.40 us
+   22  gemvtwave<512>            18.21 us
+   23  gemvt<128>                67.62 us
+   24  gemvtwave<64>             35.51 us
+   25  gemvt<64>                 24.07 us
+   26  gemvtwave<512>            18.74 us
+   27  gemvt<128>                67.40 us
+   28  gemvtwave<64>             36.13 us
+   29  gemvt<64>                 24.06 us
+   30  gemvtwave<512>            18.20 us
+   31  gemvt<128>                66.91 us
+   32  gemvtwave<64>             36.45 us
+   33  gemvt<64>                 24.03 us
+   34  gemvtwave<512>            18.23 us
+   35  gemvt<128>                66.98 us
+   36  gemvtwave<64>             35.99 us
+   37  gemvt<64>                 23.85 us
+   38  gemvtwave<512>            18.81 us
+   39  gemvt<128>                67.54 us
+   40  gemvtwave<64>             35.28 us
+   41  gemvt<64>                 24.24 us
+   42  gemvtwave<512>            18.84 us
+   43  gemvt<128>                67.83 us
+   44  gemvtwave<64>             35.52 us
+   45  gemvt<64>                 24.12 us
+   46  gemvtwave<512>            19.22 us
+   47  gemvt<128>                67.97 us
+   48  gemvtwave<64>             36.87 us
+   49  gemvt<64>                 26.75 us
+   50  gemvtwave<512>            18.62 us
+   51  gemvt<128>                67.09 us
+   52  gemvtwave<64>             42.55 us
+   53  gemvt<64>                 24.33 us
+   54  gemvtwave<512>            18.28 us
+   55  gemvt<128>                67.33 us
+   56  gemvtwave<64>             36.14 us
+   57  gemvt<64>                 23.76 us
+   58  gemvtwave<512>            18.64 us
+   59  gemvt<128>                66.99 us
+   60  gemvtwave<64>             36.03 us
+   61  gemvt<64>                 24.09 us
+   62  gemvtwave<512>            18.49 us
+   63  gemvt<128>                66.80 us
+   64  gemvtwave<64>             35.20 us
+   65  gemvt<64>                 24.47 us
+   66  gemvtwave<512>            18.21 us
+   67  gemvt<128>                66.54 us
+   68  gemvtwave<64>             35.37 us
+   69  gemvt<64>                 23.79 us
+   70  gemvtwave<512>            18.38 us
+   71  gemvt<128>                67.75 us
+   72  gemvtwave<64>             35.70 us
+   73  gemvt<64>                 24.25 us
+   74  gemvtwave<512>            18.59 us
+   75  gemvt<128>                66.62 us
+   76  gemvtwave<64>             35.63 us
+   77  gemvt<64>                 24.25 us
+   78  gemvtwave<512>            18.54 us
+   79  gemvt<128>                67.22 us
+   80  gemvtwave<64>             35.75 us
+   81  gemvt<64>                 23.96 us
+   82  gemvtwave<512>            18.06 us
+   83  gemvt<128>                66.54 us
+   84  gemvtwave<64>             35.91 us
+   85  gemvt<64>                 24.70 us
+   86  gemvtwave<512>            18.79 us
+   87  gemvt<128>                67.16 us
+   88  gemvtwave<64>             36.15 us
+   89  gemvt<64>                 24.48 us
+   90  gemvtwave<512>            18.35 us
+   91  gemvt<128>                66.74 us
+   92  gemvtwave<64>             35.64 us
+   93  gemvt<64>                 24.08 us
+   94  gemvtwave<512>            18.75 us
+   95  gemvt<128>                67.01 us
+   96  gemvtwave<64>             36.02 us
+   97  gemvt<64>                 24.41 us
+   98  gemvtwave<512>            19.15 us
+   99  gemvt<128>                67.81 us
+  100  gemvtwave<64>             35.62 us
+  101  gemvt<64>                 23.75 us
+  102  gemvtwave<512>            18.51 us
+  103  gemvt<128>                67.07 us
+  104  gemvtwave<64>             35.85 us
+  105  gemvt<64>                 24.21 us
+  106  gemvtwave<512>            18.19 us
+  107  gemvt<128>                66.82 us
+  108  gemvtwave<64>             36.11 us
+  109  gemvt<64>                 24.49 us
+  110  gemvtwave<512>            18.41 us
+  111  gemvt<128>                66.47 us
+  112  gemvtwave<64>             35.54 us
+  113  gemvt<64>                 23.78 us
+  114  gemvtwave<512>            18.41 us
+  115  gemvt<128>                67.38 us
+  116  gemvtwave<64>             35.85 us
+  117  gemvt<64>                 23.76 us
+  118  gemvtwave<512>            18.07 us
+  119  gemvt<128>                67.38 us
+  120  gemvtwave<64>             35.74 us
+  121  gemvt<64>                 23.85 us
+  122  gemvtwave<512>            18.26 us
+  123  gemvt<128>                67.55 us
+  124  gemvtwave<64>             35.81 us
+  125  gemvt<64>                 24.20 us
+  126  gemvtwave<512>            19.10 us
+  127  gemvt<128>                67.00 us
+  128  gemvtwave<64>             35.60 us
+  129  gemvt<64>                 24.26 us
+  130  gemvtwave<512>            18.71 us
+  131  gemvt<128>                67.22 us
+  132  gemvtwave<64>             35.86 us
+  133  gemvt<64>                 23.69 us
+  134  gemvtwave<512>            17.97 us
+  135  gemvt<128>                66.81 us
+  136  gemvtwave<64>             35.86 us
+  137  gemvt<64>                 23.69 us
+  138  gemvtwave<512>            19.13 us
+  139  gemvt<128>                67.78 us
+  140  gemvtwave<64>             36.04 us
+  141  gemvt<64>                 23.85 us
+  142  gemvtwave<512>            18.43 us
+  143  gemvt<128>                67.42 us
+  144  gemvtwave<64>             37.09 us
+
+=== the cost of one cycle
+  wall clock of the cycle: median 9256.2 us, min 9218.3, max 11720.4
+  device time of the cycle: median 5721.7 us, min 5708.0, max 5748.9
+  the gap between the cycles: median 32.5 us
+  all the device time of the trace inside the cycles: 546.9 ms
+  the wall clock of the cycles: 587.8 ms
+  leftover call: gemvt<128>  474.11 us  at 5153138109700
+  attention kernels: 2304 calls, 89.7 ms total
+wrote artifacts/campaign/gemv_cycle_session45.json

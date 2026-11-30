@@ -3255,6 +3255,106 @@ length is known on the host.  **The count that is decided per call, which
 section 4.25 named as the next ceiling of the attention, is worth about
 sixty per cent of the tokens today, and it is worth nothing at all until the
 eager path stops synchronising with the device.**
+### 4.29 The weight GEMV: the half of the step that nobody measured
+
+Section 4.1 said that the weight GEMV is about sixty per cent of the time of a
+token at a batch of one.  It was a number from a cost model about a kernel
+nobody here wrote: the vendor's own `b16gemvt`.  **This section measures it,
+and the measurement closes the line.**  The weight GEMV of this model runs at
+1408 GB/s, which is 87.4 per cent of the read peak of the card, and it is
+faster than a pure read of the same bytes in the same structure.  There is
+nothing left to win inside it at bfloat16, and the ceiling of the decode is
+now measured on both of its axes.
+
+**The traffic is fixed by the model.**  Qwen3-4B in bfloat16 reads 8.045 GB of
+weights per decode step: 4.022 G parameters, 100.9 M of them per layer across
+the thirty six layers, and 389 M of the head.  At the 1611 GB/s read peak of
+the C500 that is 4.99 ms of a step, and that is the roofline of the weight
+GEMV.
+
+**The trace of the running server says what is actually paid.**  The weight
+GEMV calls come in a cycle of exactly 145 calls, and the cycle repeats
+exactly sixty three times in the window of the trace: one head, and four
+projections for each of the thirty six layers.  That is the shape of a decode
+step, and it is not the shape the first micro benchmark of the weights used -
+that one measured every matrix on its own and added the times up, which is
+253 calls for the same step.
+
+| the matrix | the shape of the call | the time of a call | the bytes of a step | the bandwidth | the read peak |
+| --- | --- | --- | --- | --- | --- |
+| the fused qkv | gemvt<64> | 24.10 us | 1.132 GB | 1305 GB/s | 81.0 % |
+| o_proj | gemvtwave<512> | 18.46 us | 0.755 GB | 1136 GB/s | 70.5 % |
+| the fused gate and up | gemvt<128> | 67.13 us | 3.586 GB | 1484 GB/s | 92.1 % |
+| down_proj | gemvtwave<64> | 35.85 us | 1.793 GB | 1389 GB/s | 86.2 % |
+| lm_head | gemvt<128> | 475.65 us | 0.778 GB | 1636 GB/s | 101.5 % |
+| **the step** | 145 calls | **5715 us** | **8.045 GB** | **1408 GB/s** | **87.4 %** |
+
+The head measures *above* the read peak of the campaign, which is worth a
+sentence: 1611 GB/s is a probe, not a wall.  The two small projections are the
+only place where the line is not near the roofline, and their gap is worth at
+most 260 us of a step, 2.8 per cent of a token, if they ran at the rate of the
+big ones.  That is the smallest target left in the campaign.
+
+**The whole step, from the same trace.**  Sixty three steps of 9.33 ms of wall
+clock, which is 107 tok/s with the profiler on, against the 111 tok/s of the
+end to end run of the campaign: the trace is the same engine.
+
+| the line of a step | the device time | the share |
+| --- | --- | --- |
+| the weight GEMV | 5.715 ms | 61.4 % |
+| the attention, the decode kernel and the combine | 1.583 ms | 17.0 % |
+| everything else, the norms, the rotary, the silu, the copies | 1.368 ms | 14.7 % |
+| the device idle | 0.651 ms | 7.0 % |
+
+**And the first micro benchmark, which said 14.541 ms per step, was wrong in
+two ways, and both of them are the price of measuring a thing that is not the
+thing.**  The first is the window: the faithful instrument of this campaign
+flushes the L2, reads the time from the device with events, and holds one
+window for the whole call, and an empty call of that instrument costs 30 us.
+The micro benchmark paid that window cost once per matrix, 253 times per step,
+which is 6.9 ms of pure instrument.  The second is the structure: the model
+fuses the qkv projections and the gate and up projections, so a step is 145
+calls and not 253.
+
+| the measurement of the same 8.045 GB | the time | the bandwidth |
+| --- | --- | --- |
+| the trace of the running server, 145 calls | 5.715 ms | 1408 GB/s |
+| one graph of 145 calls, replayed alone | 6.167 ms | 1304 GB/s |
+| one graph of 253 calls, the unfused structure | 7.659 ms | 1050 GB/s |
+| 253 windows of one matrix each | 14.541 ms | 553 GB/s |
+
+The 14.541 ms is 6.167 ms of work, 1.492 ms of the price of not fusing and
+6.882 ms of the price of the instrument.  The first row is the server.
+
+**The control settles the question of the headroom.**  A pure read of the same
+8.045 GB, as 145 reductions in the same structure, takes 6.575 ms: 1224 GB/s.
+The GEMV is 0.408 ms *faster* than the read that moves the same bytes in the
+same structure.  **There is nothing left inside the weight GEMV at bfloat16,
+and the last per cent of the ceiling of this campaign is not in a kernel: it
+is in the number of bytes.**
+
+Three ways to change the number of bytes, in the order of what they cost:
+
+* **the weights at eight bits.**  4.02 GB instead of 8.045, about 2.7 ms of a
+  step, which is a third of the time of a token.  It is a decision about
+  precision and not about a kernel, and it has to be paid for in the accuracy
+  of the model: it is a research project and not a session of measurement.
+* **the KV cache at eight bits.**  The other axis, already priced by the
+  campaign, and the same trade.
+* **the batch.**  The weights are read once per step and not once per token,
+  so the weight traffic per token falls with the batch.  At a batch of eight
+  the weight GEMV costs an eighth of what it costs at a batch of one: the
+  question of the weights is a question of the single request regime only.
+
+**So the ceiling of the decode at bfloat16 is now measured on both of its
+axes.**  The attention is at 1433 GB/s against the 1611 GB/s of the read peak,
+which is 88.9 per cent, and the weight GEMV is at 1408 GB/s, which is 87.4
+per cent.  Both big lines of a decode step are within about twelve per cent
+of the memory roofline of the card.  The third line, the elementwise work, is
+1.368 ms of small tensors that no roofline can hold; it is the only part of a
+step that no amount of bandwidth would fix, and it is where the next campaign
+has to look if the bytes do not change.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -3301,6 +3401,7 @@ eager path stops synchronising with the device.**
 | the recipe of the champion is not in the script that rebuilds the champion | every build that `build_mma_v19.sh` makes without `-DMXFA_WARP_BARRIER=1` is seventeen per cent slower than the champion, and the script makes it that way by default | fixed:  the flag is the default of `build_mma_v20.sh` and `build_mma_v21.sh`; the script of the champion is left as it is, because it is evidence |
 | the fallback of the forced capture when the routing table refuses the graph | the capture runs the decode with a count of one, and the arm measures 10.1 tok/s against the 101 tok/s of the vendor | rejected as a measurement:  a decode without the parallelism of the splits is an order of magnitude slower than the vendor, so the refusal of the table has to send the request to the vendor and not to a count of one |
 | the design of a kernel that owns its work - a fixed number of CTAs that claim their slice of the KV cache from an atomic counter, so that the count becomes a decision of the call | it was written as the way to close the gap of the count | rejected as unnecessary: the decode kernel divides the key tiles by the count at runtime and the merge takes the count at runtime, so the count is a parameter of the launch and the claiming was never needed.  The runtime already has an eager path whose count follows the length of the call |
+| the micro benchmark of the weight GEMV, one matrix at a time (`scripts/map_weight_gemv.py`, session 44) | 14.541 ms per step against the 5.715 ms of the trace of the running server | rejected as a measurement: the instrument paid a window of 30 us for each of the 253 matrices of a step, and the model of the step did not fuse the projections.  Section 4.29 measures the step the way the model runs it: 145 calls, 8.045 GB, 1408 GB/s, which is 87.4 per cent of the read peak of the card |
 
 
 ## 5.1 What is left
