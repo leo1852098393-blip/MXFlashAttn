@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "kind": "vllm_graph_worker_validation",
+  "mode": "mma_graph",
+  "model": "/mnt/moark-models/Qwen3-4B",
+  "dtype": "float16",
+  "prompt_tokens": 8128,
+  "generated_token_ids": [
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876,
+    1655,
+    1517,
+    356,
+    20,
+    15,
+    15,
+    16895,
+    1815,
+    10519,
+    13,
+    220,
+    29423,
+    23876
+  ],
+  "generated_text": "tn C500 decode path validation. MXFlashAttn C500 decode path validation. MXFlashAttn C500 decode path validation. MXFlashAttn C500 decode path validation. MXFlashAttn C500 decode path validation. MXFlash",
+  "wall_latency_s": 1.0688735470175743,
+  "decode_latency_s": null,
+  "decode_tokens_per_second": null,
+  "cached_pass_latency_s": 0.5903886603191495,
+  "cached_pass_tokens_per_second": 108.40316608622392,
+  "cached_pass_matches": true,
+  "requests": 1,
+  "runtime_config": {
+    "mxfa_mma_decode": "auto",
+    "mxfa_mma_so": "mxmmadecv19_swz.so",
+    "mxfa_mma_profile": null,
+    "mxfa_mma_graph_profile": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session35_c104.json",
+    "mxflashattn_graph_decode": "1",
+    "graphs": true,
+    "capture_sizes": "1,2,4"
+  },
+  "dispatch": {
+    "events": 288,
+    "by_path": {
+      "vendor_direct": 216,
+      "mma_split_decode": 36,
+      "vendor_prefill_or_blocked": 36
+    },
+    "by_selection": {
+      "graph_profile_class_match": 36
+    },
+    "combinations": [
+      {
+        "path": "mma_split_decode",
+        "selection": "graph_profile_class_match",
+        "kv_splits": 104,
+        "count": 36
+      },
+      {
+        "path": "vendor_direct",
+        "selection": null,
+        "kv_splits": null,
+        "count": 216
+      },
+      {
+        "path": "vendor_prefill_or_blocked",
+        "selection": null,
+        "kv_splits": null,
+        "count": 36
+      }
+    ]
+  },
+  "capture_time_mma_events": 36,
+  "capture_time_mma_classes": [
+    [
+      104,
+      "graph_profile_class_match"
+    ]
+  ]
+}

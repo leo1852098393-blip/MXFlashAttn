@@ -48,7 +48,28 @@
     the gain cancel in a batch, which is what the account of section 4.26
     said before the fix was in.  The guard of the session passed:  the vendor
     arm never reached the tensor core decode, every arm that names it did,
-    and the tokens of every arm are the tokens of the vendor.- Session twenty one: the concurrency axis of the end to end decode, and the
+    and the tokens of every arm are the tokens of the vendor.
+  - The price of the graph was measured, and it is sixty per cent of the
+    tokens and not the two points that the idle share of the device
+    predicted.  The eager path reads the length of the KV from the device
+    once per layer per token with `cache_seqlens.max().item()`, and a device
+    to host copy is a synchronisation:  the host waits for the device to
+    drain, the pipeline of the thirty six layers is broken, and the time of
+    a token becomes the sum of the layers instead of their maximum.  The
+    captured graph never reads the device, because its count comes from the
+    host side table.  At 52 counts the graph gives 109.765 tok/s against the
+    41.410 of the eager path, and at 104 counts 108.428 against 43.471.
+  - The first run of that experiment was wrong in a way that is worth more
+    than the price:  the graph arm ran in the mode that forces the
+    tensor-core backend, and in that mode the capture asks the routing table
+    for the count, and the table refuses a graph whose extent is past the
+    range the table was proven over - which is every graph of a service,
+    because the extent of a graph is the width of the block table and the
+    width of the block table is the pool.  The refusal left the capture with
+    a count of one, and a decode without the parallelism of the splits is an
+    order of magnitude slower than the vendor:  10.1 tok/s against 101.  The
+    guard caught it, because the arm did not run the count it names.
+- Session twenty one: the concurrency axis of the end to end decode, and the
   fault that it found in our own kernel.
   - The end to end run of the batch axis ran four tiers: one request, eight,
     sixteen and thirty two, each with its own context and its own prompt per

@@ -2890,6 +2890,8 @@ cent in the device time of a token, of which the part that belongs to the
 attention is a fraction, against a gain of 1.6 to 2.5 per cent for a count
 that moves.  **The price has to be measured before the work, not after it,**
 and it is measured by running the same arms with the flag on and off.
+**Section 4.28 measures it:  sixty per cent of the tokens, and not the two
+points that the idle share of the device predicted.**
 
 **What it is worth.**  About two points of the end to end number, and it is
 the last two points that belong to the attention.  The larger levers are
@@ -3208,6 +3210,51 @@ the batch axis at -0.25, +0.01 and -0.41 per cent, and the measurement says
 which is the cancellation and not a gain, and that is what the account said
 would happen.**
 
+### 4.28 The price of the graph
+
+Section 4.25 named the last unknown of the campaign:  the price of giving up
+the captured graph, which is the price of a count that is decided per call
+instead of per capture.  The campaign had estimated that price at about two
+points of the end to end number, on the strength of the idle share of the
+device, and it had never measured it.  **This section measures it, and the
+estimate was a measurement of the device mistaken for a measurement of the
+runtime.**
+
+| the count | the captured graph | the eager path | the price of the eager path |
+| --- | --- | --- | --- |
+| 52 | 109.765 tok/s | 41.410 tok/s | -62.27 % |
+| 104 | 108.428 tok/s | 43.471 tok/s | -59.91 % |
+
+**Both arms ran the count they name.**  The guard of the session reads the
+count out of the dispatch log of every run of every arm, and it fails if an
+arm did not run the count it names, or if the tokens of the arm are not the
+tokens of the vendor, one for one.  The graph arm ran the count of the
+routing table and the eager arm ran the count of the operator, and the
+tokens of both arms are the tokens of the vendor.  The two arms differ in
+one thing:  the engine captures a CUDA graph in one of them and does not in
+the other.  The spread of the eager arm at 52 counts is 9.94 per cent over
+its two rounds, which is the noise of a path that waits for the device, and
+the two counts agree on the price to two points.
+
+**And the price is not the launch overhead of the device.**  The estimate of
+section 4.25 came from the idle share of the device, 9.3 per cent of the time
+of a token.  The measured price is more than six times that, and the reason
+is in the runtime and not in the capture.  **The eager path reads the length
+of the KV from the device, once per layer per token, with
+`cache_seqlens.max().item()`, and a device to host copy is a
+synchronisation**:  the host waits for the device to drain before it can
+dispatch the next layer, so the pipeline of the thirty six layers is broken
+and the time of a token becomes the sum of the layers instead of their
+maximum.  The captured graph never reads the device, because its count comes
+from the host side table, and that is what the price is made of.
+
+**So the price of the graph is the price of the synchronisation of the eager
+path.**  The count of the eager path does not have to come from the device:
+the helper that computes it already takes the length as an argument, and the
+length is known on the host.  **The count that is decided per call, which
+section 4.25 named as the next ceiling of the attention, is worth about
+sixty per cent of the tokens today, and it is worth nothing at all until the
+eager path stops synchronising with the device.**
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -3252,6 +3299,7 @@ would happen.**
 | the model of the count that the campaign had built on the merge - the cost of a layer is the decode of the sweep plus 0.0927 us per count | it says that 52 counts is the best at 8192 tokens, while the sweep of session 30 says that 104 counts is 1.8 % faster there | rejected: the constant is the merge of the thirty six layers of one token and the sweep measures one layer, so the two scales never met.  The merge is 0.06 per cent of the time of a token and cannot pay for a difference of the size that was observed; what decides the count is the parallelism of the splits, and its slope changes sign at 6144 tokens |
 | the page id bound of the rule in its two other forms - the number of pages of the sequence (v20) and the same bound with a shift instead of a division (v22) | +2.08 % and +1.57 % against the champion, in the sweep of forty shapes with the recipe of the champion on every arm | kept as controls, not shipped:  the rule of v21 needs no division and no shift, and the other two forms are as correct and as free |
 | the recipe of the champion is not in the script that rebuilds the champion | every build that `build_mma_v19.sh` makes without `-DMXFA_WARP_BARRIER=1` is seventeen per cent slower than the champion, and the script makes it that way by default | fixed:  the flag is the default of `build_mma_v20.sh` and `build_mma_v21.sh`; the script of the champion is left as it is, because it is evidence |
+| the fallback of the forced capture when the routing table refuses the graph | the capture runs the decode with a count of one, and the arm measures 10.1 tok/s against the 101 tok/s of the vendor | rejected as a measurement:  a decode without the parallelism of the splits is an order of magnitude slower than the vendor, so the refusal of the table has to send the request to the vendor and not to a count of one |
 | the design of a kernel that owns its work - a fixed number of CTAs that claim their slice of the KV cache from an atomic counter, so that the count becomes a decision of the call | it was written as the way to close the gap of the count | rejected as unnecessary: the decode kernel divides the key tiles by the count at runtime and the merge takes the count at runtime, so the count is a parameter of the launch and the claiming was never needed.  The runtime already has an eager path whose count follows the length of the call |
 
 
