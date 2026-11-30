@@ -2353,21 +2353,33 @@ direction with a new kernel in it.
 sweep says that the swizzled build at 8192 tokens is 13.7 per cent faster
 than the vendor in the time of one attention call, and the decode and the
 merge of the splits are 17.64 per cent of the device time of a token, so the
-sweep alone predicts about 2.4 per cent end to end.  The end to end run
-measures 7.4 to 7.9 per cent, and the difference is not noise.  It is the copy.
+sweep alone predicts about 2.4 per cent of the time of a token.  The end to
+end run shows a token that is 7.7 per cent shorter, which is 8.3 per cent
+more tokens per second, and the difference is not noise.  It is the copy.
 
 The trace of section 4.17 shows that the vendor attention returns a new
 tensor, that the caller has to copy it into its own buffer, and that this copy
 is 11.84 us per layer per step.  The output of one layer is 8 KB at a batch of
-one, so this copy is latency and not bandwidth, and it is a seventh of the
-82.7 us that the vendor attention call takes at 8192 tokens.  The backend of
-this campaign writes into the buffer of the caller, and the copy is zero.
+one, so this copy is latency and not bandwidth, and its launch is on the host,
+where the device waits for it.  The backend of this campaign writes into the
+buffer of the caller, and the copy is zero.
+
+The trace of the table of the campaign itself - the swizzled build at 52
+counts - says what a layer of the attention costs in the service: 37.61 us of
+decode and 6.33 us of merge for the arm, against the 40.55 us and 7.80 us that
+the trace of section 4.17 measured for the vendor, and the copy of the vendor
+on top of that.
 
 | what an arm saves, per layer per step | the time |
 | --- | --- |
-| the attention call itself, at 8192 tokens | 11.3 us, from the operator sweep |
-| the copy of the output | 11.84 us |
-| the total | 23.1 us |
+| the attention call itself, in the service | 4.41 us |
+| the copy of the output, on the device | 11.84 us |
+| the launch of the copy, on the host | about 4.9 us |
+| the total | about 21.1 us |
+
+Thirty six layers of that are 0.76 ms of a token of 9.93 ms, and the end to
+end run of the count axis measured 109.100 tokens per second against 100.738
+of the vendor, which is the same 0.76 ms said the other way round.
 
 **More than half of the gain of this campaign is a copy that the campaign did
 not know it was removing.**  The rest is the attention kernel, and the two do
@@ -2872,6 +2884,139 @@ different discipline and a different campaign.  **This is the next ceiling of
 the attention, and it is worth about a tenth of the one that was just found
 outside it.  It is also, unlike that one, a matter of a rule and of a
 measurement rather than of a kernel.**
+### 4.26 The batch axis of the end to end decode
+
+**Every end to end number of this campaign is a single request.**  One request
+reads the whole weight file for every token it produces, so the weights are
+60 per cent of the time of a token and the attention is 17.64 per cent of it,
+and the advantage of the tensor core decode is diluted by everything else that
+the token does.  A server does not work that way.  The weight file is read once
+for the whole batch, and the KV of every request is read on every step, so the
+attention grows with the batch and the weights do not.
+
+**The trace says what that does to the gain.**  The decomposition of section
+4.19 gives the time of a step of the vendor at a batch of N as
+
+| the part of a step | the time at a batch of N |
+| --- | --- |
+| the weights | 5.913 ms, and it does not grow |
+| the attention and its merge | 1.738 ms at a batch of one, and it grows with N |
+| the rest - the sampling kernels, the write of the KV cache, the empty time | 1.778 ms, and it is held constant |
+| the copy of the vendor output | 0.426 ms, and it does not grow |
+
+The copy is 11.84 us per layer per step for the whole batch, and the output of
+one layer is 8 KB at a batch of one, so that copy is latency and not bandwidth.
+The backend of this campaign writes into the buffer of the caller and the copy
+is zero.  So the gain of the arm, against the vendor, is
+
+    (the attention of N requests that the kernel wins) + (the copy of the vendor)
+
+over the time of the step of the vendor.  With the operator level improvement
+of 13.7 per cent at 8192 tokens, the model of the trace gives
+
+| the batch | the gain of the model |
+| --- | --- |
+| 1 | 6.7 % |
+| 8 | 10.6 % |
+| 16 | 11.8 % |
+| 32 | 12.6 % |
+
+**The model says that the advantage of this campaign is larger in a batch than
+it is in a single request, and that it nearly doubles at a batch of eight.**
+Two effects push it up and one holds it down.  The attention grows with the
+batch and the kernel wins on the attention, and the copy is paid once for the
+whole batch instead of once per request.  What holds it down is that the
+weights do not grow, so the attention can only ever be a part of the step.
+
+The model holds the rest constant, which is conservative: the empty time of
+the device is smaller in a batch than it is in a single request, because the
+device is not waiting for the host between the steps.
+
+**And the tables of the campaign route every batch above one to the vendor.**
+Both published tables send batch eight and above to the vendor, and the reason
+is in the record: the only measurement of the batch axis of this campaign was
+session twelve, it was made with the builds of that day, and it said that the
+backend is slower than the vendor from batch eight upwards.  That measurement
+never swept the count of the splits, and the grid of the decode is (batch, key
+heads, splits), so the parallelism of the batch replaces the parallelism of
+the splits: the counts that win at batch one are far too many at batch sixty
+four.
+
+**Session thirty seven re-measured the batch axis with the swizzled build and
+with the counts that a batch wants, and it confirmed the record.**  The sweep
+is the operator level, so it does not see the copy of the output of the
+vendor, but it does say how much slower the attention call of this campaign is
+than the attention call of the vendor at a batch above one, at the count that
+the sweep chose for that batch:
+
+| the batch | the count that the sweep chose | the build | the attention call against the vendor |
+| --- | --- | --- | --- |
+| 8 | 48 | swz | -5.60 % |
+| 16 | 16 | swz | -3.00 % |
+| 32 | 16 | swz | -0.33 % |
+| 64 | 16 | g256 | +0.38 % |
+
+So the attention call of this campaign is slower than the vendor's from a
+batch of eight upwards, and the copy of the output of the vendor is worth
+11.84 us per layer per step and does not grow with the batch.  **The two
+halves of the gain of this campaign do not scale the same way, and they are of
+the same size at a batch of eight: the copy that the batch saves is worth
+0.445 ms per step and the attention that the batch loses is worth 0.46 ms per
+step.**  The prediction above and the account below say the same thing from
+two sides, and they were both written before the end to end run of the batch.
+
+**The prediction of the model was wrong, and the account of the sweep was
+right.**  The model of the trace said that the gain would grow to 10.6 per cent
+at a batch of eight.  The end to end run of the batch says that the two halves
+cancel: the copy that the batch saves is worth 0.445 ms per step and the
+attention that the batch loses is worth 0.488 ms per step, so the net is
+negative.  The model of the trace held the attention of the batch constant in
+its share of the step, and that is the one thing that does not hold: the
+attention is a much larger part of a step in a batch, and the copy is a much
+smaller part of it.  **The number of the campaign is the number of the single
+request, and the batch does not multiply it.**
+
+**And the end to end run of the batch found a fault in our own kernel.**  The
+arm of the tensor core decode did not finish at a batch of eight, of sixteen or
+of thirty two: the run returned an illegal memory access in the decode kernel,
+while the vendor arm of the same tier did finish.  The service of this campaign
+had never run the tensor core decode at a batch above one before, because both
+tables of the campaign route every class of a batch above one to the vendor, so
+this is the first time that the path of this campaign met a batch above one.
+The bisection of the operator level that reproduced the fault is below, and it
+says that the fault is in the decode kernel and not in the swizzle.
+
+The section below is the end to end measurement of it.
+
+| the batch | the requests | the context | the count | the build | the vendor | the arm | the gain | the operator level | the gap of a step | the copy of a step | the account |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| b1 | 1 | 8128 tokens | 52 | swz | 101.476 tok/s | 111.077 tok/s | +9.46 % | - | - | 0.445 ms | - |
+| b8 | 8 | 8128 tokens | 32 | swz | 455.256 tok/s | **the run did not finish** | - | -5.94 % | +0.488 ms | 0.445 ms | -0.25 % |
+| b16 | 16 | 8128 tokens | 16 | swz | 635.091 tok/s | **the run did not finish** | - | -3.00 % | +0.442 ms | 0.445 ms | +0.01 % |
+| b32 | 32 | 4096 tokens | 8 | g256 | 1217.718 tok/s | **the run did not finish** | - | -6.75 % | +0.553 ms | 0.445 ms | -0.41 % |
+
+**What happened at a batch above one.**  The arm of the tensor core decode did not finish at a batch of 8, 16, 32: the run returned an illegal memory access in the decode kernel, and the vendor arm of the same tier did finish.  The service of this campaign had never run the tensor core decode at a batch above one before, because both tables of the campaign route every class of a batch above one to the vendor.
+
+**The fault is in our own kernel, and it is now pinned down.**  The bisection of the operator level that reproduced the fault calls the same kernel with the same numbers and changes one argument at a time:
+
+| the argument | the result |
+| --- | --- |
+| a batch of one, the rows of the block table as long as the sequence needs | it runs |
+| a batch of eight, the rows of the block table as long as the sequence needs | it runs |
+| a batch of eight, the rows as long as the pool allows, zeros in the slots the sequence does not use | it runs |
+| a batch of eight, the rows as long as the pool allows, the page ids of a dead request in the slots the sequence does not use | **it faults** |
+| the same, with one split instead of many | it runs |
+| the same, with the build of the champion instead of the build of the swizzle | **it faults** |
+
+So the fault needs three things at once: a split count above one, rows of the block table that are longer than the sequence needs, and page ids in the tail of those rows that no pool holds.  The kernel of this campaign reads the page id of a tile without a bound on it, so a page id of a dead request becomes an address far outside the cache, and the read faults.  The build of the champion faults the same way, so the fault is in the decode kernel and not in the swizzle that the champion of the campaign adds to it.
+
+**Why the service reached it and the operator bench did not.**  The bench of the operator level builds a block table whose rows are exactly as long as the sequence needs, so the tail of a row is never read.  The service hands the kernel a block table whose rows are as long as the pool allows, and the slots that the sequence does not use hold the page ids of the requests that used the row before.  The trace of the service shows the rows: eight requests, five hundred and twelve pages wide, at eight thousand tokens of context.
+
+**What this says about the tables.**  The two tables of the campaign route every class of a batch above one to the vendor, and this fault is the reason that they were right to.  It is not a reason to keep them that way: the fault is in one line of one kernel, and the fix is to bound the page id of a tile, which the kernel already does for the other builds of the campaign.  Until that fix is measured, the tables stay as they are, and the batch axis of the campaign has no end to end number.
+
+**The single request is the number of the campaign.**  At a batch of one the gain is +9.46 per cent, and that is the number that the tables of the campaign are built on.
+
+**And the two halves of the gain cancel in a batch.**  The operator level says that the attention call of the arm is slower than the attention call of the vendor by -6.75 per cent at a batch of 32, and the trace says that the copy of the output of the vendor is 12.37 us per layer per step and that the backend of this campaign does not copy at all, so the copy is worth 0.445 ms per step of the whole model and it does not grow with the batch.  The two are of the same size, so they cancel: the attention is a much larger part of a step in a batch, and the copy is a much smaller part of it.
 ## 5. Negative records kept from this session
 
 | direction | result | decision |

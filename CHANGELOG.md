@@ -1,5 +1,34 @@
 # CHANGELOG
 
+- Session twenty one: the concurrency axis of the end to end decode, and the
+  fault that it found in our own kernel.
+  - The end to end run of the batch axis ran four tiers: one request, eight,
+    sixteen and thirty two, each with its own context and its own prompt per
+    request.  The single request measured 101.476 tokens per second for the
+    vendor and 111.077 for the arm of this campaign, which is +9.46 per cent,
+    and that agrees with the +8.30 per cent of the count axis.
+  - The tiers of eight, sixteen and thirty two requests did not finish: the arm
+    of the tensor core decode returned an illegal memory access in the decode
+    kernel, in the first pass of the replay of the graph, while the vendor arm
+    of the same tier did finish.
+  - The fault was bisected at the operator level with a probe that calls the
+    same kernel with the same numbers and changes one argument at a time.  It
+    needs three things at once: a split count above one, rows of the block
+    table that are longer than the sequence needs, and page ids in the tail of
+    those rows that no pool holds.  The build of the champion faults the same
+    way, so the fault is in the decode kernel and not in the swizzle.
+  - The bisection also says why the operator bench never met it: the bench
+    builds rows of the block table that are exactly as long as the sequence
+    needs, so the tail of a row is never read, while the service hands the
+    kernel rows that are as long as the pool allows.
+  - The prediction of the trace model of the batch axis, which said that the
+    gain would grow to 10.6 per cent at a batch of eight, was wrong: the
+    account of the operator level says that the copy that the batch saves and
+    the attention that the batch loses are of the same size, and the net is
+    negative.
+  - The two tables of the campaign stay as they are, because the fault is not
+    measured away yet, and the batch axis of the campaign has no end to end
+    number.
 ## Ceiling session eighteen: the end to end run of the four arms
 
 The campaign now has an end to end number that is not a projection.  Four arms

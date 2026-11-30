@@ -1,0 +1,416 @@
+{
+  "schema_version": 1,
+  "kind": "c500_graph_routing",
+  "device": [
+    "MetaX C500"
+  ],
+  "candidate_so_sha256": [],
+  "builds": {
+    "v17": {
+      "file": "mxmmadecv17_v7b8.so",
+      "sha256": "199876e1697f6182fbf2618fa5719b2bbc3211ad421e14e2e485f563f8c757d5",
+      "recipe": null
+    },
+    "swz": {
+      "file": "mxmmadecv19_swz.so",
+      "sha256": "06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed",
+      "recipe": null
+    },
+    "v3": {
+      "file": "mxmmadecv16_nw1.so",
+      "sha256": "5acd0a97f37f63b6d3aead2b5427ec5e54daee2e0b9afc80cf76dcbe0f9a1f63",
+      "recipe": null
+    },
+    "v7b8": "mxmmadecv16_v7b8.so",
+    "g256": {
+      "file": "mxmmadecv16_v7b8g256.so",
+      "sha256": "60e857b3416d8e05d406667138b026d2213ad7816723c07598ffdfa0ab75d8e0",
+      "recipe": null
+    }
+  },
+  "sources": [
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_session30_swz.json",
+      "cases": 26,
+      "manifest_sha256": null
+    },
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_session23_v17.json",
+      "cases": 26,
+      "manifest_sha256": null
+    },
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_batched_session12.json",
+      "cases": 32,
+      "manifest_sha256": null
+    }
+  ],
+  "gating": {
+    "minimum_improvement_pct": 5.0,
+    "error_gate": 0.001,
+    "max_kv_len": 32768,
+    "min_kv_len": null,
+    "mode": "lifetime",
+    "request_profiles": [
+      {
+        "prompt_len": 1024,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 2048,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 4096,
+        "generate_tokens": 1024
+      },
+      {
+        "prompt_len": 8128,
+        "generate_tokens": 64
+      },
+      {
+        "prompt_len": 16384,
+        "generate_tokens": 64
+      }
+    ],
+    "rule": "a class is routed to the MMA backend only when the chosen split count and build win by the gate over the whole served request, so the baked graph decision cannot fall out of the gate while the KV length grows"
+  },
+  "classes": [
+    {
+      "batch": 1,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 52,
+      "build": "swz",
+      "note": "a measurement table of the coverage session: the count 52 was forced and the improvement numbers of the table, which describe its own count, were removed",
+      "coverage_note": "the arm is not slower than the vendor between the KV lengths 512 and 32768; the swept range goes to 32768, so a graph captured above 32768 must not use this table, and the deployment must not serve a context below 512",
+      "kv_range": [
+        512,
+        32768
+      ],
+      "min_kv_len": 512,
+      "max_kv_len": 32768,
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288,
+        16384,
+        24576,
+        32768
+      ]
+    },
+    {
+      "batch": 1,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 88,
+      "build": "v17",
+      "worst_case_improvement_pct": 5.4779,
+      "median_improvement_pct": 7.1681,
+      "lifetime_improvement_pct": 7.1681,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 11.0741,
+          "worst_step_improvement_pct": 5.4779
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 7.1681,
+          "worst_step_improvement_pct": 5.6098
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 12.1494,
+          "worst_step_improvement_pct": 11.1684
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 13.0304,
+          "worst_step_improvement_pct": 12.9793
+        },
+        {
+          "prompt_len": 16384,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 7.4091,
+          "worst_step_improvement_pct": 7.4021
+        }
+      ],
+      "note": null,
+      "coverage_note": "the arm is not slower than the vendor between the KV lengths 1024 and 32768; the swept range goes to 32768, so a graph captured above 32768 must not use this table, and the deployment must not serve a context below 1024",
+      "kv_range": [
+        1024,
+        32768
+      ],
+      "min_kv_len": 1024,
+      "max_kv_len": 32768,
+      "improvement_by_kv_len": {
+        "128": -17.1598,
+        "512": -3.1414,
+        "1024": 5.4545,
+        "1536": 16.0,
+        "2048": 5.6035,
+        "3072": 11.236,
+        "4096": 13.1673,
+        "6144": 9.3023,
+        "8192": 13.0814,
+        "12288": 9.1153,
+        "16384": 7.4163,
+        "24576": 5.9172,
+        "32768": 4.6823
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288,
+        16384,
+        24576,
+        32768
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 16,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 16,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 32,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 32,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 64,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 64,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": null,
+      "build": null,
+      "worst_case_improvement_pct": 0.0,
+      "median_improvement_pct": 0.0,
+      "lifetime_improvement_pct": 0.0,
+      "request_profiles": [],
+      "note": "the swept KV lengths do not cover the request trajectory",
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {},
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    }
+  ],
+  "summary": {
+    "classes": 10,
+    "routed_to_mma": 2,
+    "routed_to_vendor": 8
+  },
+  "measurement_table": {
+    "forced_splits": 52,
+    "base_table": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session36_long.json",
+    "build": "swz",
+    "sha256": "06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed",
+    "rule": "a measurement table of the coverage session, not a release table"
+  }
+}
