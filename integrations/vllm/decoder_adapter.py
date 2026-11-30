@@ -523,7 +523,71 @@ def _profile_mma_compatibility_reason(profile, query, key_cache) -> str | None:
     return None
 
 
-def _profile_mma_selection(query, key_cache, cache_seqlens):
+def _host_max_seq(attn_metadata) -> int | None:
+    """The longest KV length of the batch, read on the host.
+
+    vLLM keeps the maximum of the lengths of the sequences on the host:  the
+    attention metadata carries it, and vLLM itself hands that number to the
+    kernel as the maximum key length of the call.  Reading it from the device
+    instead is a synchronisation, and the eager path used to pay one per
+    layer per token:  the host waits for the device to drain before it can
+    dispatch the next layer, so the pipeline of the thirty six layers is
+    broken and the time of a token becomes the sum of the layers instead of
+    their maximum.
+    """
+    if attn_metadata is None:
+        return None
+    value = getattr(attn_metadata, "max_seq_len", None)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _device_kv_state(attn_metadata, cache_seqlens):
+    """The maximum and the uniformity of the lengths of the batch.
+
+    Reading them from the device is a synchronisation, and the answer is the
+    same for every layer of a step, so they are read once per step and kept
+    on the metadata, which vLLM builds once per step.  The host side maximum
+    is part of the key of that cache:  every sequence of a decode step grows
+    by one token, so a maximum that did not move is a step that did not
+    happen.
+
+    The maximum is the one of the rows and not the host side one:  the
+    profile is keyed by an exact length, and the rows of a mixed batch are
+    shorter than the longest request of the batch.
+    """
+    if attn_metadata is None:
+        return None, None
+    host_max = _host_max_seq(attn_metadata)
+    if host_max is None:
+        return None, None
+    cached = getattr(attn_metadata, "_mxfa_device_kv", None)
+    if cached is not None and cached[0] == host_max:
+        return cached[1], cached[2]
+    count = int(cache_seqlens.numel())
+    if count == 0:
+        return host_max, True
+    if count == 1:
+        # one row:  its length is the maximum, and the host knows it
+        return host_max, True
+    device_max = int(cache_seqlens.max().item())
+    if count <= 1:
+        uniform = True
+    else:
+        uniform = bool(torch.all(cache_seqlens == device_max).item())
+    try:
+        attn_metadata._mxfa_device_kv = (host_max, device_max, uniform)
+    except (AttributeError, TypeError):
+        pass
+    return device_max, uniform
+
+
+def _profile_mma_selection(query, key_cache, cache_seqlens, *, max_seq=None,
+                           uniform=None):
     profile = _load_mma_profile()
     if profile is None:
         return None, "profile_unavailable"
@@ -532,10 +596,13 @@ def _profile_mma_selection(query, key_cache, cache_seqlens):
     )
     if compatibility_reason is not None:
         return None, compatibility_reason
-    max_seq = int(cache_seqlens.max().item())
-    if cache_seqlens.numel() and not bool(
-        torch.all(cache_seqlens == max_seq).item()
-    ):
+    if max_seq is None:
+        max_seq = int(cache_seqlens.max().item())
+    if uniform is None:
+        uniform = True
+        if cache_seqlens.numel():
+            uniform = bool(torch.all(cache_seqlens == max_seq).item())
+    if not uniform:
         return None, "profile_requires_uniform_kv_len"
     kv_heads = int(key_cache.shape[2])
     q_heads = int(query.shape[2])
@@ -627,6 +694,7 @@ def _try_mma_split_decode(
        *,
        softmax_scale: float,
        out: torch.Tensor | None = None,
+       attn_metadata: Any = None,
 ):
     """Use the C500 tensor-core decode kernel when enabled and applicable."""
     debug_path = os.getenv("MXFLASHATTN_M1_DEBUG_LOG")
@@ -688,8 +756,15 @@ def _try_mma_split_decode(
                     return skip(selection)
             else:
                 _warm_graph_scratch(query, key_cache)
+                # The length of the KV and the uniformity of the batch are
+                # read once per step:  a device to host copy is a
+                # synchronisation, and the eager path used to pay one per
+                # layer per token.
+                max_seq, uniform = _device_kv_state(
+                    attn_metadata, cache_seqlens)
                 splits, selection = _profile_mma_selection(
-                    query, key_cache, cache_seqlens
+                    query, key_cache, cache_seqlens,
+                    max_seq=max_seq, uniform=uniform,
                 )
                 if splits is None:
                     if _MMA_PROFILE_ERROR:
@@ -700,17 +775,23 @@ def _try_mma_split_decode(
             # split count has to come from the host-side routing table.  The
             # operator's limit still applies.
             limit = int(os.getenv("MXFA_MMA_SPLITS", "0") or 0)
-            graph_splits, _, build = _graph_mma_selection(
+            graph_splits, reason, build = _graph_mma_selection(
                 query, key_cache, block_table
             )
             if graph_splits:
                 splits = max(1, min(limit, graph_splits))
                 selection = "forced_graph_profile"
             else:
-                splits = 1
-                selection = "forced_graph_clamp"
+                # A refusal of the table is a refusal:  the request goes to
+                # the vendor.  A decode with one split is an order of
+                # magnitude slower than the vendor, so a refusal must never
+                # become one.
+                return skip(f"forced_graph_refused:{reason}")
         else:
-            splits = _mma_split_count(batch, kv_heads, cache_seqlens)
+            splits = _mma_split_count(
+                batch, kv_heads, cache_seqlens,
+                max_seq=_host_max_seq(attn_metadata),
+            )
 
         extension = _load_mma_extension(build)
         stream = torch.cuda.current_stream().cuda_stream
@@ -1129,7 +1210,7 @@ def decode_forward(
                                query.shape[1], query.shape[2]), layout
     result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
-        softmax_scale=softmax_scale, out=out,
+        softmax_scale=softmax_scale, out=out, attn_metadata=attn_metadata,
     )
     if result is None:
         result = _try_m1_split_decode(
@@ -1149,7 +1230,8 @@ def decode_forward(
 
             bench_splits = (
                 int(os.getenv("MXFA_OPBENCH_SPLITS", "0") or 0)
-                or _mma_split_count(batch, kv_heads, cache_seqlens)
+                or _mma_split_count(batch, kv_heads, cache_seqlens,
+                                    max_seq=_host_max_seq(attn_metadata))
             )
             maybe_run_opbench(
                 q, key_cache, value_cache, block_table, cache_seqlens,
@@ -1213,7 +1295,7 @@ def _decode_forward_graph(
                                q.shape[3]), None
     result = _try_mma_split_decode(
         q, key_cache, value_cache, block_table, cache_seqlens,
-        softmax_scale=softmax_scale, out=out,
+        softmax_scale=softmax_scale, out=out, attn_metadata=attn_metadata,
     )
     if result is None:
         result = _try_m1_split_decode(

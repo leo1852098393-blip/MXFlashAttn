@@ -1,0 +1,77 @@
+=== 0. the adapter that is about to run ===
+526:def _host_max_seq(attn_metadata) -> int | None:
+549:def _device_kv_state(attn_metadata, cache_seqlens):
+565:    host_max = _host_max_seq(attn_metadata)
+763:                max_seq, uniform = _device_kv_state(
+789:                return skip(f"forced_graph_refused:{reason}")
+793:                max_seq=_host_max_seq(attn_metadata),
+1234:                                    max_seq=_host_max_seq(attn_metadata))
+=== 1. the four arms ===
+  --- graph 52 r1 ---
+Mon Nov 30 21:32:15 CST 2026
+  graph 52 r1 rc=0
+Mon Nov 30 21:33:35 CST 2026
+  --- graph 52 r2 ---
+Mon Nov 30 21:33:35 CST 2026
+  graph 52 r2 rc=0
+Mon Nov 30 21:34:53 CST 2026
+  --- eager 52 r1 ---
+Mon Nov 30 21:34:53 CST 2026
+  eager 52 r1 rc=0
+Mon Nov 30 21:35:59 CST 2026
+  --- eager 52 r2 ---
+Mon Nov 30 21:35:59 CST 2026
+  eager 52 r2 rc=0
+Mon Nov 30 21:37:05 CST 2026
+  --- graph 104 r1 ---
+Mon Nov 30 21:37:05 CST 2026
+  graph 104 r1 rc=0
+Mon Nov 30 21:38:23 CST 2026
+  --- graph 104 r2 ---
+Mon Nov 30 21:38:23 CST 2026
+  graph 104 r2 rc=0
+Mon Nov 30 21:39:41 CST 2026
+  --- eager 104 r1 ---
+Mon Nov 30 21:39:41 CST 2026
+  eager 104 r1 rc=0
+Mon Nov 30 21:40:49 CST 2026
+  --- eager 104 r2 ---
+Mon Nov 30 21:40:49 CST 2026
+  eager 104 r2 rc=0
+Mon Nov 30 21:41:56 CST 2026
+=== 2. the guard and the reading ===
+INFO 11-30 21:41:59 [__init__.py:44] Available plugins for group vllm.platform_plugins:
+INFO 11-30 21:41:59 [__init__.py:46] - metax -> vllm_metax:register
+INFO 11-30 21:41:59 [__init__.py:49] All plugins in this group will be loaded. Set `VLLM_PLUGINS` to control which plugins to load.
+INFO 11-30 21:41:59 [__init__.py:212] Platform plugin metax is activated
+INFO 11-30 21:41:59 [envs.py:104] Plugin sets VLLM_USE_FLASHINFER_SAMPLER to False. Reason: flashinfer sampler are not supported on maca
+INFO 11-30 21:41:59 [envs.py:104] Plugin sets VLLM_ENGINE_READY_TIMEOUT_S to 3600. Reason: set timeout to 3600s for model loading
+INFO 11-30 21:41:59 [envs.py:104] Plugin sets VLLM_DISABLE_SHARED_EXPERTS_STREAM to True. Reason: no used on maca
+W1130 21:42:05.127000 8281 site-packages/torch/utils/cpp_extension.py:2527] TORCH_CUDA_ARCH_LIST is not set, all archs for visible cards are included for compilation. 
+W1130 21:42:05.127000 8281 site-packages/torch/utils/cpp_extension.py:2527] If this is not desired, please set os.environ['TORCH_CUDA_ARCH_LIST'] to specific architectures.
+INFO Print the version information of mcoplib during compilation.
+
+Version info:Mcoplib_Version = '0.4.2'
+Build_Maca_Version = '3.5.3.20'
+GIT_BRANCH = 'HEAD'
+GIT_COMMIT = 'e482051'
+Vllm Op Version = 0.17.0
+SGlang Op Version  = 0.5.8 && 0.5.9 
+
+INFO Staring Check the current MACA version of the operating environment.
+
+INFO: Release major.minor matching,  successful:3.5. 
+
+ERROR 11-30 21:42:10 [fa_utils.py:131] Cannot use FA version 2 is not supported due to FA2 is unavailable due to: libcudart.so.12: cannot open shared object file: No such file or directory
+
+mode   count n    median tok/s     spread
+graph  52    2         109.021      1.01%
+eager  52    2          48.437      1.84%
+graph  104   2         108.488      0.60%
+eager  104   2          48.678      6.86%
+
+  count 52: the eager path costs -55.57% against the graph
+  count 104: the eager path costs -55.13% against the graph
+
+the guard passed: every run ran the count it names, and every one of them matched the vendor token for token
+SESSION46 DONE

@@ -1,5 +1,32 @@
 # CHANGELOG
 
+- Session twenty four: the price of the eager path, again, and the correction
+  of 4.28.
+  - The two defects are fixed and the fix is measured.  The eager path at 52
+    counts went from 41.410 to 48.437 tok/s and at 104 counts from 43.471 to
+    48.678 tok/s, so the price of the eager path against the captured graph
+    fell from -62.27 to -55.57 per cent and from -59.91 to -55.13 per cent.
+    The graph arm did not move (-0.68 and +0.06 per cent), which is the
+    control:  the fix touched the eager path and nothing else.
+  - The attribution of 4.28 is wrong by a factor of ten.  The two arms differ
+    in more than the attention:  `scripts/validate_graph_worker.py` sets
+    `enforce_eager=not args.graphs`, so the graph arm captures a CUDA graph of
+    the whole model and the eager arm launches every operator of the model on
+    its own.  The synchronisation was 6.7 of the 62.3 points;  the other nine
+    tenths is the launch path of the runtime, which no count can buy back.
+    **The count that follows the call is worth the 1.6 to 2.5 points of
+    section 4.25, not sixty.**
+  - The kernel already does the half that is hard:  the decode kernel reads
+    the length of the sequence from device memory on every call
+    (`seqlens[bid]`), so the length of the KV cache already follows the call
+    inside a captured graph.  The count is a parameter of the launch
+    (`dim3 grid(B, Hkv, num_splits)`) and a captured graph bakes it, so the
+    count can be moved the same way:  a scalar in device memory, the grid at
+    the ceiling of the table, and the CTAs beyond the count of the call
+    leaving before they read anything.  A new shared object in the v20
+    family;  the frozen sources are not touched.
+  - The evidence is in the repository:  `docs/results/session46_*.json` (the
+    eight arms) and `docs/results/session46.log` (the guard and the summary).
 - Session twenty three: the weight GEMV, the half of the step that nobody
   measured.
   - The traffic is fixed by the model:  Qwen3-4B in bfloat16 reads 8.045 GB
@@ -316,6 +343,38 @@ Baseline: v1.5.0 (`1b8b143`).
 - **Expanded the Qwen3-4B operator profile from one measured batch shape to
   four**, and re-verified the exact-profile dispatch and the safe fallback to
   vendor on a real worker.
+- **The C500 decode path is a routing table and not an exact shape.** A class
+  of shapes is routed to the tensor-core backend only when it wins at every
+  swept KV length of the class, and the table publishes the KV range it was
+  proven over.  A capture whose extent is past that range is refused and the
+  request goes to the vendor; the table of the campaign covers 12288 tokens.
+- **One rule makes the service safe.** A page belongs to a sequence when its
+  first key is inside it:  one comparison, no division, no runtime bound of
+  its own.  It removes the fault that the batch axis found - a split count
+  above one, rows of the block table wider than the sequence needs, and page
+  ids in the tail of those rows that no pool holds - and it costs nothing
+  measurable.
+- **The end to end result.** The in-house path is **+9.47 %** on a real
+  request at a batch of one and a context of 12288 tokens (111.208 against
+  101.587 tok/s), and at a batch of 8, 16 and 32 it is within 1.3 % of the
+  vendor:  the campaign's number is the number of a single request, and the
+  path does not multiply with the batch.
+- **The ceiling of a decode step is measured on both of its axes.** The
+  attention is at **1433 GB/s** against the **1611 GB/s** read peak of the
+  card, and the weight GEMV is at **1408 GB/s** for the 8.045 GB a step
+  reads, which is faster than a pure read of the same bytes in the same
+  structure.  **At bfloat16 there is no kernel-level room left on either
+  line**, and the last per cent is in the number of bytes.
+- **The eager path stopped synchronising with the device.** It used to read
+  the length of the KV from the device once per layer per token, and a
+  device to host copy makes the host wait for the device to drain, so the
+  pipeline of the thirty six layers was broken and the time of a token
+  became the sum of the layers.  The length comes from the metadata of vLLM
+  now, and the state of the batch is read once per step.
+- **A refusal of the table goes to the vendor.** A forced capture whose
+  count the table refuses used to fall back to a decode with one split, which
+  is an order of magnitude slower than the vendor it was supposed to beat
+  (10.1 tok/s against 101).
 
 ### Measured results
 
@@ -2307,3 +2366,4 @@ threshold calibration, vLLM 0.30 compatibility, FP8 support, or multi-card suppo
 - Added `mxmac_aten_correctness` as the named ATen extension fallback.
 - Vendor call and ATen fallback failures retain their reasons in `DispatchInfo` and vLLM dispatch JSONL.
 - Kept v1.0 evidence as provenance; the 36-case model candidate remains slower than vendor and must be rerun on C500 after this wiring change.
+

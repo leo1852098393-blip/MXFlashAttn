@@ -671,7 +671,14 @@ def test_mma_never_runs_bfloat16_kernel(monkeypatch):
     ) is None
 
 
-def test_mma_graph_capture_clamps_forced_split_to_one(monkeypatch):
+def test_mma_graph_capture_without_a_table_goes_to_the_vendor(monkeypatch):
+    """A capture that cannot get a count sends the request to the vendor.
+
+    A forced capture takes its count from the host-side routing table, and
+    a table that is missing refuses the graph.  The refusal used to become a
+    decode with one split, which is an order of magnitude slower than the
+    vendor, so the refusal now goes to the vendor.
+    """
     extension = FakeMmaExtension()
     query, key, value, block_table, cache_seqlens = make_mma_case()
     monkeypatch.setenv("MXFA_MMA_DECODE", "1")
@@ -684,8 +691,8 @@ def test_mma_graph_capture_clamps_forced_split_to_one(monkeypatch):
         query, key, value, block_table, cache_seqlens, softmax_scale=128**-0.5,
     )
 
-    assert result.shape == (1, 16, 128)
-    assert extension.decode_splits == [1]
+    assert result is None
+    assert extension.decode_splits == []
     assert extension.combine_splits == []
 
 

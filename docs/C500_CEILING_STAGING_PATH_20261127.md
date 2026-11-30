@@ -3255,6 +3255,10 @@ length is known on the host.  **The count that is decided per call, which
 section 4.25 named as the next ceiling of the attention, is worth about
 sixty per cent of the tokens today, and it is worth nothing at all until the
 eager path stops synchronising with the device.**
+
+**Correction:  section 4.30 measures this price again, after the
+synchronisation was fixed, and the attribution of this section is wrong by a
+factor of ten.**
 ### 4.29 The weight GEMV: the half of the step that nobody measured
 
 Section 4.1 said that the weight GEMV is about sixty per cent of the time of a
@@ -3355,6 +3359,84 @@ of the memory roofline of the card.  The third line, the elementwise work, is
 step that no amount of bandwidth would fix, and it is where the next campaign
 has to look if the bytes do not change.
 
+### 4.30 The price of the eager path, again, and the correction of 4.28
+
+The two defects of section 4.28 are fixed:  the eager path no longer reads the
+length of the KV from the device, and the refusal of the routing table now
+sends the request to the vendor and not to a decode with a count of one.
+**The price of the eager path was measured again, and the price fell by a
+tenth.  The other nine tenths are not ours.**
+
+| the arm | session 38b, before | session 46, after | the price then | the price now |
+| --- | --- | --- | --- | --- |
+| the graph at 52 counts | 109.765 tok/s | 109.021 tok/s | | |
+| the eager path at 52 counts | 41.410 tok/s | 48.437 tok/s | -62.27 % | **-55.57 %** |
+| the graph at 104 counts | 108.428 tok/s | 108.488 tok/s | | |
+| the eager path at 104 counts | 43.471 tok/s | 48.678 tok/s | -59.91 % | **-55.13 %** |
+
+The guard is the guard of section 4.28:  every run of every arm ran the count it
+names, read out of the dispatch log of the run, and the tokens of every arm are
+the tokens of the vendor, one for one.  The spread of the four arms is 1.01,
+1.84, 0.60 and 6.86 per cent.
+
+**What the fix of the synchronisation was worth.**  The eager path at 52 counts
+went from 41.410 to 48.437 tok/s, which is 7.03 tok/s or 16.96 per cent of that
+arm;  at 104 counts it went from 43.471 to 48.678, which is 5.21 tok/s.
+**That is 6.7 of the 62.3 points of the old price at 52 counts and 4.8 of the
+59.9 at 104 counts:  about a tenth.**  The graph arm did not move - 109.765
+became 109.021 and 108.428 became 108.488, which is -0.68 and +0.06 per cent -
+and that is the control:  the fix touched the eager path and nothing else.
+
+**And here is the correction of section 4.28.**  The two arms differ in more
+than the attention.  `scripts/validate_graph_worker.py` sets
+`enforce_eager=not args.graphs`, so the graph arm captures a CUDA graph of the
+whole model and the eager arm launches every operator of the model on its own.
+**The 55 points that are left are the price of not capturing the model, and
+they are not the price of the count.**  Section 4.28 wrote that "the price of
+the graph is the price of the synchronisation of the eager path" and that the
+count that is decided per call "is worth about sixty per cent of the tokens
+today".  Both sentences are wrong by a factor of ten:  the synchronisation is
+a tenth of the price, and the other nine tenths is the launch path of the
+runtime, which no count can buy back.
+
+**What this does to the ceiling of section 4.25.**  Section 4.25 priced the
+count that moves at 1.6 to 2.5 per cent of the end to end number and wrote
+that the eager path is "a matter of a rule and of a measurement rather than of
+a kernel".  The measurement says that the eager path is not a cheaper way of
+doing the same thing:  it costs 55 per cent.  **A count that follows the call
+and a captured graph are not two ways of doing one thing; they are two halves
+of one thing**, and the half that exists is the half that is expensive.
+
+**And the kernel already does the half that is hard.**  The decode kernel reads
+the length of the sequence from device memory on every call,
+`const int seq_len = (seqlens != nullptr) ? seqlens[bid] : S;` - **the length
+of the KV cache already follows the call inside a captured graph, because it
+is a device value and not a host one.**  The count does not follow:  it is a
+parameter of the launch, `dim3 grid(B, Hkv, num_splits)`, and a captured graph
+bakes it.  **So the count can be moved the way the length was moved:**  a
+scalar in device memory, the grid launched at the ceiling of the table, every
+CTA whose `blockIdx.z` is beyond the count of the call leaving before it reads
+anything, and the merge reading the same scalar, or the partials beyond the
+count being inert.  The slices are already divided at runtime
+(`tiles_per_split = (ntiles + num_splits - 1) / num_splits`), so the claiming
+of the slices that section 4.25 wanted is still not needed.  It is a new shared
+object in the v20 family, and it touches neither of the frozen sources.
+
+**What it would be worth.**  The count axis is flat end to end - 52 counts and
+104 counts are one number, -0.20 per cent - so the gain of a count that follows
+the call exactly is the 1.6 to 2.5 per cent of section 4.25 and the insurance
+of the cliff (a count of 52 at 32768 tokens is slower than the vendor by 1.9
+per cent, a count of 112 by 15.1).  **It is not sixty per cent, and it never
+was going to be.**
+
+**Where the ceiling stands after the correction.**  The attention line is at
+1433 GB/s against the 1611 GB/s of the read peak, 88.9 per cent, and the weight
+line is at 1408 GB/s, 87.4 per cent.  **The count is not where the attention is
+slow:  the count is worth at most two per cent of the end to end number, and
+the two big lines of a decode step are both within about twelve per cent of
+the memory roofline of the card.**  A count that follows the call is the last
+item of this campaign that belongs to the attention, and it is worth two points.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -3402,6 +3484,8 @@ has to look if the bytes do not change.
 | the fallback of the forced capture when the routing table refuses the graph | the capture runs the decode with a count of one, and the arm measures 10.1 tok/s against the 101 tok/s of the vendor | rejected as a measurement:  a decode without the parallelism of the splits is an order of magnitude slower than the vendor, so the refusal of the table has to send the request to the vendor and not to a count of one |
 | the design of a kernel that owns its work - a fixed number of CTAs that claim their slice of the KV cache from an atomic counter, so that the count becomes a decision of the call | it was written as the way to close the gap of the count | rejected as unnecessary: the decode kernel divides the key tiles by the count at runtime and the merge takes the count at runtime, so the count is a parameter of the launch and the claiming was never needed.  The runtime already has an eager path whose count follows the length of the call |
 | the micro benchmark of the weight GEMV, one matrix at a time (`scripts/map_weight_gemv.py`, session 44) | 14.541 ms per step against the 5.715 ms of the trace of the running server | rejected as a measurement: the instrument paid a window of 30 us for each of the 253 matrices of a step, and the model of the step did not fuse the projections.  Section 4.29 measures the step the way the model runs it: 145 calls, 8.045 GB, 1408 GB/s, which is 87.4 per cent of the read peak of the card |
+| the attribution of section 4.28 - the price of the graph is the price of the synchronisation of the eager path | after the synchronisation was fixed the eager path is still 55.57 per cent behind the graph, and the synchronisation was 6.7 of the 62.3 points | rejected:  nine tenths of the price is the launch path of the runtime, which no count can buy back.  The count that follows the call is worth the 1.6 to 2.5 points of section 4.25, not sixty |
+| the design of a kernel that owns its work, re-read after section 4.30 | the count is a parameter of the launch and the claiming of the slices is still not needed, but the eager path whose count follows the length of the call costs 55.57 per cent | the claiming stays rejected;  the question is open again in a different form - the count has to be read from device memory, which is a new shared object in the v20 family and not an adapter rule |
 
 
 ## 5.1 What is left
