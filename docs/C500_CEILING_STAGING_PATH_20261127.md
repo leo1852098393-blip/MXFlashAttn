@@ -2325,6 +2325,15 @@ higher count is paid once.  **The count that the operator wants is not the
 count that the served request wants**, and the second one is the number that
 ships.
 
+**The explanation of this paragraph was wrong, and section 4.21 says
+why.**  The merge of the splits is 0.0927 us per count for the thirty six
+layers of one token and not for one layer, so it is 0.06 per cent of the
+time of a token and it cannot pay for a difference of the size that was
+observed.  What decides the count is the parallelism of the splits, and the
+count axis of session 35 measured it end to end: at the served profile the
+end to end number does not tell 48, 52 and 104 counts apart, and the count
+that is too small is the one that shows.
+
 **What this does to the tables.**  The table of the long context names the
 champion build at 88 counts and is worth +7.15 % end to end.  The table of the
 swizzled build at 52 counts is worth +8.00 %, and it is the table that covers
@@ -2340,6 +2349,45 @@ measurement is not the sweep.  That is the open direction this campaign
 leaves behind, and it is a direction with a device and an hour in it, not a
 direction with a new kernel in it.
 
+**Where the gain comes from, and it is not only the kernel.**  The operator
+sweep says that the swizzled build at 8192 tokens is 13.7 per cent faster
+than the vendor in the time of one attention call, and the decode and the
+merge of the splits are 17.64 per cent of the device time of a token, so the
+sweep alone predicts about 2.4 per cent end to end.  The end to end run
+measures 7.4 to 7.9 per cent, and the difference is not noise.  It is the copy.
+
+The trace of section 4.17 shows that the vendor attention returns a new
+tensor, that the caller has to copy it into its own buffer, and that this copy
+is 11.84 us per layer per step.  The output of one layer is 8 KB at a batch of
+one, so this copy is latency and not bandwidth, and it is a seventh of the
+82.7 us that the vendor attention call takes at 8192 tokens.  The backend of
+this campaign writes into the buffer of the caller, and the copy is zero.
+
+| what an arm saves, per layer per step | the time |
+| --- | --- |
+| the attention call itself, at 8192 tokens | 11.3 us, from the operator sweep |
+| the copy of the output | 11.84 us |
+| the total | 23.1 us |
+
+**More than half of the gain of this campaign is a copy that the campaign did
+not know it was removing.**  The rest is the attention kernel, and the two do
+not scale the same way.
+
+The copy is paid per layer per step whatever the length of the context is,
+while the attention call grows with the length of the KV cache.  The copy is
+therefore the larger half of the gain at a short context and the smaller half
+at a long one, and the gain itself should grow a little with the context,
+because the part that grows faster than the time of a token is the part that
+the kernel wins.  The end to end run at 16384 tokens is the measurement of
+that.
+
+The copy does not scale with the batch in the way that the attention does.
+One copy serves the whole batch, and its 11.84 us is latency, so at a batch of
+sixty four it is paid once per layer per step for sixty four requests and it
+is a sixty fourth of the cost per request.  The attention call reads the KV of
+every request on every step, so it grows with the batch.  **The advantage of
+this campaign should therefore be larger in a batch than it is in a single
+request**, and the next session measures it.
 ### 4.20 The first run of a session, and the four numbers that a table is
 
 Two facts came out of reading the run of section 4.19 again, and both of them
@@ -2385,6 +2433,445 @@ The override is the instrument for the measurements that compare counts
 inside one captured graph; the count axis is the other way of doing the same
 thing, one table per count, so that the table and the run cannot disagree.
 
+### 4.21 The count that a served request wants, and the law behind it
+
+The operator sweep of section 4.18 swept the counts 52, 88, 96, 104 and 112
+at every KV length of the range, and it says that at 8192 tokens and four
+query heads per key head the swizzled build is fastest at 104 counts.  The
+end to end run of section 4.19 says the opposite: the table that names 52
+counts is the fastest one.  Both numbers are right and they are about
+different things, and the count that a table names had never been measured
+end to end.  This section is that measurement: nine arms, six rounds, the
+order rotated, a warm up run thrown away, and a guard that has to pass
+before any of the numbers is read.
+
+**What the guard is for.**  A table whose fingerprint does not match the
+shared object on the disk does not fail: the runtime reads the fingerprint,
+finds another artifact, and serves the vendor.  An arm that was quietly
+replaced by the vendor measures the vendor, and the comparison becomes a
+comparison of the vendor with itself, and it looks like a result.  The guard
+reads the count that the runtime really used out of the dispatch log of
+every run of every arm, and it checks the token by token match with the
+vendor.  A run that fails the guard is not a result.
+
+**The law, and the law that was wrong.**  The trace of session 24 measured the
+merge of the splits at 8.16 us at 88 counts, and the merge grows with the
+count at 0.0927 us per count.  That number is the whole cost of the merge,
+per token, for the thirty six layers of the model: a table that moves from 52
+counts to 112 counts pays 5.6 us more of merge per token, which is 0.06 per
+cent of the 9855 us that a token costs.  **The merge is not what decides the
+count.**  The campaign had believed otherwise, and it had built a model of the
+count on the merge - the cost of a layer is the decode of the sweep plus
+0.0927 us per count - and that model says that more counts are always worse,
+and that a table should name the smallest count that covers the range.  The
+model was wrong, and the sweep of section 4.18 is what says so.
+
+**What decides the count is the parallelism of the splits.**  Between 52
+counts and the count that wins, the slope of the time of a layer of the
+swizzled build is:
+
+| KV length | the count that wins | the slope per count | what 52 counts costs against the winner |
+| --- | --- | --- | --- |
+| 4096 | 52 | - | 0 % |
+| 6144 | 96 | -0.018 us | +1.2 % |
+| 8192 | 104 | -0.025 us | +1.8 % |
+| 12288 | 96 | -0.099 us | +5.1 % |
+| 16384 | 104 | -0.163 us | +8.5 % |
+| 24576 | 104 | -0.261 us | +10.8 % |
+| 32768 | 104 | -0.364 us | +12.3 % |
+
+The sign of the slope is the whole of it.  Below 6144 tokens a split has too
+little work to pay for itself, so more splits are slower; above it, the
+decode of a long context is exactly what the splits buy, and the slope turns
+negative and keeps turning.  **The count that a request wants is the count
+that buys enough parallelism to cover the KV cache, and that count grows with
+the context.**  The merge was never the price of that parallelism; it is a
+tenth of a per cent of it.
+
+**The law says 104 counts at the served profile of the campaign, and the run
+of section 4.19 says 52.**  The law and the run disagree at the one point
+where both of them have a measurement, and the difference between them is
+what this section has to settle.  What it cannot be is the merge, because the
+merge cannot pay for a difference of the size of the one that is observed.
+
+**The sweep says the same thing at every length, and for every build.**
+The improvement of every arm of the swizzled build against the vendor, at
+four query heads per key head:
+
+| KV length | 52 counts | 88 counts | 96 counts | 104 counts | 112 counts |
+| --- | --- | --- | --- | --- | --- |
+| 1024 | **+15.5 %** | +9.6 % | +7.8 % | +7.8 % | +0.5 % |
+| 2048 | **+13.7 %** | +9.4 % | +8.6 % | +7.7 % | +1.3 % |
+| 8192 | +13.6 % | +13.9 % | +12.4 % | **+15.2 %** | +14.6 % |
+| 12288 | +7.7 % | +11.5 % | **+12.4 %** | +11.8 % | -3.8 % |
+| 16384 | +4.9 % | +10.2 % | +11.0 % | **+12.9 %** | +12.2 % |
+| 32768 | -1.9 % | +7.1 % | +7.0 % | **+10.7 %** | -15.1 % |
+
+The best count walks from 52 at a thousand tokens to 104 at thirty two
+thousand, and the count that is best at one end is not even valid at the
+other: at 32768 tokens a count of 52 is slower than the vendor and a count
+of 112 is slower by fifteen per cent.  The same walk is there for the
+champion build and at eight query heads per key head.
+
+**A count that is invalid at one end of a range is invalid for the whole
+table.**  The gate of the lifetime rule is a worst case rule over the range
+that the table covers, and that is why the class of eight query heads per
+key head of the table with the long coverage belongs to the champion build
+and not to the swizzled one: at 1024 tokens the champion is 0.4 per cent
+ahead of the swizzled build at the count that survives the long end, and at
+the short end the count that wins is one that is negative at 32768 tokens.
+**The count of a table is a compromise of a range, and the compromise of one
+range is not the compromise of another.**
+
+**The cliff behind the walk is not the same cliff for the two builds.**  A
+count of 112 costs the swizzled build 8 to 28 per cent at the short lengths
+and only 1 per cent at the long ones, and it costs the champion build 6 to
+14 per cent at the short lengths and 14 to 20 per cent at the long ones.  The
+swizzled build can carry more counts than the champion build can at a long
+context, and it is the champion build that falls off at 88 counts, which is
+why the table with the long coverage names that count for the class of eight
+query heads.  **The limit of a count is a property of the build and of the
+length together, and not a number that can be quoted alone.**  What causes
+the fall is not established here: the segment of the KV cache that a split
+owns is shorter when the count is larger, and the layout of the swizzled
+build wants sixteen rows of a tile, and a segment that does not fill a tile
+pays the whole cost of one for a part of it.  That is a hypothesis that the
+sweep supports and does not prove.
+
+**So the count is not a number of the kernel, it is a number of the
+request.**  It is the count that buys enough parallelism for the length of
+the context that the request has, and a table names one count for a whole
+range of lengths, so the count of a table is a compromise of a deployment
+and not a property of a build.  The next section is where that compromise
+bites hardest.
+
+### 4.22 The coverage of the table was a choice, not a limit
+
+The table of the campaign covers the KV lengths 128 to 12288.  It was built
+with `--max-kv-len 12288`, and the sweep of section 4.18 measured the
+swizzled build at 16384, 24576 and 32768 tokens as well.  That sweep says
+that the kernel is still ahead of the vendor at the top of the context
+window of the model:
+
+| KV length | the vendor | the best arm of the swizzled build | the gain |
+| --- | --- | --- | --- |
+| 8192 | 0.0827 ms | 104 counts | +15.2 % |
+| 12288 | 0.0932 ms | 96 counts | +12.4 % |
+| 16384 | 0.1050 ms | 104 counts | +12.9 % |
+| 24576 | 0.1267 ms | 104 counts | +11.1 % |
+| 32768 | 0.1508 ms | 104 counts | +10.7 % |
+
+**The coverage of the table is therefore not a property of the kernel: it is
+the number that was given to the builder.**  The gate of the runtime is
+what turns it into a cliff rather than a slope.  A table names the two ends
+of the KV range it was proven over, and a graph whose extent is past the
+upper end falls back to the vendor, because the decision of a captured
+graph cannot be taken back at replay time:
+
+    extent  8192   -> splits=52    graph_profile_class_match
+    extent 12288   -> splits=52    graph_profile_class_match
+    extent 16384   -> splits=None  graph_profile_kv_extent_beyond_the_table:16384>12288
+    extent 24576   -> splits=None  graph_profile_kv_extent_beyond_the_table:24576>12288
+    extent 32768   -> splits=None  graph_profile_kv_extent_beyond_the_table:32768>12288
+
+A deployment that serves a context above 12288 tokens is served by the
+vendor, while the kernel is ten per cent ahead of it there.  **The cliff of
+the table costs the whole advantage above it, and it is not a limit of the
+work.**
+
+The table with the long coverage, built with the recipe of the table of the
+campaign and with one request profile more, covers the KV lengths 512 to
+32768: the whole context window of the model.  Its improvement curve holds
+all the way up - +15.4 % at 8192, +12.5 % at 12288, +12.3 % at 16384,
++11.6 % at 24576 and +10.2 % at 32768 - and the lifetime rule names 104
+counts for the class of the served request.  The two classes of that table
+are not the same, and the difference is the shape of the model: the class of
+four query heads per key head is the swizzled build at 104 counts over 512 to
+32768, and the class of eight is the champion build at 88 counts over 1024 to
+32768, because the champion is ahead of the swizzled build at the short end
+of the range and the rule is a worst case rule.  The worst cases of the two
+classes are +8.13 % and +5.48 %, and both of them are below the +13.89 % of
+the table of the campaign: **the long table is the table of a long context,
+and it is the worse table at the short end, which is why there are two of
+them and not one.**  The lengths from 128 to 511 are served by the table of
+the campaign alone: the long table is -10.98 % at 128 tokens and even at 512
+it is exactly level with the vendor.
+
+The count of the long table is not the count of the table of the campaign,
+and the reason is the one of the section above: the score of the lifetime
+rule is the worst profile, and the profile of 16384 tokens changes the
+score.  The count of a table is a compromise, and the compromise of a
+deployment that serves long contexts is a different one from the compromise
+of a deployment that serves short ones.
+
+There is a third constraint that the table does not show, because it lives in
+the loader rather than in the builder.  The table is flattened into a
+dictionary whose key is the shape class -- the batch, the group of the query
+heads and the head dimension -- and the KV length is not a part of that key
+(`integrations/vllm/decoder_adapter.py`, the loader of the profile).  Two
+entries of the same shape class therefore cannot both live in one table: the
+second one replaces the first.  The KV length of a table is the range it was
+proven over, not a dimension it routes on.
+
+And the gate reads the extent of the graph, not the length of the request.
+The extent is the width of the captured block table times the page size, so
+it is fixed when the graph is captured and it is the longest context the
+graph can ever serve.  The upper gate therefore compares the longest context
+the engine may ever run against the range of the table, and the choice
+between the two tables of this campaign is made by the `max_model_len` of the
+engine, not by the request that happens to arrive:
+
+    max_model_len  8192 -> the table of the campaign, 52 counts
+    max_model_len 12288 -> the table of the campaign, 52 counts
+    max_model_len 16384 -> the long table, 104 counts
+    max_model_len 32768 -> the long table, 104 counts
+
+This is the reason the cliff is a cliff and not a slope.  It is also the
+reason the two tables cannot be merged by writing a wider class: the loader
+holds one entry per shape, so a table that named a different count for each
+KV range would have to change the shape of the table itself.  That change is
+small, it is in the table and in the adapter and not in the kernel, and it is
+the next thing to build.
+
+### 4.23 The batch axis: the grid is the resource, and the count is how it is divided
+
+The end to end number of section 4.19 is a number about a single request,
+and the table of the campaign says so itself: every class of batch eight and
+above is routed to the vendor, because the backend was slower than the
+vendor from batch eight upwards in the sweep of session twelve, which was
+made with the builds of that day.  Two things were never measured there:
+the swizzled build, and the counts that a batch wants.
+
+**The grid is the resource.**  The grid of the decode is (batch, kv heads,
+splits), and the card holds a wave of CTAs.  At batch one and 52 counts the
+grid is 416 CTAs, and all of the parallelism of the attention comes from the
+splits, because the batch offers none.  At batch sixty four and one count
+the grid is 512 CTAs, and all of the parallelism comes from the batch,
+because the splits are not needed to fill the card.  **The count of the
+splits is not a number of the kernel: it is how the parallelism of the grid
+is divided between the batch and the splits.**  The sweep of session twelve
+shows that division moving.  The count that wins is between 4 and 32 at
+batch eight and between 1 and 16 at batch sixty four, and it falls as the
+batch rises, which is what the grid says it has to do.
+
+**And the vendor has the same blind spot, in the other direction.**  The
+heuristic of the vendor fills the card with the splits: the count is chosen
+so that the batch times the heads times the splits covers the streaming
+multiprocessors, and when the batch and the heads already cover them, the
+heuristic asks for one split and no splitting at all.  **That heuristic does
+not read the length of the context.**  The sweep of section 4.18 says that
+the count that is right at 32768 tokens is 104 and the count that is right at
+1024 tokens is 52, and the heuristic of the vendor names one count for both,
+so it is either overpaying the merge at the short end or short of parallelism
+at the long one.  **The campaign is ahead of the vendor by ten to fifteen per
+cent at every length of the range, and part of that is the vendor leaving
+the card idle where this campaign does not.**
+
+**And the backend loses where the batch is.**  Against the vendor at batch
+eight and above, the best arm of the builds of session twelve is between
+-12 % and +0 %, and only the tiny KV lengths stay positive.  Two mechanisms
+were possible, and the sweep of session thirty seven was made to tell them
+apart: the merge of the splits, which reads a partial per split and a
+partial per request, so its cost grows with the batch while the saving of
+the decode comes from the bandwidth of the KV and does not; and the grid,
+which at a batch of sixty four is already full of parallelism and cannot pay
+for the splits that the count asks for.  **The sweep answers it with the
+counts, because the two mechanisms do not predict the same counts.**  And a
+third answer is in the sentence above: a vendor whose heuristic asks for one
+split at a batch of sixty four is not losing to a kernel that is slower, it
+is losing to a kernel that was measured.
+
+**The count axis of section 4.21 and this section are the same law.**  The
+count is how the parallelism of the grid is divided between the batch and
+the splits, and the count that a request wants is the count that buys
+exactly the parallelism that the batch does not provide.  A batch provides
+more of it than a single request does, so the count that a batch wants is
+smaller.  **This is why a table of the campaign names one count for one
+shape: the count is a compromise of a shape and of a deployment, and the
+shape has two axes, the length of the context and the size of the batch.**
+
+### 4.24 What ships
+
+Three rows leave this session, and they are three classes of deployment and
+not three versions of one thing.
+
+| the shape | the table | the build | the count | the coverage | the worst case |
+| --- | --- | --- | --- | --- | --- |
+| one request, contexts up to 12288 | the table of the campaign | swz | 52 | 128 to 12288 | +13.89 % |
+| one request, contexts above 12288 | the table with the long coverage | swz | 104 | 512 to 32768 | +8.13 % |
+| the same, at eight query heads per key head | the table with the long coverage | v17 | 88 | 1024 to 32768 | +5.48 % |
+| batches of eight and above | the table of the campaign | - | - | routed to the vendor | - |
+
+The first row is the table of the campaign: the swizzled build at 52 counts,
+the best of the counts at the context of the campaign, and the table that
+the end to end run of section 4.19 measured.
+
+The second row is the one that is new.  A deployment that serves a long
+context gets nothing out of this work today, because the table of the
+campaign refuses the graphs whose extent is above 12288 tokens, and the
+kernel is still ten per cent ahead of the vendor there.  The table with the
+long coverage covers the whole context window of the model.
+
+The third row is the limit of the work, and it is written into the table
+rather than hidden: at a batch of eight and above the backend is slower
+than the vendor, and the table says so and routes those classes to the
+vendor.  **The number of the campaign is a number about a single request,
+and it is quoted as one.**
+
+**The count of a table is a compromise of a shape.**  The count that a
+request wants is a function of the length of its context and of the size of
+its batch, and a table names one count for one shape, because the count is
+baked into the captured graph and the decision of a captured graph cannot
+be taken back at replay time.  The two tables are two compromises, and which
+one a deployment wants is a question about the contexts that it serves.
+
+### 4.25 The next ceiling: a count that is decided per call, not per capture
+
+The law of section 4.21 says that the count a request wants is the count that
+buys enough parallelism to cover the KV cache, and that this count walks to
+the right as the context grows: 52 counts at a thousand tokens, 104 counts at
+thirty two thousand.  The table cannot walk, because a captured graph has one
+count in it and the decision of a captured graph cannot be taken back at
+replay time.  **The compromise of the table is the price of that decision,
+and the price is measurable.**
+
+The sweep of section 4.18 measures it, because it measured every count at
+every length:
+
+| KV length | the count that wins | the count a long table has to name | what the wrong count costs |
+| --- | --- | --- | --- |
+| 1024 | 52 | 104 | 9.1 % |
+| 8192 | 104 | 104 | 0.0 % |
+| 32768 | 104 | 52 | 14.0 % |
+
+The two ends are where the money is.  A table that names 104 counts for a
+deployment whose contexts are short gives every split too little work to pay
+for itself, and a table that names 52 counts for a deployment whose contexts
+are long does not have enough parallelism to read the KV cache at all.  In
+the device budget of the campaign, where the decode and the merge of the
+splits are 17.64 per cent of the time of a token, this is **1.6 to 2.5 per
+cent of the end to end number**, and it is the last of that budget that is
+ours.
+
+**There is a second reason, and it is sharper.**  The count of the swizzled
+build does not degrade gracefully when it is too large.  At 32768 tokens the
+swizzled build at 112 counts is 28.9 per cent slower than the same build at
+104 counts, while the champion build at 112 counts is only 19.2 per cent
+slower than its own best:
+
+| build | the best count | 112 counts | what 112 costs |
+| --- | --- | --- | --- |
+| swz | 104 | 0.1736 ms | +28.9 % |
+| v17 | 88 | 0.1700 ms | +19.2 % |
+
+The walk of the best count has a cliff behind it, and the cliff of the
+swizzled build is nearer.  A table that names one count for a whole range
+cannot be certain that it names a count on the safe side of that cliff at
+every length of the range, and the campaign has the evidence of one that was
+not: at 32768 tokens a count of 52 is slower than the vendor by 1.9 per cent,
+and a count of 112 is slower by 15.1 per cent, while the count between them is
+10.7 per cent ahead.
+
+**What the campaign had believed about this, and what the source says.**  The
+campaign had believed that the count was a compile time constant of the
+shared object, and that closing the gap needed a kernel that owns its work:
+a fixed number of CTAs that claim their slice of the KV cache from an atomic
+counter.  **That belief was wrong, and it was wrong in the direction that
+makes the work cheaper.**  The decode kernel divides the key tiles of a
+sequence by the count at runtime -
+`tiles_per_split = (ntiles + num_splits - 1) / num_splits`, where `ntiles`
+comes from the sequence length that the call actually has - and the merge
+takes the count of the splits at runtime as well,
+`ns = (STATIC_SPLITS > 0) ? STATIC_SPLITS : num_splits`.  The count is a
+parameter of the launch, not a property of the binary, and the atomic
+claiming was never needed: the slices are already divided at runtime, and the
+count only says how many of them there are.
+
+And the runtime already has two paths, and the difference between them is the
+whole of the problem.  In the graph path the count comes from the routing
+table and is baked into the graph:
+`splits = max(1, min(limit, graph_splits))`, with the selection
+`forced_graph_profile`.  In the eager path the count is
+`max(1, min(limit, tiles))`, where `tiles` is the number of key tiles of the
+sequence the call actually has - **so the eager path already lets the count
+follow the length of the context, up to its ceiling.**  What it does not do is
+choose the count that the law of section 4.21 says is the right one: it holds
+the ceiling for every length above the point where the tiles reach it.
+
+**So the ceiling is three lines of an adapter and one measurement.**  The
+eager path exists, it is reachable with a flag on the harness
+(`enforce_eager`), and its count is already a function of the length of the
+call: `_mma_split_count` returns `max(1, min(limit, tiles))`, where the tiles
+are the key tiles of the sequence the call has.  What it needs to become the
+decision the law asks for is a rule that maps the length of the call to the
+count that the law names, and that is a lookup in the adapter and not a
+kernel.  **The profile cannot carry that lookup**, and the reason is worth
+stating because it looks like it should: a profile matches an exact shape,
+`kv_len == shape.kv_len`, on purpose, so that a measurement is never silently
+extrapolated.  The length of a decode grows by one token per step, so no
+profile of a few lengths can serve it, and the rule has to live in the
+adapter instead.  Keeping the graph and making the count follow the
+call is the harder version: the count would have to move into a scalar in
+device memory, with the grid launched at the ceiling of the build and every
+CTA leaving if its own split is beyond the count of the call.  That is a new
+shared object in the v18 family and it does not touch the frozen sources, and
+it is the version that pays for the atomic counter the campaign had thought
+was needed in the first place - except that it does not, because the slices
+are divided at runtime anyway.
+
+**And the rule is already written down by the sweep.**  The count that wins,
+for the swizzled build:
+
+| KV length | 128 | 512 | 1024 | 2048 | 4096 | 6144 | 8192 | 12288 | 16384 | 24576 | 32768 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| at four query heads per key head | 52 | 52 | 52 | 52 | 52 | 96 | 104 | 96 | 104 | 104 | 104 |
+| at eight query heads per key head | 52 | 52 | 52 | 52 | 52 | 52 | 52 | 88 | 104 | 104 | 104 |
+
+That table is what the eager path would need, and it is the sweep of section
+4.18 written down.  A count of 52 is the right answer for everything below
+6144 tokens, and above it the answer is between 88 and 104.  The two groups
+are not the same, and that is the same reason the long table names the
+champion build for the class of eight query heads per key head: the group of
+eight has more parallelism of its own to give, so it wants fewer counts.
+
+**The industry has the same knob and the same blind spot.**  The vendor of
+the card exposes the count of the splits as a parameter of every call, and
+its heuristic fills the card with it: the number of splits is chosen so that
+the batch times the heads times the splits covers the streaming
+multiprocessors, and when the batch and the heads already cover them, the
+heuristic asks for one split and no splitting at all.  **That heuristic does
+not read the length of the context**, and the length of the context is
+exactly what the count of this campaign is a function of.  What to do when
+the cache is configured for the longest context and the request is much
+shorter than that is an open question in the upstream repository
+(`flash-attention`, issue 841), and the answer that this campaign has is a
+table that names one count for a range, with the cost of the compromise
+written down in section 4.21.
+
+**And that is the difference between the vendor and this campaign, in one
+line.**  The vendor recomputes the count at every launch, so it has no
+cliff: a short request gets the count it wants, because the count was never
+baked into anything.  This campaign bakes its count into a CUDA graph, and
+that is the whole of the compromise of the table.  **The eager path of this
+runtime bakes nothing, so it has the property of the vendor, and the
+session that prices the graph says what that property costs.**
+
+**And the price of both of them is one number that has never been
+measured.**  The eager path gives up the CUDA graph, and the graph is worth
+the launch overhead it removes - the campaign has an idle share of 9.3 per
+cent in the device time of a token, of which the part that belongs to the
+attention is a fraction, against a gain of 1.6 to 2.5 per cent for a count
+that moves.  **The price has to be measured before the work, not after it,**
+and it is measured by running the same arms with the flag on and off.
+
+**What it is worth.**  About two points of the end to end number, and it is
+the last two points that belong to the attention.  The larger levers are
+elsewhere: the GEMV of the weights is 60 per cent of the time of a token and
+its own bandwidth efficiency is worth five to eight points, and that is a
+different discipline and a different campaign.  **This is the next ceiling of
+the attention, and it is worth about a tenth of the one that was just found
+outside it.  It is also, unlike that one, a matter of a rule and of a
+measurement rather than of a kernel.**
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -2423,9 +2910,11 @@ thing, one table per count, so that the table and the run cannot disagree.
 | the merge with the dimensions of a group split over more CTAs (mma_combine_v9.cpp, v18) | +1.8 % with two CTAs per group and +9.5 % with four, against the merge of v8 | rejected: the merge is not bound by the number of groups, and narrower reads cost more than the CTAs save |
 | the merge with sixteen warps (mma_combine_v9.cpp, v18) | +3.9 % against the merge of v8 at 88 splits | rejected, and it agrees with the record of the merge of v7 above |
 | two and four warps per CTA of the decode, at the counts of the fine sweep (mma_decode_kernel_v16.cpp with MXFA_NWARP, v18) | the best arm of the two warp build is -6.2 % against the vendor against -13.3 % for the champion, and the four warp build is +10.8 % | rejected: a CTA of two warps needs twice the shared memory and the card has 64 KiB of it per AP, so the wave holds six warps per AP instead of seven |
-| the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits || the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits |
-| the table of the swizzled build at 104 counts, end to end (session 33) | 108.688 tok/s against 109.586 for the table at 52 counts and 108.729 for the table of the champion at 88 counts | rejected as the table of the campaign: the operator sweep wants 104 counts and the served request does not, because the merge of the splits is paid once per layer |
+| the swizzled layout with two warps per CTA (MXFA_SWIZZLE=1 with MXFA_NWARP=2, v19) | 11 % slower than the champion at every count | rejected: the layout and the warps both live in the 64 KiB of shared memory per AP, and only one of them fits |
+| the table of the swizzled build at 104 counts, end to end (session 33) | 108.688 tok/s against 109.586 for the table at 52 counts and 108.729 for the table of the champion at 88 counts | rejected as the table of the campaign, and the reason it was given was wrong: the merge of the splits is paid once per layer, but the merge is 0.0927 us per count for the thirty six layers of one token, so it is 0.06 per cent of the time of a token and it cannot pay for a difference of the size that was observed. The end to end count axis of session 35 measured the count directly: 48, 52 and 104 counts are one number end to end (52 and 104 differ by -0.20 per cent and the spread of the arms is 1.01 per cent), so 52 counts stays as the table of the campaign because the operator sweep and the long context sweep both like it, and not because it won a race that it did not win |
 | the table of the long context, the champion build at 88 counts, end to end (session 33) | 108.729 tok/s against 109.586 for the swizzled build at 52 counts | superseded: the swizzled layout is the better table end to end, not only at the operator level |
+| the model of the count that the campaign had built on the merge - the cost of a layer is the decode of the sweep plus 0.0927 us per count | it says that 52 counts is the best at 8192 tokens, while the sweep of session 30 says that 104 counts is 1.8 % faster there | rejected: the constant is the merge of the thirty six layers of one token and the sweep measures one layer, so the two scales never met.  The merge is 0.06 per cent of the time of a token and cannot pay for a difference of the size that was observed; what decides the count is the parallelism of the splits, and its slope changes sign at 6144 tokens |
+| the design of a kernel that owns its work - a fixed number of CTAs that claim their slice of the KV cache from an atomic counter, so that the count becomes a decision of the call | it was written as the way to close the gap of the count | rejected as unnecessary: the decode kernel divides the key tiles by the count at runtime and the merge takes the count at runtime, so the count is a parameter of the launch and the claiming was never needed.  The runtime already has an eager path whose count follows the length of the call |
 
 
 ## 5.1 What is left

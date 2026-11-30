@@ -65,7 +65,10 @@ def build_command(args, arm, output, compare):
         "--prompt-tokens", str(args.prompt_tokens),
         "--max-tokens", str(args.max_tokens),
         "--max-model-len", str(args.max_model_len),
+        "--requests", str(args.requests),
     ]
+    if args.distinct_prompts:
+        command += ["--distinct-prompts"]
     if arm["profile"]:
         command += [
             "--mma-mode", "auto",
@@ -165,6 +168,17 @@ def main() -> int:
     parser.add_argument("--model", default="/mnt/moark-models/Qwen3-4B")
     parser.add_argument("--mma-so", default="mxmmadecv16_v7b8.so")
     parser.add_argument("--capture-sizes", default="1,2,4")
+    parser.add_argument("--requests", type=int, default=1,
+                        help="How many requests run concurrently in one batch. "
+                             "One request is a latency measurement, several "
+                             "requests are a throughput measurement, and the "
+                             "weight traffic is shared between them while the "
+                             "KV traffic is not.")
+    parser.add_argument("--distinct-prompts", action="store_true",
+                        help="Give every request its own context, so that the "
+                             "KV traffic scales with the batch instead of "
+                             "being served out of the cache of the first "
+                             "request.")
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.80)
     parser.add_argument("--max-model-len", type=int, default=16384)
     parser.add_argument("--prompt-tokens", type=int, default=8128)
@@ -262,6 +276,7 @@ def main() -> int:
             "max_model_len": args.max_model_len,
             "gpu_memory_utilization": args.gpu_memory_utilization,
             "capture_sizes": args.capture_sizes,
+            "requests": args.requests,
         },
     }
     if args.output:

@@ -113,6 +113,14 @@ def main() -> None:
     parser.add_argument("--prompt-tokens", type=int, default=256)
     parser.add_argument("--requests", type=int, default=1,
                         help="How many requests to run concurrently in one batch.")
+    parser.add_argument("--distinct-prompts", action="store_true",
+                        help="Give every request its own context.  Identical "
+                             "requests share their KV blocks, so the second "
+                             "request finds them in the cache of the first one "
+                             "and the KV traffic stops scaling with the batch. "
+                             "A server serves different requests, so the "
+                             "contexts have to differ for the batch axis to "
+                             "mean anything.")
     parser.add_argument("--max-model-len", type=int, default=2048)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.80)
     parser.add_argument("--mma-so", default="")
@@ -178,7 +186,17 @@ def main() -> None:
     ]
     # The requests of one generate call are batched together, so the decode
     # runs at the batch size a server would see.
-    prompts = [{"prompt_token_ids": prompt_ids} for _ in range(args.requests)]
+    prompts = []
+    for index in range(args.requests):
+        head = []
+        if args.distinct_prompts and index:
+            head = tokenizer.encode(
+                "MXFlashAttn C500 decode path validation, request %d. " % index,
+                add_special_tokens=False,
+            )
+        ids = (head + list(prompt_ids))[:args.prompt_tokens]
+        ids = ids + list(prompt_ids)[:args.prompt_tokens - len(ids)]
+        prompts.append({"prompt_token_ids": ids})
     started = time.perf_counter()
     outputs = engine.generate(
         prompts,

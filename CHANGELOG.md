@@ -31,6 +31,14 @@ table end to end: the worst case is a property of the class and the served
 request is a property of the request.
 
 Evidence: `docs/results/e2e_ab_session33.json`.
+
+**The explanation of the count in this entry was wrong.**  The merge
+of the splits is 0.0927 us per count for the thirty six layers of one token
+and not for one layer, so it is 0.06 per cent of the time of a token and it
+cannot pay for a difference of the size that was observed; what decides the
+count is the parallelism of the splits, and the slope of that parallelism
+changes sign at 6144 tokens.  The ceiling session twenty rewrites the law
+and measures the count axis end to end.
 ## Ceiling session nineteen: the first run of a session, and what a table is
 
 Two corrections to the reading of the four arm run, and the instrument that
@@ -71,6 +79,59 @@ script was run on this side against the tables of the repository, and it
 bakes the seven tables, checks the fingerprint of the build, routes every
 baked table through the adapter of the repository and refuses the results
 that are not the arm they name.
+
+## Ceiling session twenty: the count that a request wants, and the coverage of the table
+
+The count of a routing table was measured end to end for the first time, and
+the coverage of the table turned out to be a choice rather than a limit.
+
+**The count axis.**  Nine arms - the vendor, the table of the long context at
+88 counts, and the swizzled build at 32, 40, 48, 52, 64, 80 and 104 counts,
+each one baked into its own table - six rounds in a rotated order, a warm up
+run that is thrown away, and a guard that has to pass before any number is
+read.  The guard exists because an arm whose build does not match the
+fingerprint of its table is not an error: the runtime falls back to the
+vendor, the arm measures the vendor, and the comparison looks like a
+result.  The guard reads the count that the runtime really used out of the
+dispatch log of every run of every arm, and it checks the token by token
+match with the vendor.
+
+The table of 52 counts came out at 109.100 tok/s against 100.738 of the
+vendor, which is +8.30 per cent, and 48, 52 and 104 counts are one number:
+the difference between 52 and 104 is -0.20 per cent against a spread of
+1.01 per cent.  The count that is too small is the one that shows: 32 counts
+is 4.46 per cent behind 52 counts, which is 25 per cent at the operator level.
+
+**The law behind the numbers, and the law that was wrong.**  The campaign had
+built a model of the count on the merge - 0.0927 us per count, from the trace
+of session 24 - and that model says that more counts are always worse.  The
+merge is 0.06 per cent of the time of a token and cannot pay for a difference
+of the size of the one that is observed.  What decides the count is the
+parallelism of the splits, and its slope changes sign: below 6144 tokens a
+split has too little work to pay for itself, above it the decode of a long
+context is exactly what the splits buy, and the slope keeps turning negative.
+The count that a request wants is the count that buys enough parallelism to
+cover the KV cache, and it grows with the context.  The law was rewritten
+after the sweep of section 4.18 was read properly, and the old one is kept
+here as the negative record it is.
+
+**The coverage of the table was a choice.**  The table of the campaign was
+built with `--max-kv-len 12288`, and the sweep before it had measured the
+swizzled build at 16384, 24576 and 32768 tokens as well: it is still ten
+per cent ahead of the vendor at the top of the context window of the model.
+The runtime refuses a graph whose extent is past the upper end of the range
+that its table was proven over, so a deployment that serves a context above
+12288 tokens is served by the vendor and gets nothing out of this work.  The
+table with the long coverage covers 512 to 32768, the whole context window
+of the model.
+
+**The vendor has no cliff, and the reason is worth writing down.**  The
+vendor recomputes the count of the splits at every launch, so a short request
+gets the count it wants.  This campaign bakes its count into a CUDA graph,
+and that is the whole of the compromise of the table.  The eager path of the
+runtime bakes nothing, so it has the property of the vendor, and the price
+of that property - the launch overhead that the graph was there to remove -
+is the one number of the next ceiling that has never been measured.
 
 ## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling
 
