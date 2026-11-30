@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "kind": "c500_e2e_ab",
+  "tag": "session41_b1",
+  "design": "the arms are rotated: every arm sits in every position exactly once, so the position cannot favour one of them",
+  "baseline": "vendor",
+  "arms": {
+    "vendor": {
+      "arm": "vendor",
+      "runs": [
+        {
+          "tokens_per_second": 100.60794237470495,
+          "cached_pass_latency_s": 0.6361326798796654,
+          "matches": true,
+          "by_path": {},
+          "by_selection": {}
+        },
+        {
+          "tokens_per_second": 102.56551811680167,
+          "cached_pass_latency_s": 0.6239913878962398,
+          "matches": true,
+          "by_path": {},
+          "by_selection": {}
+        }
+      ],
+      "spread": {
+        "n": 2,
+        "mean": 101.587,
+        "median": 101.587,
+        "min": 100.608,
+        "max": 102.566,
+        "spread_pct": 1.927,
+        "stdev": 1.384
+      },
+      "median_vs_baseline_pct": 0.0,
+      "mean_vs_baseline_pct": 0.0
+    },
+    "swz": {
+      "arm": "swz",
+      "runs": [
+        {
+          "tokens_per_second": 111.22635964375246,
+          "cached_pass_latency_s": 0.5754031706601381,
+          "matches": true,
+          "by_path": {
+            "vendor_direct": 1008,
+            "mma_split_decode": 72,
+            "vendor_prefill_or_blocked": 72
+          },
+          "by_selection": {
+            "graph_profile_class_match": 72
+          }
+        },
+        {
+          "tokens_per_second": 110.94994286171669,
+          "cached_pass_latency_s": 0.5768367098644376,
+          "matches": true,
+          "by_path": {
+            "vendor_direct": 504,
+            "mma_split_decode": 36,
+            "vendor_prefill_or_blocked": 36
+          },
+          "by_selection": {
+            "graph_profile_class_match": 36
+          }
+        }
+      ],
+      "spread": {
+        "n": 2,
+        "mean": 111.088,
+        "median": 111.088,
+        "min": 110.95,
+        "max": 111.226,
+        "spread_pct": 0.249,
+        "stdev": 0.195
+      },
+      "median_vs_baseline_pct": 9.353,
+      "mean_vs_baseline_pct": 9.353
+    },
+    "v21": {
+      "arm": "v21",
+      "runs": [
+        {
+          "tokens_per_second": 111.22428524107254,
+          "cached_pass_latency_s": 0.5754139022901654,
+          "matches": true,
+          "by_path": {
+            "vendor_direct": 504,
+            "mma_split_decode": 36,
+            "vendor_prefill_or_blocked": 36
+          },
+          "by_selection": {
+            "graph_profile_class_match": 36
+          }
+        },
+        {
+          "tokens_per_second": 111.19270691837602,
+          "cached_pass_latency_s": 0.5755773177370429,
+          "matches": true,
+          "by_path": {
+            "vendor_direct": 504,
+            "mma_split_decode": 36,
+            "vendor_prefill_or_blocked": 36
+          },
+          "by_selection": {
+            "graph_profile_class_match": 36
+          }
+        }
+      ],
+      "spread": {
+        "n": 2,
+        "mean": 111.208,
+        "median": 111.208,
+        "min": 111.193,
+        "max": 111.224,
+        "spread_pct": 0.028,
+        "stdev": 0.022
+      },
+      "median_vs_baseline_pct": 9.471,
+      "mean_vs_baseline_pct": 9.471
+    }
+  },
+  "order": [
+    [
+      "vendor",
+      "swz",
+      "v21"
+    ],
+    [
+      "swz",
+      "v21",
+      "vendor"
+    ]
+  ],
+  "runs": [
+    {
+      "arm": "vendor",
+      "mode": "vendor",
+      "profile": "",
+      "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_vendor_1.json",
+      "log": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_vendor_1.log",
+      "exit_code": 0,
+      "wall_s": 79.5,
+      "measured": {
+        "tokens_per_second": 100.60794237470495,
+        "cached_pass_latency_s": 0.6361326798796654,
+        "matches": true,
+        "by_path": {},
+        "by_selection": {}
+      }
+    },
+    {
+      "arm": "swz",
+      "mode": "mma_graph",
+      "profile": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session35_c52.json",
+      "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_swz_1.json",
+      "log": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_swz_1.log",
+      "exit_code": 0,
+      "wall_s": 79.8,
+      "measured": {
+        "tokens_per_second": 111.22635964375246,
+        "cached_pass_latency_s": 0.5754031706601381,
+        "matches": true,
+        "by_path": {
+          "vendor_direct": 1008,
+          "mma_split_decode": 72,
+          "vendor_prefill_or_blocked": 72
+        },
+        "by_selection": {
+          "graph_profile_class_match": 72
+        }
+      }
+    },
+    {
+      "arm": "v21",
+      "mode": "mma_graph",
+      "profile": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session41_single_v21.json",
+      "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_v21_1.json",
+      "log": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_v21_1.log",
+      "exit_code": 0,
+      "wall_s": 79.3,
+      "measured": {
+        "tokens_per_second": 111.22428524107254,
+        "cached_pass_latency_s": 0.5754139022901654,
+        "matches": true,
+        "by_path": {
+          "vendor_direct": 504,
+          "mma_split_decode": 36,
+          "vendor_prefill_or_blocked": 36
+        },
+        "by_selection": {
+          "graph_profile_class_match": 36
+        }
+      }
+    },
+    {
+      "arm": "swz",
+      "mode": "mma_graph",
+      "profile": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session35_c52.json",
+      "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_swz_2.json",
+      "log": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_swz_2.log",
+      "exit_code": 0,
+      "wall_s": 80.2,
+      "measured": {
+        "tokens_per_second": 110.94994286171669,
+        "cached_pass_latency_s": 0.5768367098644376,
+        "matches": true,
+        "by_path": {
+          "vendor_direct": 504,
+          "mma_split_decode": 36,
+          "vendor_prefill_or_blocked": 36
+        },
+        "by_selection": {
+          "graph_profile_class_match": 36
+        }
+      }
+    },
+    {
+      "arm": "v21",
+      "mode": "mma_graph",
+      "profile": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session41_single_v21.json",
+      "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_v21_2.json",
+      "log": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_v21_2.log",
+      "exit_code": 0,
+      "wall_s": 77.9,
+      "measured": {
+        "tokens_per_second": 111.19270691837602,
+        "cached_pass_latency_s": 0.5755773177370429,
+        "matches": true,
+        "by_path": {
+          "vendor_direct": 504,
+          "mma_split_decode": 36,
+          "vendor_prefill_or_blocked": 36
+        },
+        "by_selection": {
+          "graph_profile_class_match": 36
+        }
+      }
+    },
+    {
+      "arm": "vendor",
+      "mode": "vendor",
+      "profile": "",
+      "output": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_vendor_2.json",
+      "log": "/root/mxfa_ceiling_20261126/artifacts/campaign/session41_b1_vendor_2.log",
+      "exit_code": 0,
+      "wall_s": 79.2,
+      "measured": {
+        "tokens_per_second": 102.56551811680167,
+        "cached_pass_latency_s": 0.6239913878962398,
+        "matches": true,
+        "by_path": {},
+        "by_selection": {}
+      }
+    }
+  ],
+  "workload": {
+    "model": "/mnt/moark-models/Qwen3-4B",
+    "prompt_tokens": 8128,
+    "max_tokens": 64,
+    "max_model_len": 8192,
+    "gpu_memory_utilization": 0.8,
+    "capture_sizes": "1,2,4,8,16,32,64",
+    "requests": 1
+  }
+}

@@ -1,0 +1,368 @@
+{
+  "schema_version": 1,
+  "kind": "c500_graph_routing",
+  "device": [
+    "MetaX C500"
+  ],
+  "candidate_so_sha256": [],
+  "builds": {
+    "v17": {
+      "file": "mxmmadecv17_v7b8.so",
+      "sha256": "199876e1697f6182fbf2618fa5719b2bbc3211ad421e14e2e485f563f8c757d5",
+      "recipe": null
+    },
+    "swz": {
+      "file": "mxmmadecv19_swz.so",
+      "sha256": "06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed",
+      "recipe": null
+    },
+    "v3": {
+      "file": "mxmmadecv16_nw1.so",
+      "sha256": "5acd0a97f37f63b6d3aead2b5427ec5e54daee2e0b9afc80cf76dcbe0f9a1f63",
+      "recipe": null
+    },
+    "v7b8": "mxmmadecv16_v7b8.so",
+    "g256": {
+      "file": "mxmmadecv16_v7b8g256.so",
+      "sha256": "60e857b3416d8e05d406667138b026d2213ad7816723c07598ffdfa0ab75d8e0",
+      "recipe": null
+    },
+    "v21": {
+      "file": "mxmmadecv21_swz.so",
+      "sha256": "1bfe91b4cd06045036c5219aa8899a5ea28aa2569c47e2c546bd8397257e9dd4",
+      "recipe": null
+    }
+  },
+  "sources": [
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_session37_batched.json",
+      "cases": 32
+    },
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_session37b_extra.json",
+      "cases": 16
+    }
+  ],
+  "gating": {
+    "minimum_improvement_pct": 0.0,
+    "error_gate": 0.001,
+    "max_kv_len": 8192,
+    "min_kv_len": 128,
+    "mode": "measurement",
+    "rule": "a measurement table of the batch axis: the count of every class above a batch of one is the fastest count that was measured for that batch, and the class is routed to the MMA backend even where the attention call alone is slower than the vendor, because the copy of the output of the vendor is not visible to the operator level"
+  },
+  "classes": [
+    {
+      "batch": 1,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 52,
+      "build": "v21",
+      "note": "a measurement table of the count axis: the count 52 was forced and the improvement numbers of the base table, which describe the base count, were removed",
+      "coverage_note": null,
+      "kv_range": [
+        128,
+        12288
+      ],
+      "min_kv_len": 128,
+      "max_kv_len": 12288,
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 1,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 52,
+      "build": "v21",
+      "worst_case_improvement_pct": 10.7831,
+      "median_improvement_pct": 12.5683,
+      "lifetime_improvement_pct": 12.5683,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 17.0291,
+          "worst_step_improvement_pct": 12.7452
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 12.5683,
+          "worst_step_improvement_pct": 10.7831
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 16.3448,
+          "worst_step_improvement_pct": 14.9485
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 16.2253,
+          "worst_step_improvement_pct": 16.1713
+        }
+      ],
+      "note": null,
+      "coverage_note": "the arm is not slower than the vendor between the KV lengths 512 and 12288; the swept range goes to 12288, so a graph captured above 12288 must not use this table, and the deployment must not serve a context below 512",
+      "kv_range": [
+        512,
+        12288
+      ],
+      "min_kv_len": 512,
+      "max_kv_len": 12288,
+      "improvement_by_kv_len": {
+        "128": -4.7337,
+        "512": 4.712,
+        "1024": 12.7273,
+        "1536": 20.8,
+        "2048": 10.7759,
+        "3072": 17.2285,
+        "4096": 17.7936,
+        "6144": 12.2924,
+        "8192": 16.2791,
+        "12288": 7.5067
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 48,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 48 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -5.5991,
+      "measured_arm": "mma_s48_swz"
+    },
+    {
+      "batch": 8,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 32,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 32 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -7.7691,
+      "measured_arm": "mma_s32_swz"
+    },
+    {
+      "batch": 16,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 16,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 16 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -3.0019,
+      "measured_arm": "mma_s16_swz"
+    },
+    {
+      "batch": 16,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 16,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 16 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -4.8507,
+      "measured_arm": "mma_s16_swz"
+    },
+    {
+      "batch": 32,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 16,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 16 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -0.3317,
+      "measured_arm": "mma_s16_swz"
+    },
+    {
+      "batch": 32,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 8,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 8 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -3.0243,
+      "measured_arm": "mma_s8_g256"
+    },
+    {
+      "batch": 64,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 16,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 16 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": 0.378,
+      "measured_arm": "mma_s16_g256"
+    },
+    {
+      "batch": 64,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 8,
+      "build": "v21",
+      "min_kv_len": 128,
+      "max_kv_len": 8192,
+      "kv_range": [
+        128,
+        8192
+      ],
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ],
+      "note": "a measurement table of the batch axis: the count 8 was forced, it is the fastest count that was measured for this batch at 8192 tokens, and the improvement numbers of the base table were removed",
+      "measured_against_vendor_pct": -1.0886,
+      "measured_arm": "mma_s8_g256"
+    }
+  ],
+  "summary": {
+    "classes": 10,
+    "routed_to_mma": 10
+  },
+  "measurement_table": {
+    "rule": "a measurement table of the batch axis, not a release table",
+    "base_table": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session35_c52.json",
+    "forced_kv_len": 8192
+  },
+  "variant_note": "the batch axis table with the v21 decode in place of every build",
+  "variant_of": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session40_batched.json"
+}

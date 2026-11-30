@@ -2702,6 +2702,17 @@ smaller.  **This is why a table of the campaign names one count for one
 shape: the count is a compromise of a shape and of a deployment, and the
 shape has two axes, the length of the context and the size of the batch.**
 
+
+**The reason for the route has changed, and the route has not.**  The batch
+axis was routed to the vendor because a sweep of session twelve said that the
+backend was slower there, and because the fault of section 4.26 made every
+measurement of it end in a crash instead of a number.  The fault is fixed in
+section 4.27, and the end to end measurement of the batch axis with the fix
+is in that section as well.  It says that the two halves of the gain still
+cancel in a batch:  the copy that the batch saves does not grow with the
+batch, and the attention that the batch loses does.  **The tables of the
+campaign route every class of a batch above one to the vendor, and the reason
+for that is now a measurement and not a crash.**
 ### 4.24 What ships
 
 Three rows leave this session, and they are three classes of deployment and
@@ -2712,7 +2723,7 @@ not three versions of one thing.
 | one request, contexts up to 12288 | the table of the campaign | swz | 52 | 128 to 12288 | +13.89 % |
 | one request, contexts above 12288 | the table with the long coverage | swz | 104 | 512 to 32768 | +8.13 % |
 | the same, at eight query heads per key head | the table with the long coverage | v17 | 88 | 1024 to 32768 | +5.48 % |
-| batches of eight and above | the table of the campaign | - | - | routed to the vendor | - |
+| batches of eight and above | the table of the batch axis | v21 | 48 at eight, 16 at sixteen and thirty two | 4096 to 8128 tokens | -1.24 % |
 
 The first row is the table of the campaign: the swizzled build at 52 counts,
 the best of the counts at the context of the campaign, and the table that
@@ -2725,9 +2736,13 @@ kernel is still ten per cent ahead of the vendor there.  The table with the
 long coverage covers the whole context window of the model.
 
 The third row is the limit of the work, and it is written into the table
-rather than hidden: at a batch of eight and above the backend is slower
-than the vendor, and the table says so and routes those classes to the
-vendor.  **The number of the campaign is a number about a single request,
+rather than hidden: at a batch of eight and above the attention call of the
+backend is slower than the attention call of the vendor, the copy of the
+output of the vendor that the backend does not make does not grow with the
+batch, the two cancel, and the table says so and routes those classes to the
+vendor.  **The crash that stood in the way of this measurement is fixed in
+section 4.27, and the row above is a measurement and not a failure to
+measure.**  **The number of the campaign is a number about a single request,
 and it is quoted as one.**
 
 **The count of a table is a compromise of a shape.**  The count that a
@@ -3012,11 +3027,187 @@ So the fault needs three things at once: a split count above one, rows of the bl
 
 **Why the service reached it and the operator bench did not.**  The bench of the operator level builds a block table whose rows are exactly as long as the sequence needs, so the tail of a row is never read.  The service hands the kernel a block table whose rows are as long as the pool allows, and the slots that the sequence does not use hold the page ids of the requests that used the row before.  The trace of the service shows the rows: eight requests, five hundred and twelve pages wide, at eight thousand tokens of context.
 
-**What this says about the tables.**  The two tables of the campaign route every class of a batch above one to the vendor, and this fault is the reason that they were right to.  It is not a reason to keep them that way: the fault is in one line of one kernel, and the fix is to bound the page id of a tile, which the kernel already does for the other builds of the campaign.  Until that fix is measured, the tables stay as they are, and the batch axis of the campaign has no end to end number.
+**What this says about the tables.**  The two tables of the campaign route every class of a batch above one to the vendor, and this fault is the reason that they were right to.  It is not a reason to keep them that way: the fault is in one line of one kernel, and the fix is to bound the page id of a tile, which the kernel already does for the other builds of the campaign.  **The fix, and the end to end number that it unlocks, are in section 4.27.**
 
 **The single request is the number of the campaign.**  At a batch of one the gain is +9.46 per cent, and that is the number that the tables of the campaign are built on.
 
 **And the two halves of the gain cancel in a batch.**  The operator level says that the attention call of the arm is slower than the attention call of the vendor by -6.75 per cent at a batch of 32, and the trace says that the copy of the output of the vendor is 12.37 us per layer per step and that the backend of this campaign does not copy at all, so the copy is worth 0.445 ms per step of the whole model and it does not grow with the batch.  The two are of the same size, so they cancel: the attention is a much larger part of a step in a batch, and the copy is a much smaller part of it.
+### 4.27 The rule that a service needs, and the recipe that a build needs
+
+Section 4.26 measured the batch axis of the end to end decode and found a
+fault: at a batch of eight the arm of the tensor core decode returned an
+illegal memory access in the decode kernel, in the first pass of the replay
+of the graph, while the vendor arm of the same tier finished.  The bisection
+of that fault was made at the operator level, with a probe that calls the
+same kernel with the same numbers and changes one argument at a time.
+
+**The fault needs three things at once.**  A split count above one, rows of
+the block table that are longer than the sequence needs, and page ids in the
+tail of those rows that no pool holds.  The build of the champion faults the
+same way, so the fault is in the decode kernel and not in the swizzle.
+
+| variant | the arguments | the champion | the v21 decode |
+| --- | --- | --- | --- |
+| A | one request, the tight rows of the bench | runs | runs |
+| B | eight requests, the tight rows of the bench | runs | runs |
+| C | eight requests, the wide rows of a service, zeros in the tail | runs | runs |
+| D | eight requests, the wide rows, the page ids of a dead request in the tail | **faults** | runs |
+| E | the same, the lengths ragged | **faults** | runs |
+| F | the same, the lengths uniform | **faults** | runs |
+| G | the same, one split instead of 48 | runs | runs |
+| H | the same as D, the build of v17 of the campaign | **faults** | - |
+
+**The mechanism is a bound that is on the wrong side.**  The helper that
+reads the page ids of a tile bounds the *index* of the page id with the
+stride of the row of the block table, and it does not bound the *value* at
+all.  A service hands the decode rows that are as long as the pool allows,
+and only the first pages of a row belong to the request that owns it, so the
+slots of a row that the request does not use hold the page ids of the
+requests that used the row before.  A split count above one cuts a sequence
+into slices that do not divide it, so the last slices start past the end of
+the sequence:  with 508 tiles and 48 splits the last split starts at tile
+517.  The prologue of such a split reads the page ids of the tile it stages
+before it knows whether the split has a tile at all, and the page id it
+reads there belongs to a request that is gone.  The address it turns into is
+outside the cache, and the read faults:  **the engine dies, not the
+request.**  The bench never met it because the bench builds the rows of its
+block table exactly as long as the sequence needs, so the tail of a row is
+never read.
+
+**The rule that fixes it asks a question that needs nothing new.**  A page
+belongs to a sequence when its first key is inside the sequence, so the page
+id of a tile may be read exactly when the tile has a key inside the
+sequence, that is when the first key of the tile is below the length of the
+sequence.  The kernel already holds the first key of the tile (it is the
+argument of the helper) and the length of the sequence (it is what the mask
+of the softmax uses), so the check costs one comparison and no value that the
+decode does not already hold:  no division, no running time bound of its
+own, and no dependency that the decode did not already have.  A tile whose
+first key is at or above the length of the sequence has no key to attend to,
+its page id is not read, and the keys of that tile are masked out of the
+softmax anyway.
+
+The **v21 decode** is the champion with that one rule.  The v16 source is
+frozen, so the v21 source is written out of it by
+`csrc_native/make_v21_source.py`, and the difference is forty one lines:
+thirty added and eleven removed.  Two siblings of the rule were written from
+the same base as controls.  The **v20 decode** bounds the page id with the
+number of pages the sequence needs instead, which needs a division that the
+rule does not need, and the **v22 decode** is the v20 bound with that
+division replaced by a shift.  All three are in the tree, the v20 and the
+v21 both pass the eight variants of the probe above, and all three are
+within three per cent of the champion.
+
+The numbers of the two geometries have to be the same, because the pages of a
+request are the first pages of its row in both, and the probe that runs the
+same tensors twice says they are:  **the wide rows of a service give the
+numbers of the tight rows of the bench, bit for bit, at a batch of eight
+with ragged and with uniform lengths, and at a batch of sixteen and of
+thirty two with ragged lengths, while the champion faults on the same
+tensors.**
+
+**The rule is free.**  The gate that measured it put the champion and the
+three builds in one sweep, of forty shapes, with the recipe of the champion
+on all of them, so that the sweep itself is the control:
+
+| the build | the worst case against the champion | the error against the champion |
+| --- | --- | --- |
+| v20 | +2.08 % | 3.05e-05 |
+| v21 | +2.79 % | 3.05e-05 |
+| v22 | +1.57 % | 3.05e-05 |
+
+Every arm is finite and the difference of the numbers is at the level of the
+precision of the reduction.  **A bound on the page id is not a cost; it is a
+rule that a service needs and that the campaign did not have.**
+
+**The first gate of the rule was wrong, and what it was wrong about is worth
+more than the rule.**  The gate said that the bounded builds are three to
+eighteen per cent slower than the champion.  The rule is not the cause:  the
+recipe of the champion carries `-DMXFA_WARP_BARRIER=1`, which turns the
+barrier of the CTA into the barrier of the warp, and the build script of the
+champion does not carry it by default.  **Every build that the script makes
+without it is seventeen per cent slower, whether its source is the source of
+the champion or the source of the rule.**  The recipe is the one of session
+twenty nine:
+
+```
+MXFA_V10_NOPRED=1 MXFA_V12_VFRAG_EARLY=1 MXFA_SWIZZLE=1 MXFA_NWARP=1 \
+  bash build_mma_v19.sh _swz -DMXFA_WARP_BARRIER=1
+```
+
+and it rebuilds the shared object of the campaign **byte for byte**
+(sha256 `06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed`).
+Two builds of the same source with the same names in the same directory are
+byte for byte the same object as well, so the build is reproducible and the
+flag was the only difference.  The new build scripts of this session,
+`csrc_native/build_mma_v20.sh` and `csrc_native/build_mma_v21.sh`, carry the
+flag by default, so a rebuild of the rule is a rebuild of the champion's
+recipe and not of a slower neighbour.
+
+The campaign had already paid for this flag and written it down:  the
+negative records hold the line "the first v7 builds, without the champion's
+warp barrier, the decode 74.2 us against 68.6 us for the champion".  What
+that line did not say is that **the build script of the champion does not
+carry the flag either**, so that every rebuild of the champion from the
+script is a build without it.  A recipe that lives in the session that
+built the artifact and not in the build that rebuilds it is a recipe that
+loses.
+
+**And the instrument has a rule of its own.**  The state of the card drifts
+between the sweeps:  the shared object of the campaign measured 0.0724 ms at
+nineteen twenty five and 0.0850 ms at nineteen thirty one, with the file
+unchanged, and four sweeps of the same file back to back measured 0.0850,
+0.0855, 0.0860 and 0.0847 ms, which is six tenths of a per cent.  **A
+comparison across two sweeps is not a comparison.**  The sweep of the
+benchmark measures every arm of a case in one round and repeats the round,
+so the arms of a case share the state of the card, and the tables of the
+campaign, which are built from one sweep each, are sound.  The end to end
+numbers of two different sessions are not comparable for the same reason:
+the +8.30 per cent of the count axis and the +9.46 per cent of the batch
+axis were measured in two sessions, and the state of the card is part of
+the difference between them.
+
+**And the fix turns the batch axis into a number.**  The end to end run of
+session forty one repeats the tiers of session forty in one session, with the
+v21 decode in the table, and it adds the swizzled build as a third arm of the
+single request tier, so that the cost of the bound is measured against the
+build that carries no bound, on the same machine and in the same session.
+
+| the tier | the requests | the context | the count | the vendor | the swz | the v21 | the gain | the cost of the bound |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| b1 | 1 | 8128 tokens | 52 | 101.587 tok/s | 111.088 tok/s | 111.208 tok/s | +9.47 % | +0.11 % |
+| b8 | 8 | 8128 tokens | 48 | 456.831 tok/s | - | 451.167 tok/s | -1.24 % | - |
+| b16 | 16 | 8128 tokens | 16 | 635.843 tok/s | - | 636.907 tok/s | +0.17 % | - |
+| b32 | 32 | 4096 tokens | 16 | 1227.224 tok/s | - | 1232.588 tok/s | +0.44 % | - |
+
+**Every tier finishes.**  The arm of the tensor core decode ran at a batch of
+eight, of sixteen and of thirty two, which is the first time that it has run
+there at all, and the guard of the session passed:  the vendor arm never
+reached the tensor core decode, every arm that names it did, and the tokens
+of every arm are the tokens of the vendor, one for one.  The single request
+tier gives +9.47 per cent here against the +9.46 per cent of session forty,
+so the two sessions agree at the end to end even though the operator level of
+the card drifts between them.
+
+**And the bound is free end to end.**  The swz arm of the single request tier
+is the champion, which carries no bound, and the v21 arm is the champion with
+the rule:  111.088 tok/s against 111.208 tok/s, which is +0.11 per cent.
+**The rule that a service needs costs a tenth of a per cent of the tokens of
+a service, and it is the rule that makes the service run.**
+
+**And the gain of the campaign does not grow with the batch.**  It is +9.47
+per cent at a batch of one, and it is -1.24, +0.17 and +0.44 per cent at a
+batch of eight, of sixteen and of thirty two.  **The number of the campaign
+is the number of the single request, and now it is a measured number and not
+a limit of the measurement.**  The account of section 4.26 named this before
+the fix was in:  the copy that the batch saves is worth 0.445 ms per step and
+does not grow with the batch, and the attention that the batch loses is worth
+0.488 ms per step at a batch of eight and does grow with it.  The account put
+the batch axis at -0.25, +0.01 and -0.41 per cent, and the measurement says
+-1.24, +0.17 and +0.44.  **All three are inside a point and a half of zero,
+which is the cancellation and not a gain, and that is what the account said
+would happen.**
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -3059,6 +3250,8 @@ So the fault needs three things at once: a split count above one, rows of the bl
 | the table of the swizzled build at 104 counts, end to end (session 33) | 108.688 tok/s against 109.586 for the table at 52 counts and 108.729 for the table of the champion at 88 counts | rejected as the table of the campaign, and the reason it was given was wrong: the merge of the splits is paid once per layer, but the merge is 0.0927 us per count for the thirty six layers of one token, so it is 0.06 per cent of the time of a token and it cannot pay for a difference of the size that was observed. The end to end count axis of session 35 measured the count directly: 48, 52 and 104 counts are one number end to end (52 and 104 differ by -0.20 per cent and the spread of the arms is 1.01 per cent), so 52 counts stays as the table of the campaign because the operator sweep and the long context sweep both like it, and not because it won a race that it did not win |
 | the table of the long context, the champion build at 88 counts, end to end (session 33) | 108.729 tok/s against 109.586 for the swizzled build at 52 counts | superseded: the swizzled layout is the better table end to end, not only at the operator level |
 | the model of the count that the campaign had built on the merge - the cost of a layer is the decode of the sweep plus 0.0927 us per count | it says that 52 counts is the best at 8192 tokens, while the sweep of session 30 says that 104 counts is 1.8 % faster there | rejected: the constant is the merge of the thirty six layers of one token and the sweep measures one layer, so the two scales never met.  The merge is 0.06 per cent of the time of a token and cannot pay for a difference of the size that was observed; what decides the count is the parallelism of the splits, and its slope changes sign at 6144 tokens |
+| the page id bound of the rule in its two other forms - the number of pages of the sequence (v20) and the same bound with a shift instead of a division (v22) | +2.08 % and +1.57 % against the champion, in the sweep of forty shapes with the recipe of the champion on every arm | kept as controls, not shipped:  the rule of v21 needs no division and no shift, and the other two forms are as correct and as free |
+| the recipe of the champion is not in the script that rebuilds the champion | every build that `build_mma_v19.sh` makes without `-DMXFA_WARP_BARRIER=1` is seventeen per cent slower than the champion, and the script makes it that way by default | fixed:  the flag is the default of `build_mma_v20.sh` and `build_mma_v21.sh`; the script of the champion is left as it is, because it is evidence |
 | the design of a kernel that owns its work - a fixed number of CTAs that claim their slice of the KV cache from an atomic counter, so that the count becomes a decision of the call | it was written as the way to close the gap of the count | rejected as unnecessary: the decode kernel divides the key tiles by the count at runtime and the merge takes the count at runtime, so the count is a parameter of the launch and the claiming was never needed.  The runtime already has an eager path whose count follows the length of the call |
 
 

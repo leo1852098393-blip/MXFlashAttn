@@ -1,6 +1,54 @@
 # CHANGELOG
 
-- Session twenty one: the concurrency axis of the end to end decode, and the
+- Session twenty two: the rule that makes the service safe, and the recipe
+  that makes the build.
+  - The fault of the batch axis was pinned to three conditions at once:  a
+    split count above one, rows of the block table that are longer than the
+    sequence needs, and page ids in the tail of those rows that no pool
+    holds.  The build of the champion faults the same way, so the fault is in
+    the decode kernel and not in the swizzle.
+  - The fix is one rule:  the page id of a tile may be read exactly when the
+    tile has a key inside the sequence, because a page belongs to a sequence
+    when its first key is inside it.  The check costs one comparison and no
+    value that the decode does not already hold:  no division, no running
+    time bound of its own, no new dependency.  The v21 decode is the champion
+    with that rule, the v16 source stays frozen, and the v21 source is
+    written out of it by `csrc_native/make_v21_source.py`, in forty one lines.
+  - The probe of the fault passes on the bounded decode:  the variants that
+    faulted fault no more, and the numbers of the wide rows of a service are
+    the numbers of the tight rows of the bench, bit for bit, at a batch of
+    eight with ragged and with uniform lengths and at a batch of sixteen and
+    of thirty two with ragged lengths, while the champion faults on the same
+    tensors.
+  - The rule is free:  in the sweep of forty shapes with the recipe of the
+    champion on every arm, the v20 build is at worst 2.08 per cent slower
+    than the champion, the v21 build 2.79 per cent and the v22 build 1.57 per
+    cent, and the largest error against the vendor is 3.05e-05, the same as
+    the champion's.
+  - The gate that called the rule expensive was measuring the wrong thing.
+    The recipe of the champion carries `-DMXFA_WARP_BARRIER=1` and the build
+    script of the champion does not carry it, so every rebuild of the
+    champion from the script is seventeen per cent slower than the champion
+    itself, with the source of the champion or with the source of the rule.
+    The recipe of session twenty nine rebuilds the artifact of the campaign
+    byte for byte, sha256 `06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed`.
+  - The instrument has a rule of its own:  the state of the card drifts
+    between the sweeps.  The same artifact measured 0.0724 ms and 0.0850 ms
+    five minutes apart, and four sweeps of the same file back to back
+    measured six tenths of a per cent apart.  A comparison across two sweeps
+    is not a comparison, so the tables of the campaign, which are built from
+    one sweep each, are the ones that hold, and the end to end numbers of
+    two sessions are not comparable with each other.
+  - The end to end batch axis was measured again with the fix, in one session:
+    the single request tier gives +9.47 per cent against the vendor, and the
+    swizzled build that carries no bound gives 111.088 tokens per second
+    against the 111.208 of the v21 build, so the rule costs +0.11 per cent
+    end to end.  The tiers of eight, sixteen and thirty two requests finish
+    now, and they give -1.24, +0.17 and +0.44 per cent:  the two halves of
+    the gain cancel in a batch, which is what the account of section 4.26
+    said before the fix was in.  The guard of the session passed:  the vendor
+    arm never reached the tensor core decode, every arm that names it did,
+    and the tokens of every arm are the tokens of the vendor.- Session twenty one: the concurrency axis of the end to end decode, and the
   fault that it found in our own kernel.
   - The end to end run of the batch axis ran four tiers: one request, eight,
     sixteen and thirty two, each with its own context and its own prompt per

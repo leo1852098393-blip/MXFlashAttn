@@ -1,0 +1,645 @@
+{
+  "schema_version": 1,
+  "kind": "c500_graph_routing",
+  "device": [
+    "MetaX C500"
+  ],
+  "candidate_so_sha256": [],
+  "builds": {
+    "v17": {
+      "file": "mxmmadecv17_v7b8.so",
+      "sha256": "199876e1697f6182fbf2618fa5719b2bbc3211ad421e14e2e485f563f8c757d5",
+      "recipe": null
+    },
+    "swz": {
+      "file": "mxmmadecv19_swz.so",
+      "sha256": "06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed",
+      "recipe": null
+    },
+    "v3": {
+      "file": "mxmmadecv16_nw1.so",
+      "sha256": "5acd0a97f37f63b6d3aead2b5427ec5e54daee2e0b9afc80cf76dcbe0f9a1f63",
+      "recipe": null
+    },
+    "v7b8": "mxmmadecv16_v7b8.so",
+    "g256": {
+      "file": "mxmmadecv16_v7b8g256.so",
+      "sha256": "60e857b3416d8e05d406667138b026d2213ad7816723c07598ffdfa0ab75d8e0",
+      "recipe": null
+    },
+    "v21": {
+      "file": "mxmmadecv21_swz.so",
+      "sha256": "1bfe91b4cd06045036c5219aa8899a5ea28aa2569c47e2c546bd8397257e9dd4",
+      "recipe": null
+    }
+  },
+  "sources": [
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_session30_swz.json",
+      "cases": 26,
+      "manifest_sha256": null
+    },
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_session23_v17.json",
+      "cases": 26,
+      "manifest_sha256": null
+    },
+    {
+      "path": "/root/mxfa_ceiling_20261126/artifacts/campaign/route_table_batched_session12.json",
+      "cases": 32,
+      "manifest_sha256": null
+    }
+  ],
+  "gating": {
+    "minimum_improvement_pct": 5.0,
+    "error_gate": 0.001,
+    "max_kv_len": 12288,
+    "min_kv_len": null,
+    "mode": "lifetime",
+    "request_profiles": [
+      {
+        "prompt_len": 1024,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 2048,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 4096,
+        "generate_tokens": 1024
+      },
+      {
+        "prompt_len": 8128,
+        "generate_tokens": 64
+      }
+    ],
+    "rule": "a class is routed to the MMA backend only when the chosen split count and build win by the gate over the whole served request, so the baked graph decision cannot fall out of the gate while the KV length grows"
+  },
+  "classes": [
+    {
+      "batch": 1,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 52,
+      "build": "v21",
+      "note": "a measurement table of the count axis: the count 52 was forced and the improvement numbers of the base table, which describe the base count, were removed",
+      "coverage_note": null,
+      "kv_range": [
+        128,
+        12288
+      ],
+      "min_kv_len": 128,
+      "max_kv_len": 12288,
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 1,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 52,
+      "build": "v21",
+      "worst_case_improvement_pct": 10.7831,
+      "median_improvement_pct": 12.5683,
+      "lifetime_improvement_pct": 12.5683,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 17.0291,
+          "worst_step_improvement_pct": 12.7452
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 12.5683,
+          "worst_step_improvement_pct": 10.7831
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 16.3448,
+          "worst_step_improvement_pct": 14.9485
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 16.2253,
+          "worst_step_improvement_pct": 16.1713
+        }
+      ],
+      "note": null,
+      "coverage_note": "the arm is not slower than the vendor between the KV lengths 512 and 12288; the swept range goes to 12288, so a graph captured above 12288 must not use this table, and the deployment must not serve a context below 512",
+      "kv_range": [
+        512,
+        12288
+      ],
+      "min_kv_len": 512,
+      "max_kv_len": 12288,
+      "improvement_by_kv_len": {
+        "128": -4.7337,
+        "512": 4.712,
+        "1024": 12.7273,
+        "1536": 20.8,
+        "2048": 10.7759,
+        "3072": 17.2285,
+        "4096": 17.7936,
+        "6144": 12.2924,
+        "8192": 16.2791,
+        "12288": 7.5067
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 16,
+      "build": "v3",
+      "worst_case_improvement_pct": -9.9664,
+      "median_improvement_pct": -9.961,
+      "lifetime_improvement_pct": -9.961,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -7.3456,
+          "worst_step_improvement_pct": -7.3575
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -7.6258,
+          "worst_step_improvement_pct": -7.8471
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -9.0225,
+          "worst_step_improvement_pct": -9.2137
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -9.961,
+          "worst_step_improvement_pct": -9.9664
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -13.7566,
+        "512": -7.2961,
+        "2048": -7.377,
+        "8192": -9.9664
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 8,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 16,
+      "build": "v3",
+      "worst_case_improvement_pct": -13.656,
+      "median_improvement_pct": -13.2005,
+      "lifetime_improvement_pct": -13.2005,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -13.2005,
+          "worst_step_improvement_pct": -13.656
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -12.035,
+          "worst_step_improvement_pct": -12.1616
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -11.322,
+          "worst_step_improvement_pct": -11.4353
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.8435,
+          "worst_step_improvement_pct": -10.8463
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -20.5263,
+        "512": -14.8305,
+        "2048": -12.1622,
+        "8192": -10.8407
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 16,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 8,
+      "build": "v3",
+      "worst_case_improvement_pct": -10.388,
+      "median_improvement_pct": -10.3867,
+      "lifetime_improvement_pct": -10.3867,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -8.172,
+          "worst_step_improvement_pct": -8.75
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -9.7162,
+          "worst_step_improvement_pct": -9.7904
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -10.1445,
+          "worst_step_improvement_pct": -10.1965
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.3867,
+          "worst_step_improvement_pct": -10.388
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -8.9109,
+        "512": -5.3571,
+        "2048": -9.6296,
+        "8192": -10.388
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 16,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 8,
+      "build": "v3",
+      "worst_case_improvement_pct": -13.218,
+      "median_improvement_pct": -12.891,
+      "lifetime_improvement_pct": -12.891,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -12.891,
+          "worst_step_improvement_pct": -13.218
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -12.1022,
+          "worst_step_improvement_pct": -12.2258
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -11.4853,
+          "worst_step_improvement_pct": -11.5753
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -11.1338,
+          "worst_step_improvement_pct": -11.1357
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -17.9612,
+        "512": -14.1844,
+        "2048": -12.2263,
+        "8192": -11.1318
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 32,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 8,
+      "build": "g256",
+      "worst_case_improvement_pct": -11.2435,
+      "median_improvement_pct": -9.8126,
+      "lifetime_improvement_pct": -9.8126,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -9.8126,
+          "worst_step_improvement_pct": -11.2435
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -6.5375,
+          "worst_step_improvement_pct": -7.2205
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -3.4633,
+          "worst_step_improvement_pct": -3.8798
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -1.9279,
+          "worst_step_improvement_pct": -1.936
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -18.2979,
+        "512": -16.2465,
+        "2048": -7.2235,
+        "8192": -1.9199
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 32,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "v3",
+      "worst_case_improvement_pct": -12.0,
+      "median_improvement_pct": -11.9906,
+      "lifetime_improvement_pct": -11.9906,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -11.9906,
+          "worst_step_improvement_pct": -12.0
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -11.8484,
+          "worst_step_improvement_pct": -11.9729
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -11.2819,
+          "worst_step_improvement_pct": -11.3592
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -10.9952,
+          "worst_step_improvement_pct": -10.9967
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -10.6122,
+        "512": -12.0321,
+        "2048": -11.9734,
+        "8192": -10.9937
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 64,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "g256",
+      "worst_case_improvement_pct": -5.2791,
+      "median_improvement_pct": -4.5421,
+      "lifetime_improvement_pct": -4.5421,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -4.5421,
+          "worst_step_improvement_pct": -5.2791
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -3.012,
+          "worst_step_improvement_pct": -3.2968
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -1.7852,
+          "worst_step_improvement_pct": -1.9463
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -1.2043,
+          "worst_step_improvement_pct": -1.2073
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -12.1622,
+        "512": -8.1818,
+        "2048": -3.2981,
+        "8192": -1.2013
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    },
+    {
+      "batch": 64,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "vendor",
+      "splits": 4,
+      "build": "v3",
+      "worst_case_improvement_pct": -7.0997,
+      "median_improvement_pct": -6.0018,
+      "lifetime_improvement_pct": -6.0018,
+      "request_profiles": [
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -6.0018,
+          "worst_step_improvement_pct": -7.0997
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": -3.7472,
+          "worst_step_improvement_pct": -4.1221
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": -2.1137,
+          "worst_step_improvement_pct": -2.3299
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": -1.3294,
+          "worst_step_improvement_pct": -1.3335
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": null,
+      "min_kv_len": null,
+      "max_kv_len": null,
+      "improvement_by_kv_len": {
+        "128": -14.9533,
+        "512": -11.3208,
+        "2048": -4.1237,
+        "8192": -1.3254
+      },
+      "kv_lens": [
+        128,
+        512,
+        2048,
+        8192
+      ]
+    }
+  ],
+  "summary": {
+    "classes": 10,
+    "routed_to_mma": 2,
+    "routed_to_vendor": 8
+  },
+  "measurement_table": {
+    "forced_splits": 52,
+    "base_table": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session32.json",
+    "base_splits": 52,
+    "build": "swz",
+    "sha256": "06fb67d410d912e5446940de6767cd4bb91d317e69d3a0e4e89f55da3ad231ed",
+    "rule": "this table names a count that was forced for the count axis of the end to end sweep; it is not a release table"
+  },
+  "variant_note": "the count axis table with the v21 decode in place of the champion",
+  "variant_of": "/root/mxfa_ceiling_20261126/artifacts/campaign/graph_profile_session35_c52.json"
+}
