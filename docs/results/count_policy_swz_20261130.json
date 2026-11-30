@@ -1,0 +1,193 @@
+{
+  "kind": "mma_count_policy",
+  "build": "swz",
+  "rule": "the count of a call is the count of the largest measured KV length that is not above the length of the call; a call below the smallest measured length takes the smallest measured count",
+  "groups": {
+    "4": {
+      "128": {
+        "count": 52,
+        "median_ms": 0.04428799822926521,
+        "vendor_ms": 0.043776001781225204,
+        "improvement_pct": -1.1695824817413893,
+        "tiles": 8
+      },
+      "512": {
+        "count": 52,
+        "median_ms": 0.044544000178575516,
+        "vendor_ms": 0.04838399961590767,
+        "improvement_pct": 7.936506836589921,
+        "tiles": 32
+      },
+      "1024": {
+        "count": 52,
+        "median_ms": 0.047359999269247055,
+        "vendor_ms": 0.056063998490571976,
+        "improvement_pct": 15.525113184334565,
+        "tiles": 64
+      },
+      "1536": {
+        "count": 52,
+        "median_ms": 0.04864000156521797,
+        "vendor_ms": 0.06297600269317627,
+        "improvement_pct": 22.76422845985375,
+        "tiles": 96
+      },
+      "2048": {
+        "count": 52,
+        "median_ms": 0.05145600065588951,
+        "vendor_ms": 0.059647999703884125,
+        "improvement_pct": 13.733904051540511,
+        "tiles": 128
+      },
+      "3072": {
+        "count": 52,
+        "median_ms": 0.05478399991989136,
+        "vendor_ms": 0.06732799857854843,
+        "improvement_pct": 18.631177108320806,
+        "tiles": 192
+      },
+      "4096": {
+        "count": 52,
+        "median_ms": 0.0575999990105629,
+        "vendor_ms": 0.06988800317049026,
+        "improvement_pct": 17.582422737062682,
+        "tiles": 256
+      },
+      "6144": {
+        "count": 96,
+        "median_ms": 0.0652799978852272,
+        "vendor_ms": 0.07603199779987335,
+        "improvement_pct": 14.14141443836171,
+        "tiles": 384
+      },
+      "8192": {
+        "count": 104,
+        "median_ms": 0.07014399766921997,
+        "vendor_ms": 0.08268799632787704,
+        "improvement_pct": 15.170277689299926,
+        "tiles": 512
+      },
+      "12288": {
+        "count": 96,
+        "median_ms": 0.08166400343179703,
+        "vendor_ms": 0.09318400174379349,
+        "improvement_pct": 12.36263531981631,
+        "tiles": 768
+      },
+      "16384": {
+        "count": 104,
+        "median_ms": 0.09139200299978256,
+        "vendor_ms": 0.10496000200510025,
+        "improvement_pct": 12.926828073667899,
+        "tiles": 1024
+      },
+      "24576": {
+        "count": 104,
+        "median_ms": 0.11264000087976456,
+        "vendor_ms": 0.12671999633312225,
+        "improvement_pct": 11.111107844687846,
+        "tiles": 1536
+      },
+      "32768": {
+        "count": 104,
+        "median_ms": 0.13465599715709686,
+        "vendor_ms": 0.15078400075435638,
+        "improvement_pct": 10.696097408592973,
+        "tiles": 2048
+      }
+    },
+    "8": {
+      "128": {
+        "count": 52,
+        "median_ms": 0.04531199857592583,
+        "vendor_ms": 0.0435199998319149,
+        "improvement_pct": -4.117644188722591,
+        "tiles": 8
+      },
+      "512": {
+        "count": 52,
+        "median_ms": 0.046592000871896744,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 3.1914903498357723,
+        "tiles": 32
+      },
+      "1024": {
+        "count": 52,
+        "median_ms": 0.04915200173854828,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 12.727270321997501,
+        "tiles": 64
+      },
+      "1536": {
+        "count": 52,
+        "median_ms": 0.0506879985332489,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 20.800006053596448,
+        "tiles": 96
+      },
+      "2048": {
+        "count": 52,
+        "median_ms": 0.05299200117588043,
+        "vendor_ms": 0.060416001826524734,
+        "improvement_pct": 12.288136298660046,
+        "tiles": 128
+      },
+      "3072": {
+        "count": 52,
+        "median_ms": 0.05657599866390228,
+        "vendor_ms": 0.06809599697589874,
+        "improvement_pct": 16.91729150551058,
+        "tiles": 192
+      },
+      "4096": {
+        "count": 52,
+        "median_ms": 0.05913599953055382,
+        "vendor_ms": 0.07039999961853027,
+        "improvement_pct": 16.000000211664222,
+        "tiles": 256
+      },
+      "6144": {
+        "count": 52,
+        "median_ms": 0.06758400052785873,
+        "vendor_ms": 0.07756800204515457,
+        "improvement_pct": 12.871288745433796,
+        "tiles": 384
+      },
+      "8192": {
+        "count": 52,
+        "median_ms": 0.07372800260782242,
+        "vendor_ms": 0.08396799862384796,
+        "improvement_pct": 12.195117406451148,
+        "tiles": 512
+      },
+      "12288": {
+        "count": 88,
+        "median_ms": 0.08601599931716919,
+        "vendor_ms": 0.09523200243711472,
+        "improvement_pct": 9.677422383332956,
+        "tiles": 768
+      },
+      "16384": {
+        "count": 104,
+        "median_ms": 0.09651199728250504,
+        "vendor_ms": 0.11212799698114395,
+        "improvement_pct": 13.926940745463407,
+        "tiles": 1024
+      },
+      "24576": {
+        "count": 104,
+        "median_ms": 0.11673600226640701,
+        "vendor_ms": 0.12902399897575378,
+        "improvement_pct": 9.523807048993989,
+        "tiles": 1536
+      },
+      "32768": {
+        "count": 104,
+        "median_ms": 0.13849599659442902,
+        "vendor_ms": 0.1528320014476776,
+        "improvement_pct": 9.380237592554568,
+        "tiles": 2048
+      }
+    }
+  }
+}
