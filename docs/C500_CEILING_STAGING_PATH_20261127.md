@@ -3437,6 +3437,123 @@ the two big lines of a decode step are both within about twelve per cent of
 the memory roofline of the card.**  A count that follows the call is the last
 item of this campaign that belongs to the attention, and it is worth two points.
 
+### 4.31 The byte axis, measured
+
+Section 4.29 ended with a number that was arithmetic and not a measurement:
+eight bit weights would be 4.02 GB instead of 8.045, which is about 2.7 ms of
+a step, a third of the time of a token.  **This section measures it, and the
+answer is that the byte axis is closed with the stack as it stands.**
+
+**The instrument reproduces session 45.**  The step as one graph of 145 calls
+is 6.172 ms against the 6.167 ms of session 45, and the pure read of the same
+bytes is 6.575 ms against the 6.575 ms of session 45.
+
+**And the first thing the measurement says is that half the bytes is not half
+the time.**  The read of 4.022 GB - half the bytes of the step, the same
+format, the same 145 calls - takes 4.087 ms and not 3.3.  The difference
+between the two reads is the roofline exactly:
+
+    (8.045 - 4.022) GB / (6.575 - 4.087) ms = 1613 GB/s
+
+which is the read peak of the campaign, 1611 GB/s, measured for the third
+time and from the other side.  What is left of the 6.575 ms when the bytes
+are taken away is **1.593 ms of fixed cost, 11.0 us for each of the 145
+launches**.  **A launch on this card is not free.**
+
+**The eight bit product of this stack refuses a single row.**  `torch._int_mm`
+says `self.size(0) needs to be greater than 16`, and sixteen is not enough
+either:  it wants seventeen.  A product reads its right hand side once and
+multiplies it by the rows of the left hand side, so the padded shape does not
+change the weight bytes, and the padded bfloat16 arm says the padding itself
+is nearly free:  6.685 ms against 6.172 ms, 1203 against 1303 GB/s.  So the
+eight bit path can be measured, and this is what it says:
+
+| the product | the bytes | the time | the rate |
+| --- | --- | --- | --- |
+| the bfloat16 product at one row | 8.045 GB | 6.172 ms | 1303 GB/s |
+| the bfloat16 product at seventeen rows | 8.045 GB | 6.685 ms | 1203 GB/s |
+| **the eight bit product at seventeen rows** | **4.022 GB** | **7.452 ms** | **540 GB/s** |
+| the eight bit product at thirty two rows | 4.022 GB | 7.650 ms | 526 GB/s |
+| the eight bit product at sixty four rows | 4.022 GB | 7.872 ms | 511 GB/s |
+
+**Half the bytes and a third of the rate:  the eight bit product of this card
+is slower, in absolute time, than the bfloat16 product it would replace.**  It
+is 111.5 per cent of the time of the bfloat16 product at the same shape, and
+the rate falls further as the shape grows.  The byte axis is closed for us:
+it is not a matter of quantizing the model and turning a switch, because the
+stack's eight bit path does not read the card's memory at the card's rate.
+
+**And the reads of eight bit and four bit tensors are the instrument, not the
+format.**  The reduction of an int8 tensor runs at 76.4 GB/s and the reduction
+of a packed uint8 tensor at 71.2 GB/s, against the 1223 GB/s of the bfloat16
+read:  the reduction of a narrow type on this backend is sixteen times slower
+per byte, so those two arms say nothing about the format and everything about
+the backend.  **A W8A16 or W4A16 kernel would have to do its own loads and its
+own unpack**, which is a kernel of our own and not a configuration.
+
+**What the axis would be worth if that kernel existed.**  With the roofline
+and the launch floor measured, the floor of the weight line is arithmetic and
+not a guess:
+
+| the format | the bytes | the line | the step | the tokens | against today |
+| --- | --- | --- | --- | --- | --- |
+| bfloat16 today | 8.045 GB | 5.729 ms | 9.33 ms | 107 | 1.00x |
+| eight bit, at the roofline | 4.022 GB | 3.235 ms | 6.836 ms | 146 | **1.36x** |
+| four bit, at the roofline | 2.011 GB | 1.989 ms | 5.590 ms | 179 | **1.67x** |
+| eight bit, with no launch cost at all | 4.022 GB | 2.489 ms | 6.095 ms | 164 | 1.53x |
+| four bit, with no launch cost at all | 2.011 GB | 1.244 ms | 4.848 ms | 206 | 1.92x |
+
+The arithmetic of section 4.29 said 2.7 ms of a step for eight bit weights;
+the measurement says 2.494 ms of it, and the difference is the launch cost
+that does not shrink with the bytes.  **The number of section 4.29 was right
+to two per cent, and the reason it was not bigger is now known:  a hundred
+and forty five launches cost 1.593 ms whatever they move.**
+
+**And this is where the ceiling of the campaign stands.**  The attention is at
+88.9 per cent of the read peak and the weights at 87.4 per cent, both
+measured.  The third lever, the bytes, is closed by the stack, and it would
+cost a kernel of our own and an accuracy bill to open.  The launch floor of
+this card, eleven microseconds, is what stands between the campaign and the
+rest of the step.
+
+### 4.32 The elementwise line, decomposed
+
+The budget of section 4.29 carried a line called "everything else, the norms,
+the rotary, the silu, the copies":  1.368 ms of a 9.33 ms step, 14.7 per
+cent.  **It had never been broken down.**  The trace of session 45 has every
+kernel in it, and the breakdown costs one file and no card at all.
+
+| the kernels of the line | the calls in a step | the time | the share of the step |
+| --- | --- | --- | --- |
+| the reductions of the two norms of every layer | 4 x 36 | 0.641 ms | 6.9 % |
+| the rotary of every layer | 2 x 36 | 0.368 ms | 3.9 % |
+| the silu and the multiply of every layer | 1 x 36 | 0.131 ms | 1.4 % |
+| **the whole line of small kernels** | **252** | **1.139 ms** | **12.2 %** |
+| the write of the KV cache | 36 | 0.172 ms | 1.8 % |
+| the rest of the line | | 0.057 ms | 0.6 % |
+
+**Every one of those kernels is a launch, and not a byte of bandwidth.**  At
+a batch of one the tensors of a layer are a few kilobytes each:  the norm of
+a hidden state of 4096 is 8 KB, the rotary is 10 KB, the silu of the gate and
+the up projection is 48 KB.  The whole line moves about five megabytes of a
+step, and it costs 1.139 ms of it:  **an effective rate of a few GB/s, three
+orders of magnitude below the read peak of the card.**  Each of the 252 calls
+costs 4.4 us of device time, which is the launch floor of section 4.31 at the
+size of a small kernel:  the eleven microseconds of a big launch and the four
+of a small one are the same price, and the line is nothing but the price.
+
+**And it is not ours.**  The vendor arm of the same trace has the same 261
+calls of the same kernels in the same step, 1.255 ms against 1.238 ms:  the
+line belongs to the model of vLLM, to the Triton backend of the card, and to
+nothing that MXFlashAttn writes.
+
+**What it would be worth if it were fused.**  One kernel per layer instead of
+seven would be thirty six launches instead of two hundred and fifty two, and
+the line would cost about 0.16 ms instead of 1.139:  **0.98 ms of a step, 10.5
+per cent of a token, the largest single item that is left on the card.**  It
+is also a fusion of somebody else's Triton kernels, in somebody else's model
+layer, and its number is a bound and not a promise.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |
@@ -3484,6 +3601,7 @@ item of this campaign that belongs to the attention, and it is worth two points.
 | the fallback of the forced capture when the routing table refuses the graph | the capture runs the decode with a count of one, and the arm measures 10.1 tok/s against the 101 tok/s of the vendor | rejected as a measurement:  a decode without the parallelism of the splits is an order of magnitude slower than the vendor, so the refusal of the table has to send the request to the vendor and not to a count of one |
 | the design of a kernel that owns its work - a fixed number of CTAs that claim their slice of the KV cache from an atomic counter, so that the count becomes a decision of the call | it was written as the way to close the gap of the count | rejected as unnecessary: the decode kernel divides the key tiles by the count at runtime and the merge takes the count at runtime, so the count is a parameter of the launch and the claiming was never needed.  The runtime already has an eager path whose count follows the length of the call |
 | the micro benchmark of the weight GEMV, one matrix at a time (`scripts/map_weight_gemv.py`, session 44) | 14.541 ms per step against the 5.715 ms of the trace of the running server | rejected as a measurement: the instrument paid a window of 30 us for each of the 253 matrices of a step, and the model of the step did not fuse the projections.  Section 4.29 measures the step the way the model runs it: 145 calls, 8.045 GB, 1408 GB/s, which is 87.4 per cent of the read peak of the card |
+| the byte axis, measured (session 47) | the eight bit product of this stack refuses one row and, padded to seventeen rows, moves its bytes at 540 GB/s against 1203 GB/s for the bfloat16 product at the same shape:  7.452 ms against 6.685 ms | rejected with the stack as it stands:  half the bytes and a third of the rate is a slower product, not a faster one.  The axis would open at 1.36x for eight bit and 1.67x for four bit, and only with a kernel of our own and an accuracy bill |
 | the attribution of section 4.28 - the price of the graph is the price of the synchronisation of the eager path | after the synchronisation was fixed the eager path is still 55.57 per cent behind the graph, and the synchronisation was 6.7 of the 62.3 points | rejected:  nine tenths of the price is the launch path of the runtime, which no count can buy back.  The count that follows the call is worth the 1.6 to 2.5 points of section 4.25, not sixty |
 | the design of a kernel that owns its work, re-read after section 4.30 | the count is a parameter of the launch and the claiming of the slices is still not needed, but the eager path whose count follows the length of the call costs 55.57 per cent | the claiming stays rejected;  the question is open again in a different form - the count has to be read from device memory, which is a new shared object in the v20 family and not an adapter rule |
 

@@ -141,7 +141,11 @@ sixty.**
 - No TTFT claim, no prefill claim, no BF16 claim, no GQ=7 claim, and no
   vLLM version beyond the ones named.
 - The weights and the KV cache are bfloat16.  Eight-bit is the next
-  subject and it is not a capability of this version.
+  subject and it is not a capability of this version.  Eight-bit weights were
+  measured on this card after the candidate was frozen:  the eight bit
+  product of the stack moves its bytes at 540 GB/s against 1203 GB/s for the
+  bfloat16 product at the same shape, so it would be slower, not faster,
+  without a kernel of our own.
 - The backward pass is the explicit MetaX provider; there is no in-house
   backward kernel.
 

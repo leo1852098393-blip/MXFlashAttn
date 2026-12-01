@@ -1,5 +1,37 @@
 # CHANGELOG
 
+- Session twenty five: the byte axis, measured, and the launch floor.
+  - The last number of section 4.29 was arithmetic:  eight bit weights would
+    be 4.02 GB instead of 8.045 and would save about 2.7 ms of a step.  It is
+    measured now, on the card, with the instrument of session 45, which
+    reproduces it (6.172 ms against 6.167, and 6.575 against 6.575).
+  - **Half the bytes is not half the time.**  The read of 4.022 GB in the
+    same 145 calls takes 4.087 ms and not 3.3, and the difference between the
+    two reads is the roofline of the card:  1613 GB/s, the read peak measured
+    for the third time and from the other side.  What is left of the read
+    when the bytes are taken away is 1.593 ms of fixed cost, 11.0 us for each
+    of the 145 launches.  **A launch on this card is not free.**
+  - **The eight bit product of this stack is slower than the bfloat16 one.**
+    It refuses a single row and wants more than sixteen, so it was measured
+    padded to seventeen, where the weight bytes do not change:  4.022 GB in
+    7.452 ms, 540 GB/s, against 6.685 ms and 1203 GB/s for the bfloat16
+    product at the same shape.  Half the bytes and a third of the rate is a
+    slower product, and the byte axis is closed with the stack as it stands.
+  - The reductions of narrow types on this backend run at 76 GB/s against
+    1223 GB/s for bfloat16, so a W8A16 or W4A16 kernel would have to do its
+    own loads and its own unpack:  a kernel of our own, not a configuration.
+  - What the axis would be worth if that kernel existed:  1.36x for eight bit
+    and 1.67x for four bit, and the number of section 4.29 was right to two
+    per cent.
+  - The elementwise line of the step, decomposed at last:  252 small kernels
+    in a step, 1.139 ms, 12.2 per cent of a token, moving about five
+    megabytes:  an effective rate of a few GB/s, three orders of magnitude
+    below the roofline.  It is nothing but the price of 252 launches, it is
+    the same in the vendor arm, and it is the largest single item left on the
+    card - 10.5 per cent of a token if it were fused - in somebody else's
+    model layer.
+  - The evidence is in the repository:  `docs/results/gemv_bytes_session47.json`
+    and `scripts/map_weight_gemv_bytes.py`.
 - Session twenty four: the price of the eager path, again, and the correction
   of 4.28.
   - The two defects are fixed and the fix is measured.  The eager path at 52
