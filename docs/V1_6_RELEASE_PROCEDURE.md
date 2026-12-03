@@ -157,6 +157,7 @@ README 由仓库文件渲染，不需要额外的动作。
 | GitHub Release | <https://github.com/leo1852098393-blip/MXFlashAttn/releases/tag/v1.6.0>，已挂 sdist 与 wheel |
 | PyPI 页面 | <https://pypi.org/project/mxflashattn/1.6.0/> |
 | CI | tag `v1.6.0` 的那次运行**红灯**：runner 没装 numpy，合并数值测试在收集阶段报错；tag 之后的提交 `a72da3e` 把 numpy 加进 `dev` extra，3.10 / 3.11 / 3.12 三档随即全绿 |
+| 决定 | v1.6.0 就此定版，**不补发补丁版**：每个已发布 tag 的树与它的 PyPI 包严格一致，代价是 v1.6.0 的检查记录里留着一盏灯，原因写在同一处 |
 
 PyPI 的 JSON 索引会短暂滞后：上传成功后 `pypi/mxflashattn/json` 仍可能返回
 1.5.0，约一分钟后才刷新；要立刻确认用 `pypi/mxflashattn/1.6.0/json`。
