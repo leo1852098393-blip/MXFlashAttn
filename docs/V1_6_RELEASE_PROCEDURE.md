@@ -33,19 +33,26 @@ git -c http.proxy= -c https.proxy= push ...
 
 或者先把代理客户端拉起来，二选一。
 
-## 2. 文本开关（发布当天改，与 tag 同一个提交）
+## 2. 文本开关
+
+README 三件套（`README.md`、`README.en.md`、`README_PYPI.md`）已经提前写成
+**发布后的形态**（2026-12-03 预置）：版本行只写 `v1.6.0`，安装命令是
+`python -m pip install mxflashattn==1.6.0`，PyPI 徽章改成静态版本徽章
+`pypi-v1.6.0`。分支还没推送，这些改动目前只影响本地预览。
+
+发布当天还要改的：
 
 | 文件 | 现在的样子 | 发布时要改成 |
 | --- | --- | --- |
-| `README.md`、`README.en.md` 的快速开始 | 装已发布的 1.5.0，候选版从仓库装 | `python -m pip install mxflashattn==1.6.0`，删掉"从仓库装"那一段 |
 | `CHANGELOG.md` 的 v1.6.0 段标题 | `## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling` | `## v1.6.0 (2026-12-XX) - auditable shape-level measurement and scheduling` |
 | `CHANGELOG.md` 该段开头 | "It is not published: no tag, no PyPI upload..." | 删掉这一句 |
 | `benchmarks/configs/v16_mma_phase1.json` | `"publish_allowed": false` | `true` |
-| `README_PYPI.md` | 已经是 1.6.0 的最终页面 | 不改 |
+| `README.md`、`README.en.md` 的 PyPI 徽章 | 静态 `pypi-v1.6.0` | 下一次发版时随版本号一起 bump |
 
-为什么版本号要留到发布当天切，而 PyPI 页面提前写好：README 里写一个还没上
-PyPI 的版本号，读者按着装一定失败；PyPI 页面是发布物本身，它和包一起上传，
-提前写成最终形态没有风险。
+为什么 README 可以提前写成发布形态，而 CHANGELOG 日期和 `publish_allowed`
+必须留到当天：GitHub 与 PyPI 在同一次发布里上线，两者相隔只有几分钟，读者
+按 README 装 1.6.0 不会落空；发布日期是事实，`publish_allowed` 是闸门，两者
+都不能提前写。
 
 ## 3. 构建与自检（必须在干净导出里做）
 

@@ -8,9 +8,9 @@
 [![CI](https://github.com/leo1852098393-blip/MXFlashAttn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/leo1852098393-blip/MXFlashAttn/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
-[![PyPI](https://img.shields.io/pypi/v/mxflashattn.svg)](https://pypi.org/project/mxflashattn/)
+[![PyPI](https://img.shields.io/badge/pypi-v1.6.0-blue.svg)](https://pypi.org/project/mxflashattn/)
 
-**版本**：v1.6.0（发布候选，尚未上传；最新已发布 v1.5.0） · **设备**：MetaX C500 64 GiB ·
+**版本**：v1.6.0 · **设备**：MetaX C500 64 GiB ·
 **已验证引擎**：vLLM 0.17.0 / 0.28.0 · **许可证**：Apache-2.0
 
 MXFlashAttn 把自研 Attention 优化接入真实 C500 推理链路：读取 vLLM paged
@@ -172,16 +172,7 @@ Qwen3-4B / 8B 每组生成 1024 token，关闭 prefix caching。四组 workload
 ### Python API
 
 ```bash
-# PyPI 上的最新发布版是 1.5.0
-python -m pip install mxflashattn==1.5.0
-```
-
-v1.6.0 是发布候选，**尚未上传到 PyPI**。要用它，从仓库安装：
-
-```bash
-git clone https://github.com/leo1852098393-blip/MXFlashAttn.git
-cd MXFlashAttn
-python -m pip install --no-build-isolation -e .
+python -m pip install mxflashattn==1.6.0
 ```
 
 ```python

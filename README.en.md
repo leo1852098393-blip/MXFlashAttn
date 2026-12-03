@@ -8,9 +8,9 @@
 [![CI](https://github.com/leo1852098393-blip/MXFlashAttn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/leo1852098393-blip/MXFlashAttn/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
-[![PyPI](https://img.shields.io/pypi/v/mxflashattn.svg)](https://pypi.org/project/mxflashattn/)
+[![PyPI](https://img.shields.io/badge/pypi-v1.6.0-blue.svg)](https://pypi.org/project/mxflashattn/)
 
-**Version**: v1.6.0 (release candidate, not uploaded; latest published v1.5.0) · **Device**: MetaX C500 64 GiB ·
+**Version**: v1.6.0 · **Device**: MetaX C500 64 GiB ·
 **Verified engines**: vLLM 0.17.0 / 0.28.0 · **License**: Apache-2.0
 
 MXFlashAttn brings in-house Attention optimization into a real C500 inference
@@ -190,17 +190,7 @@ Data and method: [MMA Split-KV notes](docs/V1_5_MMA_KV_SPLIT.md) ·
 ### Python API
 
 ```bash
-# the latest published release on PyPI is 1.5.0
-python -m pip install mxflashattn==1.5.0
-```
-
-v1.6.0 is a release candidate and is **not on PyPI yet**. To use it, install
-from the repository:
-
-```bash
-git clone https://github.com/leo1852098393-blip/MXFlashAttn.git
-cd MXFlashAttn
-python -m pip install --no-build-isolation -e .
+python -m pip install mxflashattn==1.6.0
 ```
 
 ```python
