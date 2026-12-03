@@ -190,7 +190,17 @@ Data and method: [MMA Split-KV notes](docs/V1_5_MMA_KV_SPLIT.md) ·
 ### Python API
 
 ```bash
-python -m pip install mxflashattn==1.6.0
+# the latest published release on PyPI is 1.5.0
+python -m pip install mxflashattn==1.5.0
+```
+
+v1.6.0 is a release candidate and is **not on PyPI yet**. To use it, install
+from the repository:
+
+```bash
+git clone https://github.com/leo1852098393-blip/MXFlashAttn.git
+cd MXFlashAttn
+python -m pip install --no-build-isolation -e .
 ```
 
 ```python

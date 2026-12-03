@@ -1,13 +1,17 @@
 # MXFlashAttn Technical Highlights
 
-Version: v1.5.0
+Version: v1.6.0 (release candidate)
 
-Updated: 2026-10-24
+Updated: 2026-12-03
 
 This document explains the implementation work behind the public performance
 figures. It focuses on problems that had to be solved between an isolated
 attention kernel and a kernel that can be selected, measured, and safely
 rejected inside a real vLLM worker.
+
+Sections 1 to 4 are the work of v1.5.0, and they are kept as it was written:
+the exact-shape dispatch of section 4 is what v1.6.0 replaced with a routing
+table, and section 5 says how and why.
 
 ## 1. Recovering the C500 MMA fragment contract
 
@@ -125,7 +129,63 @@ The public profile and its source sweep are available in:
 - [`results/c500-mma-qwen3-4b-hkv8-2026-10-24.json`](results/c500-mma-qwen3-4b-hkv8-2026-10-24.json)
 - [`results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json`](results/c500-mma-profile-qwen3-4b-hkv8-2026-10-24.json)
 
-## 5. Measurement rules
+## 5. The routing table that replaced the exact shape
+
+An exact match needs the KV length, and the KV length is a device value:
+reading it is a device-to-host synchronization, and a synchronization is
+illegal while a CUDA graph is being captured.  A captured graph is worse than
+that - the decision is baked into the graph at capture time, while the KV
+length keeps growing with every replayed step.
+
+v1.6.0 therefore decides by a **shape class and a KV range** instead of by an
+exact shape.  The table is host-side data, built from a sweep:
+
+- a class is `(batch, gqa, head_dim)`, together with the KV heads and the
+  page size;
+- a class is routed to the tensor-core backend only when the chosen split
+  count and build win by the routing gate over the whole served request, so
+  the baked decision cannot fall out of the gate while the KV length grows;
+- the table publishes the KV range it was proven over, and a capture whose
+  extent is outside that range is refused;
+- the table carries the SHA-256 of the shared object that was measured, so a
+  rebuilt artifact can be told from the measured one.
+
+A refusal is a hand-off to the vendor.  Before v1.6.0 a refused capture fell
+back to a decode with one split, which is an order of magnitude slower than
+the vendor it was supposed to beat (10.1 tok/s against 101).
+
+The shipped table of v1.6.0 is
+[`results/graph_profile_v1_6_0.json`](results/graph_profile_v1_6_0.json): two
+shape classes at batch one, a split count of 52, the build `v21`, and KV
+ranges that reach 12288 tokens.
+
+## 6. The rule that makes the service safe, and the two defects that were fixed
+
+**The page rule.**  A page belongs to a sequence when its first key is inside
+it: one comparison, no division, no runtime bound of its own.  It removes the
+fault that the batch axis found - a split count above one, rows of the block
+table wider than the sequence needs, and page ids in the tail of those rows
+that no pool holds - and it costs nothing measurable (+0.11 % end to end).
+
+**The eager path stopped synchronising with the device.**  It read the length
+of the KV from the device once per layer per token, and a device to host copy
+makes the host wait for the device to drain, so the pipeline of the thirty six
+layers was broken and the time of a token became the sum of the layers.  The
+length comes from the metadata of vLLM now, and the state of the batch is
+read once per step.  The eager path at 52 counts went from 41.410 to 48.437
+tok/s, and at 104 counts from 43.471 to 48.678 tok/s.
+
+**The ceiling of a step was measured on both of its memory-bound axes.**  The
+attention runs at 1433 GB/s and the weight GEMV at 1408 GB/s, against a read
+peak of 1611 GB/s, and a pure read of the same 8.045 GB in the same structure
+is *slower* than the GEMV.  At bfloat16 there is no kernel-level room left on
+either line; the last per cent is in the number of bytes.
+
+The numbers behind this section, and the sessions that produced them, are in
+[`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md)
+and [`V1_6_RELEASE_VALIDATION.md`](V1_6_RELEASE_VALIDATION.md).
+
+## 7. Measurement rules
 
 MXFlashAttn applies the following rules before publishing a performance
 comparison:

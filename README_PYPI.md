@@ -18,8 +18,12 @@ and registration entry point.
 ## Install
 
 ```bash
-python -m pip install mxflashattn==1.6.0
+python -m pip install mxflashattn==1.5.0
 ```
+
+This page describes the 1.6.0 release candidate, which is **not on PyPI yet**.
+The latest published release is 1.5.0; the candidate is installed from the
+repository with `python -m pip install --no-build-isolation -e .`.
 
 Base requirements:
 
@@ -30,7 +34,7 @@ Base requirements:
 For the vLLM 0.17 dependency contract:
 
 ```bash
-python -m pip install "mxflashattn[vllm]==1.6.0"
+python -m pip install "mxflashattn[vllm]==1.5.0"
 ```
 
 MetaX deployments normally provide their own compatible PyTorch, vLLM, and

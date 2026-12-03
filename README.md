@@ -172,7 +172,16 @@ Qwen3-4B / 8B 每组生成 1024 token，关闭 prefix caching。四组 workload
 ### Python API
 
 ```bash
-python -m pip install mxflashattn==1.6.0
+# PyPI 上的最新发布版是 1.5.0
+python -m pip install mxflashattn==1.5.0
+```
+
+v1.6.0 是发布候选，**尚未上传到 PyPI**。要用它，从仓库安装：
+
+```bash
+git clone https://github.com/leo1852098393-blip/MXFlashAttn.git
+cd MXFlashAttn
+python -m pip install --no-build-isolation -e .
 ```
 
 ```python
