@@ -1,5 +1,49 @@
 # CHANGELOG
 
+- Session twenty six: the obligation behind the selection, and the public
+  trail that answers it.
+  - The seed plan does ask for a maintained project, and the request is
+    written down in three places that can be read.
+  - The announcement itself carries six conditions of entry.  Condition 3 asks
+    for at least one core maintainer who can sustain maintenance and
+    iteration; condition 6 says that after selection the project must be
+    **mirrored to GitLink**, for display, management and the settling of
+    results.  That one is unconditional and it binds every release.
+  - The rules of the fund that carries the money say what "maintained" means
+    to the evaluator: the key project rules weigh the sustainable development
+    capability and the openness of the project (article 7), ask a project
+    running longer than six months to publish its state of implementation at
+    least once every three months (article 8), and ask for a close-out report
+    (article 10).  The special fund rules are harder still: a fund that has
+    not worked to its plan is told to rectify and may have its public
+    activity suspended or be terminated (article 12), missing the annual
+    plan and budget suspends the public activity with three months to
+    rectify (article 13), and a fund that has not run for a consecutive year
+    is terminated (article 14).
+  - **What the public trail of this project says today (2026-12-03), measured
+    by `scripts/audit_public_maintenance.py`, which only reads:**  GitHub was
+    last pushed on 2026-10-24 - forty days ago - with 83 commits, one tag
+    (v1.5.0), **no release entry at all**, 1 star, 0 forks and 0 open issues;
+    the GitLink mirror is present and in sync with the same commit 1b8b143,
+    so condition 6 is satisfied; PyPI carries 1.4.0, 1.4.1 and 1.5.0, the
+    last on 2026-10-24.  Meanwhile the working copy holds **99 commits ahead
+    of the published baseline, 505 files and 333 828 added lines**, with the
+    v1.6.0 candidate complete and validated.
+  - **The conclusion is not comfortable.**  Both written conditions are met,
+    but they are met on the public side, and the public side is what an
+    evaluator opens.  What opens today is a repository with one release in
+    eighty three commits, forty days of silence and an empty releases tab,
+    while the evidence that would answer the evaluation sits in a branch that
+    was never pushed.
+  - So the version ladder is not a preference any more, it is a condition:
+    v1.6.0 first, then the refresh of the routing table, then the count per
+    call, then the int8 KV, with **at least one rung per quarter** and the
+    GitLink mirror refreshed with each of them.
+  - Nothing was published by this session.  The manifest still says
+    `publish_allowed=false`; the tag, the push and the package remain the
+    owner's decision.
+  - The evidence is in the repository:  `docs/results/public_maintenance_audit_20261203.json`
+    and `scripts/audit_public_maintenance.py`.
 - Session twenty five: the byte axis, measured, and the launch floor.
   - The last number of section 4.29 was arithmetic:  eight bit weights would
     be 4.02 GB instead of 8.045 and would save about 2.7 ms of a step.  It is

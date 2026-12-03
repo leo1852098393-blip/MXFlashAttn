@@ -3554,6 +3554,75 @@ per cent of a token, the largest single item that is left on the card.**  It
 is also a fusion of somebody else's Triton kernels, in somebody else's model
 layer, and its number is a bound and not a promise.
 
+### 4.33 The obligation behind the selection, and the public trail that answers it
+
+The seed plan was entered with MXFlashAttn among the selected projects, and the
+question it raises for this campaign is a version question: does the program
+ask the project to keep being maintained, and what would an evaluator look at
+to decide whether it is?
+
+**What the public material says.**  The announcement of the plan carries six
+conditions of entry, and only one of them is an obligation that outlives the
+selection:
+
+- condition 3, "at least one core maintainer, able to sustain maintenance and
+  iteration", is a qualification of the applicant, and it is scored under the
+  review dimensions of feasibility, community potential and influence;
+- condition 6, "after selection the project must be mirrored to GitLink, for
+  display, management and the settling of results", is **unconditional, and it
+  binds every release from now on**.
+
+The money is named for the same purpose: the grants are "for development,
+iteration and promotion".
+
+**What the fund's own governance adds.**  The programme runs with the youth
+open source fund of the China Guanghua Science and Technology Foundation, and
+that foundation publishes the rules under which it manages its projects.  They
+are not a per-project release contract, but they say what "maintained" is made
+of:
+
+- the key project rules, article 7: the evaluation weighs the regularity, the
+  contribution, the openness, the **sustainable development capability** and
+  the social impact of the project;
+- article 8: a project running longer than six months publishes its state of
+  implementation **at least once every three months**;
+- article 10: a close-out report at the end of the project;
+- the special fund rules, article 12: the fund is reviewed and cleaned up
+  regularly, and a fund that has **not worked to its plan** is told to
+  rectify, and may have its public activity suspended or be terminated;
+  article 13: missing the annual plan and budget, or not working to plan
+  without a public explanation, suspends the public activity, with three
+  months to rectify; article 14: **a fund that has not run for a
+  consecutive year**, and has no renewal plan, is terminated.
+
+**What the public trail of this project actually says.**  Measured on
+2026-12-03 by `scripts/audit_public_maintenance.py`, which only reads:
+
+| the surface | the state of it |
+| --- | --- |
+| GitHub | last push 2026-10-24, forty days old; 83 commits; one tag, v1.5.0; **no release entry at all**; 1 star, 0 forks, 0 open issues |
+| GitLink mirror | present, in sync with the same commit 1b8b143, 83 commits, one tag - **condition 6 satisfied** |
+| PyPI | 1.4.0, 1.4.1, 1.5.0 - the last on 2026-10-24 |
+| the working copy | 99 commits ahead of the published baseline, 505 files, 333 828 added lines, none of it published; the v1.6.0 candidate is complete and validated |
+
+**The conclusion is not comfortable.**  Condition 6 is met, and the condition
+of entry is met.  But the words of the fund are sustainable development
+capability and openness, and those are measured on the public side, not in the
+working copy.  What a reviewer opens today is a repository with one release in
+eighty three commits, forty days of silence, and an empty releases tab - while
+the evidence that would answer them sits in a branch that was never pushed.
+
+**This makes the version ladder a condition, not a plan.**  The quarterly
+disclosure of article 8 and the openness dimension ask the same thing: a trail
+that moves.  So the ladder stays as it was decided - v1.6.0 first, then the
+refresh of the routing table, then the count per call, then the int8 KV - but
+with two rules attached: at least one rung per quarter, and the GitLink mirror
+refreshed with each of them, because that mirror is the written condition.
+
+Nothing is pushed by this section.  The manifest still says
+`publish_allowed=false`, and the tag, the push and the package remain the
+owner's decision.
+
 ## 5. Negative records kept from this session
 
 | direction | result | decision |

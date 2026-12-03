@@ -1,0 +1,52 @@
+{
+  "kind": "mxflashattn_public_maintenance_audit",
+  "read_only": true,
+  "publishes_nothing": true,
+  "github": {
+    "repository": "https://github.com/leo1852098393-blip/MXFlashAttn",
+    "reachable": true,
+    "license": "Apache-2.0",
+    "created_at": "2026-10-04T19:47:24Z",
+    "pushed_at": "2026-10-24T18:43:10Z",
+    "updated_at": "2026-10-24T18:43:20Z",
+    "default_branch": "main",
+    "stars": 1,
+    "forks": 0,
+    "open_issues": 0,
+    "tags": [
+      "v1.5.0"
+    ],
+    "tag_count": 1,
+    "releases": [],
+    "recent_commit_count": 83,
+    "newest_commit_date": "2026-10-24T16:17:39Z",
+    "newest_commit_subject": "chore: finalize v1.5.0 release history and documentation",
+    "oldest_commit_date": "2026-10-06T15:44:01Z"
+  },
+  "gitlink": {
+    "repository": "https://gitlink.org.cn/Leo77/MXFlashAttn",
+    "reachable": true,
+    "has_readme": true,
+    "has_license": true,
+    "commits_count": 83,
+    "tags_count": 1,
+    "branches_count": 2,
+    "last_commit_sha": "1b8b143a6481341ec76d1eb8b8405a1bf45b87e4",
+    "last_commit_date": "2026-10-25T00:17:39"
+  },
+  "pypi": {
+    "project": "https://pypi.org/project/mxflashattn/",
+    "reachable": true,
+    "latest_version": "1.5.0",
+    "versions": [
+      "1.4.0",
+      "1.4.1",
+      "1.5.0"
+    ],
+    "release_dates": {
+      "1.4.0": "2026-10-16T20:19:02.896489Z",
+      "1.4.1": "2026-10-16T20:28:46.849007Z",
+      "1.5.0": "2026-10-24T18:55:27.052761Z"
+    }
+  }
+}
