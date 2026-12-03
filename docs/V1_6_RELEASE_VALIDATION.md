@@ -177,3 +177,7 @@ the evidence index and the changelog are updated, and the artefacts rebuild
 byte for byte on the C500.  **The tag, the push and the package are not
 made**: the release is the user's decision, and the manifest of the campaign
 keeps `publish_allowed=false` until it is.
+
+The three platforms of the release - GitHub tag and release, the PyPI package
+and the GitLink mirror - and the checks that follow each of them are in
+[`V1_6_RELEASE_PROCEDURE.md`](V1_6_RELEASE_PROCEDURE.md).
