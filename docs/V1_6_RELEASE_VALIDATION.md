@@ -32,8 +32,9 @@ state:
 
 ## The end to end result
 
-Qwen3-4B in FP16, vLLM 0.17.0, a context of 12288 tokens, batch one, the
-vendor and the in-house path measured in the same session on the same card:
+Qwen3-4B in FP16, vLLM 0.17.0, an 8128-token prompt that generated 64
+tokens, batch one, the vendor and the in-house path measured in the same
+session on the same card:
 
 | Arm | Throughput | Against the vendor |
 | --- | ---: | ---: |
@@ -119,6 +120,26 @@ The synchronisation was 6.7 of the 62.3 points;  the other nine tenths is the
 launch path of the runtime, which no count can buy back.  **A count that
 follows the call is worth about two per cent of the end to end number, not
 sixty.**
+
+## The shipped routing table
+
+- The table of the release is
+  [`results/graph_profile_v1_6_0.json`](results/graph_profile_v1_6_0.json).
+  It is a byte-identical copy of the campaign's
+  `results/graph_profile_session41_single_v21.json`, the table that served
+  the run above.
+- It holds two shape classes at batch one - GQA 4 and GQA 8, head dimension
+  128, eight KV heads, page size 16 - both routed to the MMA backend with a
+  split count of 52 and the build `v21`, over KV ranges that reach 12288
+  tokens.
+- The table carries the SHA-256 of the shared object that was measured.  A
+  rebuilt shared object hashes differently, so a deployment declares the
+  artifact it deploys with
+  [`../scripts/pin_build_fingerprint.py`](../scripts/pin_build_fingerprint.py)
+  (`--force`, which replaces the hash of the measured artifact with the hash
+  of the deployed one) before the table routes to it.  Until it does, the
+  runtime refuses the class and the vendor serves the request, which is the
+  designed behaviour.
 
 ## Reproduction assets
 

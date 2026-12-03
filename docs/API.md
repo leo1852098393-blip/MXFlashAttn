@@ -199,6 +199,51 @@ profile selection，才可把该请求记为 profile 命中。最新 Qwen3-4B �
 decode shape 不在该 profile 中，安全回退 vendor。旧的 `kv_heads=4` profile
 对 Qwen3-4B 的 KV=128/512 命中记录已作废，不应作为该模型的有效证据。
 
+### 形状级路由表（v1.6.0）
+
+v1.6.0 的 MMA 运行时在 CUDA graph capture 下按**形状类 + KV 区间**决策，
+不再按单个精确 shape。决策表在 host 侧，通过环境变量指定：
+
+```bash
+export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json
+```
+
+表的结构：
+
+- `classes[]`：每项一个形状类，键是 `(batch, gqa, head_dim)`，值包含
+  `route`（`mma` 或 `vendor`）、`splits`（烤进图的 split 数）、`build`
+  （构建版本名）、`min_kv_len` / `max_kv_len`（被证明过的 KV 区间）；
+- `builds{}`：每个构建版本的记录，含 `.so` 文件名和被测量二进制的
+  `sha256`；
+- `gating`：门限（最小提升比例、误差门限、KV 上下界）与决策规则。
+
+运行时行为：
+
+- 捕获图的 KV 区间超出表的 `max_kv_len`，或低于 `min_kv_len`，该请求交给
+  vendor，dispatch 记录 `graph_profile_kv_extent_beyond_the_table` 或
+  `graph_profile_kv_extent_below_the_table`；
+- 表命中的构建版本与实际加载的 `.so` 的 SHA-256 不一致，该请求同样交给
+  vendor（`graph_profile_build_sha_mismatch`）；
+- 拒绝就是交给厂商，不会退化成一次单 split 的慢解码。
+
+表里记的是**被测量那个二进制**的 SHA-256，而重建的 `.so` 哈希一定不同，
+所以部署时要登记实际部署的这一份：
+
+```bash
+python scripts/pin_build_fingerprint.py \
+  --table "$MXFA_MMA_GRAPH_PROFILE" --build v21 \
+  --so csrc_native/mxmmadecv21_swz.so --force
+```
+
+`--force` 是部署这一步：它把表里 campaign 那一份的哈希换成你部署的这一份，
+并把两个哈希都打出来。不带 `--force` 时命令拒绝写入，运行时继续把该形状类
+交给 vendor。
+
+出厂表 [`results/graph_profile_v1_6_0.json`](results/graph_profile_v1_6_0.json)
+是产出 +9.47% 端到端结果的那张表（逐字节等同于 campaign 的
+`results/graph_profile_session41_single_v21.json`）：batch=1 的两个形状类，
+split 数 52，构建版本 `v21`，KV 区间覆盖到 12288 token。
+
 ### Autograd（扩展能力）
 
 v1.5.0 为 `flash_attn_func` 和 `flash_attn_varlen_func` 增加了扩展性的

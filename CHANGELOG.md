@@ -431,10 +431,12 @@ Baseline: v1.5.0 (`1b8b143`).
   ids in the tail of those rows that no pool holds - and it costs nothing
   measurable.
 - **The end to end result.** The in-house path is **+9.47 %** on a real
-  request at a batch of one and a context of 12288 tokens (111.208 against
-  101.587 tok/s), and at a batch of 8, 16 and 32 it is within 1.3 % of the
-  vendor:  the campaign's number is the number of a single request, and the
-  path does not multiply with the batch.
+  request at a batch of one, on an 8128-token prompt that generated 64
+  tokens (111.208 against 101.587 tok/s), and at a batch of 8, 16 and 32 it
+  is within 1.3 % of the vendor:  the campaign's number is the number of a
+  single request, and the path does not multiply with the batch.  The 12288
+  tokens are the coverage of the routing table, not the context of that
+  measurement.
 - **The ceiling of a decode step is measured on both of its axes.** The
   attention is at **1433 GB/s** against the **1611 GB/s** read peak of the
   card, and the weight GEMV is at **1408 GB/s** for the 8.045 GB a step
@@ -451,6 +453,25 @@ Baseline: v1.5.0 (`1b8b143`).
   count the table refuses used to fall back to a decode with one split, which
   is an order of magnitude slower than the vendor it was supposed to beat
   (10.1 tok/s against 101).
+
+### Release materials
+
+- **The routing table of the release is named and shipped.**
+  `docs/results/graph_profile_v1_6_0.json` is a byte-identical copy of the
+  campaign table `graph_profile_session41_single_v21.json`: two shape classes
+  at batch one, a split count of 52, the build `v21`, and KV ranges that
+  reach 12288 tokens.
+- **A deployment declares the binary it deploys.**  The table carries the
+  SHA-256 of the shared object that was measured, and a rebuilt one hashes
+  differently, so `scripts/pin_build_fingerprint.py --force` writes the hash
+  of the deployed artifact into the table and prints both hashes.  Without
+  that step the runtime refuses the class and the vendor serves the request,
+  which is the designed behaviour and not a failure.
+- **The headline claim was corrected to the measurement.**  The +9.47 % was
+  measured on an 8128-token prompt that generated 64 tokens; the 12288
+  tokens are the coverage of the routing table.  The earlier wording mixed
+  the two, and every public document of this release now states them
+  apart.
 
 ### Measured results
 

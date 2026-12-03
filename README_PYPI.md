@@ -8,7 +8,7 @@ The package combines:
 - validated dense, varlen, and KV-cache forward entry points;
 - explicit validation, dispatch information, and opt-in reference fallback;
 - an M1 Split-KV decode path for C500 paged KV cache;
-- an exact-profile MMA Split-KV path for calibrated FP16 decode shapes;
+- a shape-level MMA Split-KV routing table for calibrated FP16 decode shapes;
 - vLLM EngineCore registration and per-dispatch evidence.
 
 Native C500 extensions are compiled inside the target MetaX/MACA environment.
@@ -103,6 +103,24 @@ A performance result is attributed to MXFlashAttn only when the associated
 `dispatch.jsonl` contains a successful `m1_split_decode` or
 `mma_split_decode` event.
 
+The main path of v1.6.0 is the shape-level routing table: it selects the split
+count and the build per shape class and KV range, and hands every request it
+refuses back to the vendor.  Point `MXFA_MMA_GRAPH_PROFILE` at the shipped
+table and declare the binary you deploy, because the table carries the
+SHA-256 of the measured artifact:
+
+```bash
+export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
+export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json
+python scripts/pin_build_fingerprint.py \
+  --table "$MXFA_MMA_GRAPH_PROFILE" --build v21 \
+  --so csrc_native/mxmmadecv21_swz.so --force
+```
+
+`--force` replaces the hash of the artifact the campaign measured with the
+hash of the binary you deploy; without it the command refuses, and the
+runtime keeps the request on the vendor path.
+
 ## Verified Scope
 
 | Area | v1.6.0 status |
@@ -115,11 +133,12 @@ A performance result is attributed to MXFlashAttn only when the associated
 | Backward | Explicit MetaX provider integration; no in-house backward kernel |
 
 In v1.6.0 the in-house path is **+9.47%** on a real request at a batch of one
-and a context of 12288 tokens (111.208 against 101.587 tok/s on one C500),
-and within 1.3% of the vendor at a batch of 8, 16 and 32.  Both memory-bound
-lines of a decode step were measured against the read peak of the card: the
-attention at 1433 GB/s and the weight GEMV at 1408 GB/s, against a read peak
-of 1611 GB/s.
+and an 8128-token prompt that generated 64 tokens (111.208 against 101.587
+tok/s on one C500), and within 1.3% of the vendor at a batch of 8, 16 and 32.
+The routing table that served it covers KV ranges up to 12288 tokens; above
+that range the vendor serves the request.  Both memory-bound lines of a
+decode step were measured against the read peak of the card: the attention at
+1433 GB/s and the weight GEMV at 1408 GB/s, against a read peak of 1611 GB/s.
 
 In four vLLM 0.17.0 long-decode workloads, M1 delivered 2.67-3.54x the
 throughput of the project's historical v7 path and reached 79.2%-86.5% of
@@ -167,7 +186,7 @@ general crossover. Neither is used for a general performance claim.
 - [API guide](https://github.com/leo1852098393-blip/MXFlashAttn/blob/main/docs/API.md)
 - [Support matrix](https://github.com/leo1852098393-blip/MXFlashAttn/blob/main/docs/support-matrix.md)
 - [Evidence index](https://github.com/leo1852098393-blip/MXFlashAttn/blob/main/docs/EVIDENCE.md)
-- [Release validation](https://github.com/leo1852098393-blip/MXFlashAttn/blob/main/docs/V1_5_RELEASE_VALIDATION.md)
+- [Release validation](https://github.com/leo1852098393-blip/MXFlashAttn/blob/main/docs/V1_6_RELEASE_VALIDATION.md)
 
 ## License
 

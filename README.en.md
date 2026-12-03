@@ -23,7 +23,7 @@ the MetaX vendor path.
 
 | Result | Measured scope | Evidence |
 | --- | --- | --- |
-| The in-house MMA path is **+9.47%** end to end on a real request (batch 1, 12288-token context), and within **1.3%** of vendor at batch 8/16/32 | vLLM 0.17.0, Qwen3-4B, same-session control | [Ceiling document](docs/C500_CEILING_STAGING_PATH_20261127.md) |
+| The in-house MMA path is **+9.47%** end to end on a real request (batch 1, an 8128-token prompt plus 64 generated tokens), and within **1.3%** of vendor at batch 8/16/32 | vLLM 0.17.0, Qwen3-4B, same-session control | [Ceiling document](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | Both memory-bound lines of a decode step sit at the card's read roofline: **1433 GB/s** for attention and **1408 GB/s** for the weight GEMV (read peak 1611 GB/s) | One C500, operator-level measurement plus a per-step parse of a real decode trace | [Section 4.29](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | M1 delivers **2.67-3.54x** project-v7 throughput and reaches **79.2%-86.5%** of MetaX vendor throughput | vLLM 0.17.0, Qwen3-4B/8B, four long-decode workloads | [Recheck report](docs/V1_5_017_RECHECK.md) |
 | MMA median latency is `43.520 us` versus vendor `46.592 us`, about **6.6% lower at this exact shape** | FP16, batch=1, KV=128, 32 Q heads / 8 KV heads, GQA=4, head_dim=128, split=4 | [Release validation](docs/V1_5_RELEASE_VALIDATION.md) |
@@ -33,6 +33,12 @@ Project v7 is an in-house historical kernel, not the MetaX vendor baseline.
 The 6.6% MMA result covers one exact operator shape and is not an end-to-end
 request-speedup claim. The +9.47% of v1.6.0 is an end-to-end request-level
 result, and it holds in the single-request regime only.
+
+**12288 tokens is the coverage limit of the routing table, not the context of
+that measurement.** The measured request was an 8128-token prompt that
+generated 64 tokens; the routing table decides by shape class and KV range,
+covers up to 12288 tokens, and everything above that range is served by the
+MetaX vendor.
 
 | What you need | Start here |
 | --- | --- |
@@ -63,7 +69,8 @@ C500 Attention engineering base.
 | Capability | Project implementation |
 | --- | --- |
 | In-house paged decode | M1 Split-KV kernel that consumes vLLM paged KV cache; FP16 / BF16, head dimensions 64 / 128, and GQA ratios 2 / 4 / 8 |
-| Tensor-core path | In-house MMA Split-KV decode with a fragment mapping recovered through device probes; enabled only for exact calibrated FP16 shapes |
+| Tensor-core path | In-house MMA Split-KV decode with a fragment mapping recovered through device probes; routed by shape class and KV range, and returned to the vendor outside that range |
+| Shape-level routing table | A host-side table selects the split count and the build per (batch, GQA, head_dim) and KV range, and binds the SHA-256 of the measured binary into the table; every request the table refuses goes back to the vendor |
 | Real engine integration | A vLLM general plugin loaded in the EngineCore worker; real dispatch recorded on C500 with vLLM 0.17.0 and 0.28.0 |
 | Observable runtime | Candidate calls record backend, operation, selection, fallback, and split metadata |
 | Guards and fallback | Unsupported dtype, shape, layout, profile, or native execution returns to MetaX vendor instead of entering an unknown experimental path |
@@ -100,13 +107,20 @@ to use vendor. MXFlashAttn publishes a `vllm.general_plugins` entry point, repea
 registration in every process, and verifies the resolved implementation class
 before reporting success.
 
-### 4. Evolving from the historical v7 path to exact-profile routing
+### 4. Evolving from the historical v7 path to shape-level routing
 
 The project began with v7 as its historical baseline, then added M1 Split-KV
 paged decode, real-worker integration, and dispatch records, followed by the
-MMA tensor-core path and exact-shape profiles. MMA does not extrapolate to
-nearby shapes. A mismatch in batch, KV length, GQA, head dimension, KV heads,
-page size, binary variant, or shared-object identity returns to vendor.
+MMA tensor-core path. v1.6.0 replaces the exact-shape match with a
+**routing table over shape classes and KV ranges**: the table is measured
+out of a sweep, selects the split count and the build per
+(batch, GQA, head_dim) and KV range, and binds the SHA-256 of the measured
+binary into itself.
+
+A mismatch still returns to the vendor: a mismatch in batch, KV range, GQA,
+head dimension, KV heads, page size, binary variant, or shared-object
+identity makes the table refuse. **A refusal is a hand-off to the vendor**,
+never a slow in-house decode.
 
 See [Technical Highlights](docs/TECHNICAL_HIGHLIGHTS.md) for implementation
 details.
@@ -162,10 +176,12 @@ Data and method: [MMA Split-KV notes](docs/V1_5_MMA_KV_SPLIT.md) ·
 
 1. The vLLM worker sends an Attention request to the MXFlashAttn adapter.
 2. The adapter checks phase, dtype, layout, shape, and profile metadata.
-3. MMA may run on an exact profile match; M1 may run for an eligible shape
-   when explicitly enabled.
-4. Prefill, unprofiled shapes, unsupported inputs, and native failures return
-   to MetaX vendor.
+3. On a routing-table match whose KV extent is inside the covered range, the
+   split count and the build named by the table are used; M1 may run for an
+   eligible shape when explicitly enabled.
+4. Shapes the table does not cover, captures outside its range, prefill, and
+   native failures all return to MetaX vendor: a refusal is a hand-off to the
+   vendor, never a slow in-house decode.
 5. Candidate paths write dispatch evidence before their performance is
    attributed to MXFlashAttn.
 
@@ -224,6 +240,44 @@ may be attributed to an in-house MXFlashAttn path only when a successful
 `m1_split_decode` or `mma_split_decode` event is present. See the
 [API guide](docs/API.md) for MMA build, profile, and exact-match configuration.
 
+### C500 routing table deployment (the main path of v1.6.0)
+
+The main path of v1.6.0 is a **shape-level routing table**: it selects the
+split count and the build per (batch, GQA, head_dim) shape class and KV
+range, and the requests outside the table are served by the MetaX vendor.
+
+```bash
+export MACA_PATH=/opt/maca
+
+# 1) compile the champion build with the page-boundary rule
+bash csrc_native/build_mma_v21.sh 21 swz      # -> csrc_native/mxmmadecv21_swz.so
+
+# 2) point the runtime at that build and at the shipped routing table
+export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
+export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json
+
+# 3) declare the binary that is actually deployed (--force replaces the hash of
+#    the campaign artifact with the hash of the file you deploy)
+python scripts/pin_build_fingerprint.py \
+  --table "$MXFA_MMA_GRAPH_PROFILE" --build v21 \
+  --so csrc_native/mxmmadecv21_swz.so --force
+```
+
+The shipped table
+[`docs/results/graph_profile_v1_6_0.json`](docs/results/graph_profile_v1_6_0.json)
+is the table that produced the +9.47%, byte for byte identical to the
+campaign's `graph_profile_session41_single_v21.json`: two shape classes at
+batch one, split count 52, build v21, a KV range that reaches 12288 tokens.
+
+The table carries the SHA-256 of **the binary that was measured**, and a
+rebuilt `.so` always hashes differently. Before step 3 the runtime therefore
+treats both shape classes as “not the build that was measured” and hands them
+to the vendor, which is the designed safe behaviour: it neither crashes nor
+routes to a build that was never measured. Step 3 replaces the hash of the
+campaign artifact with the hash of the file you deploy; the command prints
+both hashes, and what it changes is the binding, not the decision of the
+table.
+
 ## Support and Performance Boundaries
 
 | Area | Current capability |
@@ -232,7 +286,7 @@ may be attributed to an in-house MXFlashAttn path only when a successful
 | M1 decode dtype | FP16 / BF16 |
 | M1 shapes | Head dimensions 64 / 128; GQA ratios 2 / 4 / 8 |
 | vLLM | C500 worker integration and dispatch verified on 0.17.0 and 0.28.0 |
-| MMA decode | FP16 single-token decode; enabled only for exact calibrated shapes |
+| MMA decode | FP16 single-token decode; routed by shape class and KV range, with the shipped table reaching 12288 tokens and everything outside it handed back to the vendor |
 | Prefill | Production requests use MetaX vendor; chunked prefill is a correctness research prototype |
 | Backward | An explicit MetaX backward provider can be selected; there is no in-house backward kernel |
 | Unsupported shapes | Do not enter an in-house kernel; they return to MetaX vendor or fail explicitly |
@@ -319,8 +373,17 @@ changes and public claims.
 
 ### 2. Expand effective MMA coverage
 
-- Add BF16, long-KV, more real-model shapes, and numerical stress tests.
-- Resolve scratch lifetime and capture constraints under CUDA Graph.
+- The CUDA Graph capture constraint is solved: the routing table decides by
+  shape class and KV range, and a request outside the range goes back to the
+  vendor, at no cost;
+- The next axis is **a count that follows the call** (the split count lives on
+  the device instead of being baked into the graph) and **int8 KV**: both need
+  a new table and a new proof;
+- A routing table is data bound to the state of the card. When that state
+  drifts, the table has to be measured again and reissued, which is
+  maintenance, not a release;
+- Keep adding BF16, long-KV, more real-model shapes, and numerical stress
+  tests;
 - Expand automatic dispatch only after stable end-to-end gains are measured
   in real requests.
 

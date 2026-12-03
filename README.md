@@ -22,7 +22,7 @@ MetaX vendor 路径。
 
 | 结论 | 实测范围 | 证据 |
 | --- | --- | --- |
-| 自研 MMA 路径在真实推理里端到端 **+9.47%**（batch=1，12288 token 上下文），batch 8/16/32 上与厂商的差距在 **1.3%** 以内 | vLLM 0.17.0，Qwen3-4B，同轮对照 | [天花板文档](docs/C500_CEILING_STAGING_PATH_20261127.md) |
+| 自研 MMA 路径在真实推理里端到端 **+9.47%**（batch=1，8128 token 提示词 + 64 个生成 token），batch 8/16/32 上与厂商的差距在 **1.3%** 以内 | vLLM 0.17.0，Qwen3-4B，同轮对照 | [天花板文档](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | 注意力与权重两条内存线都贴着卡片的读屋顶：**1433 GB/s** 与 **1408 GB/s**（读峰值 1611 GB/s） | 同一台 C500，算子级测量 + 真实解码步的逐步 trace 解析 | [4.29 节](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | M1 达到项目 v7 路径的 **2.67-3.54x**，达到 MetaX vendor 吞吐的 **79.2%-86.5%** | vLLM 0.17.0，Qwen3-4B/8B，4 组长 decode workload | [复测报告](docs/V1_5_017_RECHECK.md) |
 | MMA 中位延迟 `43.520 us`，vendor 为 `46.592 us`，该精确 shape 低约 **6.6%** | FP16，batch=1，KV=128，32 Q heads / 8 KV heads，GQA=4，head_dim=128，split=4 | [发布复核](docs/V1_5_RELEASE_VALIDATION.md) |
@@ -31,6 +31,10 @@ MetaX vendor 路径。
 这里的 v7 是项目自有历史内核，不是 MetaX vendor。MMA 的 6.6% 是一个精确
 算子 shape 的结果，不是端到端请求加速结论；v1.6.0 的 +9.47% 才是端到端
 请求级结论，且只在 batch=1 的单请求区间成立。
+
+**12288 token 是路由表的覆盖上限，不是这次测量的上下文。** 这次测量的请求
+是 8128 token 的提示词、生成 64 个 token；路由表按形状类和 KV 区间决策，
+覆盖到 12288 token，超出区间的请求由 MetaX vendor 服务。
 
 | 你想了解什么 | 从这里开始 |
 | --- | --- |
@@ -60,7 +64,8 @@ MXFlashAttn 围绕这条完整链路建设。项目的目标不是只展示一�
 | 能力 | 项目实现 |
 | --- | --- |
 | 自研 paged decode | M1 Split-KV kernel 直接读取 vLLM paged KV cache，覆盖 FP16 / BF16、head dimension 64 / 128、GQA 2 / 4 / 8 |
-| 张量核路径 | 自研 MMA Split-KV decode，通过设备探针恢复 fragment 映射，只对精确标定的 FP16 shape 启用 |
+| 张量核路径 | 自研 MMA Split-KV decode，通过设备探针恢复 fragment 映射，按形状类与 KV 区间路由，区间外的请求回落到 vendor |
+| 形状级路由表 | 一个 host 侧的表按 (batch, GQA, head_dim) 与 KV 区间选择 split 数与构建版本，并把被测二进制的 SHA-256 绑进表里；表拒绝的请求一律交回厂商 |
 | 真实引擎接线 | 通过 vLLM general plugin 进入 EngineCore worker；已在 vLLM 0.17.0 与 0.28.0 记录真实 dispatch |
 | 可观测运行时 | 每次候选派发记录 backend、operation、selection、fallback、split 等字段 |
 | 守卫与回退 | dtype、shape、layout、profile 或原生调用不满足条件时回到 MetaX vendor，不让实验路径处理未知输入 |
@@ -94,12 +99,16 @@ vLLM 会在独立解释器中创建 EngineCore。只在启动脚本注册后端�
 `vllm.general_plugins` entry point 在各进程重复注册，并在报告成功前检查
 最终解析到的实现类。
 
-### 4. 从历史 v7 到精确 profile 路由
+### 4. 从历史 v7 到形状级路由
 
 项目先以 v7 建立历史基线，再完成 M1 Split-KV paged decode、真实 worker
-接线和 dispatch 记录，最后加入 MMA 张量核与精确 shape profile。当前 MMA
-不会向邻近 shape 外推；batch、KV length、GQA、head dimension、KV heads、
-page size、二进制变体或共享库身份任一不匹配，都会回到 vendor。
+接线和 dispatch 记录，然后加入 MMA 张量核。v1.6.0 把"精确 shape 匹配"换成
+了**形状类 + KV 区间的路由表**：表由实测扫出，按 (batch, GQA, head_dim) 和
+KV 区间选择 split 数与构建版本，并把被测二进制的 SHA-256 绑进表里。
+
+不匹配仍然一律回落到 vendor：batch、KV 区间、GQA、head dimension、KV heads、
+page size、二进制变体或共享库身份任一不匹配，表都拒绝。**拒绝就是交给
+厂商**，不会退化成一次慢的自研解码。
 
 完整技术说明见 [技术亮点](docs/TECHNICAL_HIGHLIGHTS.md)。
 
@@ -152,8 +161,10 @@ Qwen3-4B / 8B 每组生成 1024 token，关闭 prefix caching。四组 workload
 
 1. vLLM worker 将 Attention 请求交给 MXFlashAttn adapter。
 2. Adapter 检查 phase、dtype、layout、shape 和 profile。
-3. 精确 profile 命中时可选择 MMA；满足 M1 合约且显式启用时可选择 M1。
-4. Prefill、未标定 shape、不支持输入或原生执行失败时回到 MetaX vendor。
+3. 命中路由表、且 KV 区间落在表的覆盖内时，使用表里指定的 split 数与构建
+   版本；M1 满足合约且显式启用时也可选择 M1。
+4. 表没有覆盖的形状、区间外的捕获、prefill 和原生执行失败，一律回 MetaX
+   vendor：拒绝就是交给厂商，不会退化成一次慢的自研解码。
 5. 候选路径写入 dispatch 记录，性能数据只有在目标 kernel 确实派发后才归因。
 
 ## 快速开始
@@ -209,6 +220,38 @@ python integrations/vllm/smoke_generate.py \
 MXFlashAttn 自研路径。MMA 的构建、profile 和精确匹配方式见
 [API 文档](docs/API.md)。
 
+### C500 路由表部署（v1.6.0 的主路径）
+
+v1.6.0 的主路径是**形状级路由表**：它按 (batch, GQA, head_dim) 的形状类和
+KV 区间选择 split 数与构建版本，表外的请求由 MetaX vendor 服务。
+
+```bash
+export MACA_PATH=/opt/maca
+
+# 1) 编译带页边界规则的冠军构建
+bash csrc_native/build_mma_v21.sh 21 swz      # -> csrc_native/mxmmadecv21_swz.so
+
+# 2) 指向该构建与出厂路由表
+export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
+export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json
+
+# 3) 登记你实际部署的这一个二进制（--force：把表里 campaign 那份的哈希换成你这份）
+python scripts/pin_build_fingerprint.py \
+  --table "$MXFA_MMA_GRAPH_PROFILE" --build v21 \
+  --so csrc_native/mxmmadecv21_swz.so --force
+```
+
+出厂表 [`docs/results/graph_profile_v1_6_0.json`](docs/results/graph_profile_v1_6_0.json)
+就是产出 +9.47% 的那张表（逐字节等同于 campaign 的
+`graph_profile_session41_single_v21.json`）：batch=1 的两个形状类，split 数
+52，构建版本 v21，KV 区间覆盖到 12288 token。
+
+表里记的是**被测量那个二进制**的 SHA-256，而重建的 `.so` 哈希一定不同。
+所以第 3 步之前，运行时会把这两个形状类判为“不是被测量的那一个构建”并交给
+vendor——这是设计好的安全行为：不崩溃，也不把一个没测过的构建当成被测过的
+那个用。第 3 步用 `--force` 把表里 campaign 那一份的哈希换成你部署的这一份，
+命令会把两个哈希都打出来，改的是绑定关系，不是表里的决策。
+
 ## 支持范围与性能边界
 
 | 项目 | 当前能力 |
@@ -217,7 +260,7 @@ MXFlashAttn 自研路径。MMA 的构建、profile 和精确匹配方式见
 | M1 decode dtype | FP16 / BF16 |
 | M1 shape | head dimension 64 / 128；GQA 2 / 4 / 8 |
 | vLLM | 0.17.0 与 0.28.0 均完成 C500 worker 接线和 dispatch 验证 |
-| MMA decode | FP16 单 token decode；只对精确标定 shape 启用 |
+| MMA decode | FP16 单 token decode；按形状类 + KV 区间路由，出厂表覆盖到 12288 token，区间外的请求交回 vendor |
 | Prefill | 生产路径使用 MetaX vendor；chunked prefill 是正确性研究原型 |
 | Backward | 可显式调用 MetaX backward provider；不是项目自研反向 kernel |
 | 不支持 shape | 不进入自研 kernel，回到 MetaX vendor 或明确报错 |
@@ -293,8 +336,13 @@ docs/              支持边界、实验方法和技术记录
 
 ### 2. 扩展 MMA 的有效覆盖
 
-- 补充 BF16、长 KV、更多真实模型 shape 和误差压力测试；
-- 解决 CUDA Graph 下 scratch 生命周期与 capture 约束；
+- CUDA Graph 的 capture 约束已经解决：路由表按形状类和 KV 区间决策，区间外
+  的请求回落到 vendor，代价是零；
+- 下一条轴是 **count 跟着调用走**（split 数放进 device 侧，不再烤进图）和
+  **int8 KV**：两条都要重新出表、重新证；
+- 路由表是跟卡状态绑定的数据。卡状态漂移之后必须重证并重发表——这是维护，
+  不是发版；
+- 继续补充 BF16、长 KV、更多真实模型 shape 和误差压力测试；
 - 只有在真实请求中取得稳定端到端收益后，才扩大自动 dispatch 范围。
 
 ### 3. Prefill 与服务指标
