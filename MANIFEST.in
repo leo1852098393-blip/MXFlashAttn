@@ -1,11 +1,34 @@
 include README.md
+include README.en.md
 include README_PYPI.md
+include CHANGELOG.md
+include PROGRESS.md
+include SCOPE.md
 include LICENSE
 include CONTRIBUTING.md
 include requirements-c500.txt
 include requirements-vllm.txt
+include pyproject.toml
+include setup.py
+include sitecustomize.py
+include run_36.sh
+include .github/workflows/ci.yml
 recursive-include csrc/mxmac *.cpp *.h CMakeLists.txt
-recursive-include benchmarks *.py *.yaml
-recursive-include docs *.md *.json *.png
+recursive-include csrc_native *.cpp *.cu *.h *.sh *.py
+recursive-include benchmarks *.py *.yaml *.json
+recursive-include docs *.md *.json *.png *.txt *.log *.jsonl
+recursive-include gate1 *.cpp *.py
 recursive-include integrations *.py *.md
+recursive-include scripts *.py *.sh
 recursive-include tests *.py
+
+# The source distribution is built from a clean export of the tracked tree.
+# These rules are the belt to that braces: a file that sits on disk but is
+# not tracked must not reach the package.
+exclude docs/HANDOVER_*.md
+prune docs/handover
+prune docs/gate4/evidence
+prune artifacts
+prune csrc_native/artifacts
+global-exclude *.py[cod]
+global-exclude .DS_Store

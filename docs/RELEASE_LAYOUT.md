@@ -33,3 +33,12 @@ copied into the public repository.
 Only the public tree is eligible for a Git commit. The local-only directories
 remain available for audit and submission preparation but are excluded through
 `.gitignore`.
+
+## The package is built from the tracked tree
+
+`setuptools` collects the source distribution from the files on disk, not from
+the Git index, so a file that sits in the working tree without being tracked
+enters the package silently.  The sdist is therefore built from a clean
+export of the tracked tree (`git archive`), and `MANIFEST.in` excludes the
+internal directories as a second line of defence.  A release check compares
+the file list of the package with the file list of the tracked tree.

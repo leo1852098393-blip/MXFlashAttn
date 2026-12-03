@@ -51,6 +51,8 @@ artifacts/*.tmp
 
 # 内部交接、申报草稿和工作计划保留在上层工作空间
 /docs/handover/
+# 逐会话交接记录同理：内部文档，且含实例与本机路径，不进公开树
+/docs/HANDOVER_*.md
 
 # Historical top-level status reports are kept locally; current public status is
 # README + CHANGELOG + PROGRESS + docs/results/c500-2026-10-13.md

@@ -1,6 +1,17 @@
-"""Optional worker-side vLLM registration for the local candidate run.
+"""Worker-side vLLM registration for the local candidate run.
 
-The hook is inert unless the smoke runner sets MXFLASHATTN_AUTOREGISTER=1.
+Python imports ``sitecustomize`` by itself whenever the repository root is on
+``sys.path``, which is what the remote harnesses arrange with ``PYTHONPATH``.
+This hook therefore registers the MXFlashAttn backend in every process that
+starts that way, and it uses the same two switches as the plugin entry point
+in ``integrations/vllm/plugin.py``:
+
+* ``MXFLASHATTN_DISABLE_AUTOREGISTER=1`` - never register;
+* ``MXFLASHATTN_AUTOREGISTER=0`` - explicit opt-out.
+
+One switch governs both paths, so a baseline run that sets either of them
+really is the vendor path.  A clone of this repository that does not want the
+hook sets one of them; nothing else about the tree changes.
 """
 
 import os

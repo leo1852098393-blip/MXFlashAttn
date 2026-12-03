@@ -105,9 +105,12 @@ A performance result is attributed to MXFlashAttn only when the associated
 
 The main path of v1.6.0 is the shape-level routing table: it selects the split
 count and the build per shape class and KV range, and hands every request it
-refuses back to the vendor.  Point `MXFA_MMA_GRAPH_PROFILE` at the shipped
-table and declare the binary you deploy, because the table carries the
-SHA-256 of the measured artifact:
+refuses back to the vendor.  The table carries the SHA-256 of the measured
+artifact, so a deployment declares the binary it deploys.
+
+The kernel sources, the shipped table and this tooling live in the repository;
+the wheel carries the Python API and the vLLM integration.  From a checkout of
+the repository:
 
 ```bash
 export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
@@ -119,7 +122,9 @@ python scripts/pin_build_fingerprint.py \
 
 `--force` replaces the hash of the artifact the campaign measured with the
 hash of the binary you deploy; without it the command refuses, and the
-runtime keeps the request on the vendor path.
+runtime keeps the request on the vendor path.  The table is also in the
+source distribution, so `pip download --no-binary :all: mxflashattn` carries
+it.
 
 ## Verified Scope
 

@@ -1833,8 +1833,9 @@ and the model over both sweeps, so the campaign produces the next list of
 probes and not only numbers.
 
 Evidence: `docs/results/decode_cost_model.json`,
-`docs/results/decode_traffic_model.json`, `docs/results/static_ledger_v8.json`,
-`docs/HANDOVER_20261128.md`.
+`docs/results/decode_traffic_model.json`, `docs/results/static_ledger_v8.json`.
+The session handover of that run is an internal document and stays local under
+the release layout.
 
 ### Ceiling session thirteen (2026-11-30): the end to end run, and the arm the table named
 
