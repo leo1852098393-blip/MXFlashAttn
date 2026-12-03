@@ -185,4 +185,4 @@ Used 118 MTregisters, 68 STregisters, 0 bytes stack frame
 
 - 算子级收益 ≠ 端到端收益；自家基线 ≠ MetaX vendor；Phase 0 单变体 ≠ 本次多变体。
 - 冻结二进制源码 `csrc_native/mma_decode_kernel.cpp` 一字未改。
-- 所有结论以本仓库可复核的文件与脚本为准；未推送、未打 tag、未发布。
+- 所有结论以本仓库可复核的文件与脚本为准；本文记录的是 v1.6.0 发布线开发期的一次测量。

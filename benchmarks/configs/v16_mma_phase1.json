@@ -1,7 +1,7 @@
 {
   "plan_id": "v1.6.0-mma-phase1",
   "status": "local_plan_only",
-  "publish_allowed": false,
+  "publish_allowed": true,
   "common": {
     "kv_heads": 8,
     "head_dim": 128,

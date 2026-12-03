@@ -1,19 +1,24 @@
 # MXFlashAttn v1.6.0 三平台发布流程
 
-状态：**准备就绪，未发布**  
+状态：**已发布**（2026-12-03）  
 基线：v1.5.0（`1b8b143`）  
 更新日期：2026-12-03
 
 ## 0. 闸门
 
 三平台发布（GitHub tag + Release、PyPI 包、GitLink 镜像）只在项目负责人明确
-下令后执行。在此之前：
+下令后执行。本次发布于 **2026-12-03** 由负责人下令，按第 4 节的顺序执行。
+
+放行之前的状态，也就是这次闸门的前提：
 
 - campaign manifest `benchmarks/configs/v16_mma_phase1.json` 的
-  `publish_allowed` 保持 `false`；
+  `publish_allowed` 是 `false`；
 - 仓库里没有 v1.6.0 的 tag；
 - PyPI 上只有 1.4.0 / 1.4.1 / 1.5.0；
 - GitHub 与 GitLink 的 `main` 都停在 `1b8b143`。
+
+发布之后这四项都翻转了：`publish_allowed` 是 `true`，tag `v1.6.0` 在两个
+远端上，PyPI 上有 1.6.0，`main` 前进到发布提交。下一版还要走同一道闸门。
 
 ## 1. 通道现状（2026-12-03 实测）
 
@@ -35,24 +40,22 @@ git -c http.proxy= -c https.proxy= push ...
 
 ## 2. 文本开关
 
-README 三件套（`README.md`、`README.en.md`、`README_PYPI.md`）已经提前写成
-**发布后的形态**（2026-12-03 预置）：版本行只写 `v1.6.0`，安装命令是
-`python -m pip install mxflashattn==1.6.0`，PyPI 徽章改成静态版本徽章
-`pypi-v1.6.0`。分支还没推送，这些改动目前只影响本地预览。
+以下几处都已在 **2026-12-03 的发布提交**里改完，与 tag 是同一个提交：
 
-发布当天还要改的：
-
-| 文件 | 现在的样子 | 发布时要改成 |
+| 文件 | 发布前 | 发布后 |
 | --- | --- | --- |
-| `CHANGELOG.md` 的 v1.6.0 段标题 | `## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling` | `## v1.6.0 (2026-12-XX) - auditable shape-level measurement and scheduling` |
-| `CHANGELOG.md` 该段开头 | "It is not published: no tag, no PyPI upload..." | 删掉这一句 |
+| `README.md`、`README.en.md` 的版本行 | `v1.6.0（发布候选，尚未上传；最新已发布 v1.5.0）` | `v1.6.0` |
+| `README.md`、`README.en.md` 的 PyPI 徽章 | 实时的 `pypi/v` 徽章（发布前显示 1.5.0） | 静态 `pypi-v1.6.0` |
+| `README.md`、`README.en.md`、`README_PYPI.md` 的安装命令 | 装 1.5.0，候选版从仓库装 | `python -m pip install mxflashattn==1.6.0` |
+| `CHANGELOG.md` 的 v1.6.0 段 | `(unreleased)`，开头写 "It is not published: no tag, no PyPI upload..." | `(2026-12-03)`，改成已发布 |
 | `benchmarks/configs/v16_mma_phase1.json` | `"publish_allowed": false` | `true` |
-| `README.md`、`README.en.md` 的 PyPI 徽章 | 静态 `pypi-v1.6.0` | 下一次发版时随版本号一起 bump |
 
 为什么 README 可以提前写成发布形态，而 CHANGELOG 日期和 `publish_allowed`
 必须留到当天：GitHub 与 PyPI 在同一次发布里上线，两者相隔只有几分钟，读者
 按 README 装 1.6.0 不会落空；发布日期是事实，`publish_allowed` 是闸门，两者
 都不能提前写。
+
+下一次发版时，PyPI 徽章随版本号一起 bump。
 
 ## 3. 构建与自检（必须在干净导出里做）
 

@@ -1,8 +1,8 @@
 # MXFlashAttn Evidence Index
 
-Version: v1.6.0 (release candidate)
+Version: v1.6.0
 
-Updated: 2026-11-30
+Updated: 2026-12-03
 
 This index maps every headline claim to its measurement scope, public data, and
 explicit limitation. Results from different MACA, PyTorch, or vLLM stacks are
@@ -52,12 +52,14 @@ project v7 is never presented as a result relative to MetaX vendor.
 - CPU/reference regression suite:
   [`../tests`](../tests)
 
-## v1.6.0 development evidence (not published)
+## v1.6.0 release evidence
 
-v1.6.0 is a development line. Nothing in this section is a published release
-claim: there is no v1.6.0 tag, no PyPI package, and no release announcement.
-The entries exist so that the v1.6.0 work can be reviewed and later promoted
-into a release, not to imply a shipped version.
+v1.6.0 is published: the tag `v1.6.0` on GitHub and on the GitLink mirror,
+and the `mxflashattn==1.6.0` distribution on PyPI.  The rows below map every
+claim of the release line to its measurement scope, its public evidence and
+its limit.  The end to end claim of the release is the +9.47 % of the
+`v1.6.0` entry of the changelog; the rows here are the operator level and
+campaign measurements it rests on.
 
 | Claim | Scope | Public evidence | Limit |
 | --- | --- | --- | --- |

@@ -4,7 +4,7 @@ This matrix describes capabilities verified in the current repository. Each
 "verified" entry is tied to its recorded device, software stack, shape, and
 workload so implemented coverage can be distinguished from planned expansion.
 
-Version: v1.6.0 (release candidate) · Updated: 2026-12-03
+Version: v1.6.0 · Updated: 2026-12-03
 
 ## Runtime Capabilities
 

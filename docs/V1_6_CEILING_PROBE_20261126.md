@@ -1,6 +1,6 @@
 # MXFlashAttn v1.6.0 C500 Technical Ceiling Probe
 
-Status: **development validation / not published**
+Status: **development validation record of the v1.6.0 release line**
 
 Session date: 2026-11-27 00:32:49 - 00:42 (Asia/Shanghai)
 Branch: `dev/v1.6.0`

@@ -3619,9 +3619,10 @@ refresh of the routing table, then the count per call, then the int8 KV - but
 with two rules attached: at least one rung per quarter, and the GitLink mirror
 refreshed with each of them, because that mirror is the written condition.
 
-Nothing is pushed by this section.  The manifest still says
-`publish_allowed=false`, and the tag, the push and the package remain the
-owner's decision.
+Nothing was pushed by that part of the work: at the time the manifest still
+said `publish_allowed=false`, and the tag, the push and the package were the
+owner's decision.  v1.6.0 was published on 2026-12-03.
+
 
 ## 5. Negative records kept from this session
 

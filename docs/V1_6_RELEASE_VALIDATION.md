@@ -1,11 +1,11 @@
 # MXFlashAttn v1.6.0 Release Validation
 
-Status: release candidate - **not published**: no tag, no PyPI upload, no
-GitHub or GitLink release.  The release is the user's decision.
+Status: **published** on 2026-12-03 - the tag `v1.6.0` on GitHub and on the
+GitLink mirror, and the `mxflashattn==1.6.0` distribution on PyPI.
 
 Baseline: v1.5.0 (`1b8b143`, 2026-10-24)
 
-Date: 2026-11-30
+Date: 2026-12-03
 
 Target: MetaX C500 / MXMACA
 
@@ -172,11 +172,11 @@ sixty.**
 
 ## Release status
 
-The tree is a release candidate: the tests pass locally, the documentation,
+The tree is the published release: the tests pass locally, the documentation,
 the evidence index and the changelog are updated, and the artefacts rebuild
-byte for byte on the C500.  **The tag, the push and the package are not
-made**: the release is the user's decision, and the manifest of the campaign
-keeps `publish_allowed=false` until it is.
+byte for byte on the C500.  **The tag, the push and the package were made on
+2026-12-03** on the owner's order, and the manifest of the campaign carries
+`publish_allowed=true` from the release commit on.
 
 The three platforms of the release - GitHub tag and release, the PyPI package
 and the GitLink mirror - and the checks that follow each of them are in

@@ -44,7 +44,8 @@ split 选择有完整、可复现的测量依据。实验结论必须区分算�
 - 使用已公开的 Qwen3-4B C500 sweep 做回归，确保已发布的精确 shape 结论不变。
 - 使用 `scripts/audit_mma_candidate.py` 核对候选 manifest、profile、500 轮复测
   摘要、候选 `.so` 身份和 native 源码哈希。manifest 必须保持
-  `publish_allowed=false`，直到用户明确批准发布。
+  `publish_allowed=false`，直到用户明确批准发布；v1.6.0 于 2026-12-03 获批
+  并发布，从发布提交起为 `true`。
 
 这里的 `calibrated=true` 仅表示输入 sweep 通过结构与数据校验，并且 profile
 只保留有实测依据的精确 shape；它不表示已覆盖整个 workload，也不表示策略可

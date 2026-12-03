@@ -1,5 +1,9 @@
 # CHANGELOG
 
+**Current release: v1.6.0 (2026-12-03)** - the release entry is the section
+`## v1.6.0 (2026-12-03)` below. The entries above it are the development
+journal of the sessions that produced it.
+
 - Session twenty six: the obligation behind the selection, and the public
   trail that answers it.
   - The seed plan does ask for a maintained project, and the request is
@@ -381,12 +385,12 @@ runtime bakes nothing, so it has the property of the vendor, and the price
 of that property - the launch overhead that the graph was there to remove -
 is the one number of the next ceiling that has never been measured.
 
-## v1.6.0 (unreleased) - auditable shape-level measurement and scheduling
+## v1.6.0 (2026-12-03) - auditable shape-level measurement and scheduling
 
-v1.6.0 is a development line. It is not published: no tag, no PyPI upload, no
-GitHub or GitLink release. This entry records the work that is complete, the
-experiments that were rejected by measurement, and the single decision
-experiment that still requires a C500.
+v1.6.0 is published: the tag `v1.6.0` on GitHub and on the GitLink mirror,
+and the `mxflashattn==1.6.0` distribution on PyPI. This entry records the work
+that is complete, the experiments that were rejected by measurement, and the
+single decision experiment that still requires a C500.
 
 Baseline: v1.5.0 (`1b8b143`).
 
@@ -460,7 +464,9 @@ Baseline: v1.5.0 (`1b8b143`).
   `docs/results/graph_profile_v1_6_0.json` is a byte-identical copy of the
   campaign table `graph_profile_session41_single_v21.json`: two shape classes
   at batch one, a split count of 52, the build `v21`, and KV ranges that
-  reach 12288 tokens.
+  reach 12288 tokens.  It is the single-workload table of session 41; the
+  140-shape dispatch profile of the campaign is a separate artifact and is not
+  the table this release deploys.
 - **A deployment declares the binary it deploys.**  The table carries the
   SHA-256 of the shared object that was measured, and a rebuilt one hashes
   differently, so `scripts/pin_build_fingerprint.py --force` writes the hash
@@ -2098,12 +2104,16 @@ and a higher occupancy reading did not predict better latency.
 
 ### Not established
 
-- **The dispatch profile has not been regenerated.** It still carries the
-  previous sweep set, and the recorded shared-object digests no longer match
-  any current build, so which variant produced each profile point cannot be
-  re-derived from the digests alone. The ceiling sweep and the profile refresh
-  are still open work; the numbers quoted here are the ones measured in this
-  session, with the build flag they were measured with.
+- **The per-shape dispatch profile has not been regenerated, and this release
+  does not ship it.** It still carries the previous sweep set, and the recorded
+  shared-object digests no longer match any current build, so which variant
+  produced each profile point cannot be re-derived from the digests alone.
+  The ceiling sweep and the profile refresh are still open work; the numbers
+  quoted here are the ones measured in this session, with the build flag they
+  were measured with.  The artifact this release ships is the shape-level
+  routing table of the "Release materials" section: it was measured in
+  session 41, and the digest of the binary it was measured against is bound
+  into it.
 - **The remaining 1.60x gap to the vendor is not fully explained.** The time
   budget shows that 82 % of the kernel is the memory path and only 18 % is the
   matrix arithmetic; a probe with the kernel's own addressing and its own
@@ -2121,12 +2131,17 @@ and a higher occupancy reading did not predict better latency.
 - No general parity with the vendor tensor-core path. Long-KV and large-batch
   shapes remain materially slower than vendor; the worst per-shape best-split
   result in the three-way audit was `-238.26%`.
-- No end-to-end vLLM throughput, TTFT or latency improvement is claimed for
-  this development pass.
+- No end-to-end TTFT, prefill or latency improvement is claimed.  The end to
+  end decode throughput of +9.47 % is a claim of this release, and it holds for
+  a single request at a batch of one (see "Release highlights"); it is not a
+  claim about TTFT, prefill, long context or larger batches.
 - No model-level quality or performance improvement is claimed.
-- **The dispatch profile is not wired into the runtime.** The profile and the
-  policy agree on every measured shape and the policy is fail-closed, but no
-  shape has entered a production dispatch path.
+- **The per-shape dispatch profile is not wired into the runtime.** The
+  profile and the policy agree on every measured shape and the policy is
+  fail-closed, but no shape has entered a production dispatch path.  The
+  shape-level routing table is wired: the session 41 request records 36
+  `graph_profile_class_match` selections and dispatches `mma_split_decode`
+  for them.
 - The **head_dim 64 mechanism of the scalar-page regression is not explained**.
   The register count drops by the same order as on head_dim 128, but the
   occupancy estimate does not change there, so the 13.4% difference is still
@@ -2134,8 +2149,10 @@ and a higher occupancy reading did not predict better latency.
 - The **ORACLE ceiling is the optimistic bound.** 9 of the 81 eligible shapes
   win only against the vendor latency of their own sweep; against the median
   vendor latency the reachable set is 72/140.
-- BF16, GQ=7, prefill, CUDA Graph capture and vLLM versions beyond the
-  recorded ones remain outside the support claim.
+- GQ=7, prefill, CUDA Graph capture and vLLM versions beyond the recorded
+  ones remain outside the support claim.  BF16 is measured on the ceiling axis
+  only - the weight GEMV - while the performance numbers of this release are
+  measured in FP16.
 
 ### Documentation
 

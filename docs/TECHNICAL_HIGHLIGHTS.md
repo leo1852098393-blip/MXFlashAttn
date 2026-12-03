@@ -1,6 +1,6 @@
 # MXFlashAttn Technical Highlights
 
-Version: v1.6.0 (release candidate)
+Version: v1.6.0
 
 Updated: 2026-12-03
 
