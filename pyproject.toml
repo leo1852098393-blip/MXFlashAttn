@@ -20,7 +20,10 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "ruff>=0.6,<1"]
+# numpy is used by the merge numerics tests (tests/test_combine_v8.py and
+# tests/test_sim_merge.py).  Without it the collection of the suite fails on
+# a runner that only installs torch and the package itself.
+dev = ["pytest>=8,<10", "ruff>=0.6,<1", "numpy>=1.24"]
 vllm = ["vllm==0.17.0"]
 reports = ["matplotlib>=3.8,<4"]
 
