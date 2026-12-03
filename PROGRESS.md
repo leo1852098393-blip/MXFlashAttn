@@ -6,6 +6,49 @@
 （GitHub 与 GitLink 镜像），PyPI 包 `mxflashattn==1.6.0`。上一个已发布版本是
 v1.5.0（`1b8b143`，2026-10-24）。
 
+## v1.6.0 发布（2026-12-03）
+
+- ✅ **三平台已发布**，同一个提交 `2e4e53f`，同一个注释 tag `v1.6.0`
+  （tag 对象 `8ef6b96`）：
+  - **GitHub**：`main` 与 `dev/v1.6.0` 都指向 `2e4e53f`，tag `v1.6.0` 已推，
+    Release 页已建并挂上 sdist 与 wheel：
+    <https://github.com/leo1852098393-blip/MXFlashAttn/releases/tag/v1.6.0>
+  - **PyPI**：`mxflashattn==1.6.0` 已上传。wheel 90641 B /
+    `43211da4b11e81307265d62a0dcae55a53d621e875086a15a68eaf593ef9b755`，
+    sdist 2692557 B /
+    `d3748aaedad57abce5da664618493d3949629a06cc7a5f3a3fdd03f7d939e095`：
+    <https://pypi.org/project/mxflashattn/1.6.0/>
+  - **GitLink 镜像**：`main` 与 tag `v1.6.0` 已同步，**两端是同一个 tag
+    对象 sha**（种子计划公告第 6 条）。
+- ✅ **发布前的检查**：402 测试通过 / 10 跳过；174 条相对链接全部可解析；
+  头条数字逐条回查证据文件；包从**已跟踪树的干净导出**构建，与树逐文件
+  比对 735 tracked / 734 packaged、两个方向 0 差异；发布审计 `pass: true`、
+  `sensitive_findings: []`；`twine check` 双 PASSED。
+- ✅ **发布当天修掉了会自相矛盾的文案**：CHANGELOG 的 v1.6.0 段改为
+  `(2026-12-03)` 与已发布；EVIDENCE / 支持矩阵 / 技术要点 / 发布校验 /
+  开发记录的状态行改成真实状态；manifest 的 `publish_allowed` 改为 `true`；
+  CHANGELOG「Not established」里四条与本次发布冲突的说法按证据改正——
+  按精确 shape 的 dispatch profile 不是本次发布的产物、形状级路由表已接线
+  并在 session 41 的请求里被选中、+9.47% 是本次发布的端到端结论、BF16 只在
+  天花板轴上测过。
+- ⚠️ **通道的两个坑**（已写进发布流程第 1 节）：
+  - GitHub **直连会失败**：`github.com:443` 的读操作能通，但**上传包被
+    reset**（`curl 55`），推送必须走本机代理 `127.0.0.1:7890`。
+  - clash 的 **TUN 模式**接管后，GitLink 的 SSH（172.19.0.12:22）连接会被
+    对端关闭，镜像改走 HTTPS（凭据管理器里已有 `git:https://www.gitlink.org.cn`）；
+    关掉 TUN 后 SSH 仍然可用。
+- ⚠️ **v1.6.0 tag 上那次 CI 红灯**：推送后 CI 第一次在这棵树上跑，暴露出
+  开发线新增的两个合并数值测试模块（`tests/test_combine_v8.py`、
+  `tests/test_sim_merge.py`）在模块级 import numpy，而 CI workflow 只装
+  torch 与包本身，**没装 numpy**，于是收集阶段直接报错
+  （`ModuleNotFoundError: No module named 'numpy'`，三个 Python 版本全中）。
+  代码本身没问题——本地 402 通过；是 CI 环境缺一个开发依赖。修复在 tag 之后
+  的第一个提交 `a72da3e`：把 numpy 加进 `dev` extra，CI 随即在 3.10 / 3.11 /
+  3.12 三档全绿。tag `v1.6.0` 指向的提交不可变，所以那次红灯留在它的记录里。
+- **下一级台阶**：v1.6.x 刷新路由表（真维护）→ v1.7.0 count 跟着调用走
+  （约 +2 点）→ v1.8.0 int8 KV（约 +8 点）。种子计划要求至少每季度一版，
+  并每版刷新 GitLink 镜像。
+
 ## v1.6.0 当前状态（2026-11-30）
 
 - ✅ **天花板战役收口（2026-11-30，24 场会话，一台 C500）**：注意力与权重两条

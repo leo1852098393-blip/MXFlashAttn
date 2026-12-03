@@ -20,23 +20,37 @@
 发布之后这四项都翻转了：`publish_allowed` 是 `true`，tag `v1.6.0` 在两个
 远端上，PyPI 上有 1.6.0，`main` 前进到发布提交。下一版还要走同一道闸门。
 
-## 1. 通道现状（2026-12-03 实测）
+## 1. 通道现状（2026-12-03 实测，发布后更新）
 
 | 平台 | 通道 | 状态 |
 | --- | --- | --- |
-| GitHub | HTTPS `origin`，`gh` 已登录 `leo1852098393-blip`（token 有 `repo` 权限） | **可用** |
-| GitHub | 走全局代理 `http://127.0.0.1:7890` | **不可用**：本机代理当前没有在监听，直连反而是通的 |
-| GitLink | SSH `gitlink`，Gitea 账号 `Leo77`，密钥认证通过 | **可用**，镜像停在 `1b8b143` |
-| PyPI | `twine 7.0.0`、`build 1.5.0` 已安装 | **缺凭据**：没有 `~/.pypirc`，需要环境变量 |
+| GitHub | HTTPS `origin`，`gh` 已登录 `leo1852098393-blip`（token 有 `repo` 权限） | **可用**（读直连也行，**上传必须走代理**） |
+| GitHub | 走全局代理 `http://127.0.0.1:7890` | **可用，而且是推送的必需路径** |
+| GitLink | SSH `gitlink`，Gitea 账号 `Leo77`，密钥认证通过 | **TUN 关闭时可用**；TUN 开着会被对端关连接 |
+| GitLink | HTTPS `https://www.gitlink.org.cn/Leo77/MXFlashAttn.git` | **可用**：凭据管理器里已有这个凭据 |
+| PyPI | `twine 7.0.0`、`build 1.5.0` 已装 | **可用**：token 注入环境变量，不落盘 |
 
-GitHub 这一条有个坑：git 的 `http.proxy` 指向 `127.0.0.1:7890`，代理客户端没开，
-所以直连可通、走代理失败。发布时用
+GitHub 这一条有个坑，而且是反直觉的：**直连会失败**。git 的 `http.proxy`
+指向 `127.0.0.1:7890`，本次发布时代理客户端还没开，直连 `github.com:443`
+的读操作能通，但**上传包会被 reset**（`curl 55 Send failure` /
+`send-pack: unexpected disconnect`）。开着代理推就一次成功：
 
 ```bash
-git -c http.proxy= -c https.proxy= push ...
+git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 push ...
 ```
 
-或者先把代理客户端拉起来，二选一。
+GitLink 这一条也是坑：clash 的 **TUN 模式**把 `172.19.0.12`（GitLink 的
+Gitea）也接管了，SSH 连接建立后被对端关闭（`Connection closed by ... port
+22`）。两个办法二选一：
+
+```bash
+# 办法一：关掉 TUN，SSH 照常用
+git push gitlink main
+
+# 办法二：走 HTTPS，凭据管理器里已有 git:https://www.gitlink.org.cn
+git push https://www.gitlink.org.cn/Leo77/MXFlashAttn.git dev/v1.6.0:main
+git push https://www.gitlink.org.cn/Leo77/MXFlashAttn.git v1.6.0
+```
 
 ## 2. 文本开关
 
@@ -106,6 +120,9 @@ python -m twine upload dist/mxflashattn-1.6.0.tar.gz dist/mxflashattn-1.6.0-py3-
 PyPI 的版本号不可重用，传错了只能再发一个版本号上去。token 用 `pypi-` 开头的
 API token，权限只要本项目范围。
 
+本次没有 `~/.pypirc`：token 直接注入到上传进程的环境变量里，没有写进任何
+文件、命令行或仓库。
+
 ### 4.3 GitLink
 
 ```bash
@@ -126,6 +143,23 @@ git ls-remote --tags gitlink | tail -2
 
 三条都要指向 v1.6.0，且 GitHub 与 GitLink 的 tag sha 相同。GitHub 页面上的
 README 由仓库文件渲染，不需要额外的动作。
+
+### 2026-12-03 的实际结果
+
+| 检查 | 结果 |
+| --- | --- |
+| PyPI 最新版 | `1.6.0`（版本列表 1.4.0 / 1.4.1 / 1.5.0 / 1.6.0） |
+| PyPI 产物 | wheel 90641 B / `43211da4b11e81307265d62a0dcae55a53d621e875086a15a68eaf593ef9b755`；sdist 2692557 B / `d3748aaedad57abce5da664618493d3949629a06cc7a5f3a3fdd03f7d939e095` |
+| GitHub `main` / `dev/v1.6.0` | 都是 `2e4e53f` |
+| GitHub tag | `v1.6.0` = 注释 tag `8ef6b96`，指向 `2e4e53f` |
+| GitLink `main` | `2e4e53f` |
+| GitLink tag | `v1.6.0` = **同一个** tag 对象 `8ef6b96`，指向 `2e4e53f` |
+| GitHub Release | <https://github.com/leo1852098393-blip/MXFlashAttn/releases/tag/v1.6.0>，已挂 sdist 与 wheel |
+| PyPI 页面 | <https://pypi.org/project/mxflashattn/1.6.0/> |
+| CI | tag `v1.6.0` 的那次运行**红灯**：runner 没装 numpy，合并数值测试在收集阶段报错；tag 之后的提交 `a72da3e` 把 numpy 加进 `dev` extra，3.10 / 3.11 / 3.12 三档随即全绿 |
+
+PyPI 的 JSON 索引会短暂滞后：上传成功后 `pypi/mxflashattn/json` 仍可能返回
+1.5.0，约一分钟后才刷新；要立刻确认用 `pypi/mxflashattn/1.6.0/json`。
 
 ## 6. 不发布的东西
 
