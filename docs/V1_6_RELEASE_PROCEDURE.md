@@ -173,6 +173,8 @@ PyPI 的 JSON 索引会短暂滞后：上传成功后 `pypi/mxflashattn/json` �
 | 端到端（8128 token） | 第二个实例：厂商 100.643 tok/s，v1.6.0 的表 +10.14%，刷新的表 +9.88% |
 | 端到端（128 token） | 第二个实例：厂商 118.203 tok/s，v1.6.0 的表 +7.30%，刷新的表 +7.68% |
 | 三端 | GitHub tag `v1.6.1`、PyPI `mxflashattn==1.6.1`、GitLink 镜像，两端 tag 是同一个 sha |
+| 标识 | tag `e57eca66` → 提交 `06cd4d1`；wheel `1b23d61ef4771bbc352242711b2729a72ca20b4b1edc67271ab2e2a30c55da69`；sdist `4a70eefd04982d30175cc9c9bf702088cf37b2a078105d430072e2016ee98dc2` |
+| 公开侧 | GitHub 3 个 tag、2 个 Release、最后 push 2026-12-04；GitLink 3 个 tag、196 个提交、最后提交与 GitHub 同 sha；PyPI 最新 1.6.1 |
 
 ## 6. 不发布的东西
 

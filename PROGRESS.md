@@ -28,6 +28,13 @@ v1.6.0（2026-12-03）。
   140 个配置里 109 个过门槛、31 个低于门槛、0 个非有限、0 个误差超标）。
 - ✅ **顺手补上了 v1.6.0 的 CI 缺口**：numpy 进了 dev extra，这次发布的 CI 在
   3.10 / 3.11 / 3.12 三档全绿。
+- ✅ **三平台发布核验**（2026-12-04）：tag `v1.6.1` = `e57eca66` → `06cd4d1`，
+  GitHub 与 GitLink 两端**同一个 tag 对象 sha**；PyPI `mxflashattn==1.6.1` 已上线
+  （wheel `1b23d61e…`、sdist `4a70eefd…`，与本地构建逐字节一致）；GitHub Release
+  页已挂上两个产物；`main` 的 CI 在 3.10 / 3.11 / 3.12 三档全绿。
+- ✅ **公开侧审计已重跑**（[public_maintenance_audit_20261204.json](docs/results/public_maintenance_audit_20261204.json)）：
+  GitHub 3 个 tag、**2 个 Release**、最后 push 2026-12-04；GitLink 镜像 3 个 tag、
+  196 个提交、最后提交与 GitHub 的 `main` 同 sha；PyPI 最新 **1.6.1**。
 - **下一步**：v1.7.0（count 跟着调用走，约 +2 点）与 v1.8.0（int8 KV，约 +8 点），
   开工前先定部署请求画像（长上下文还是截断），它决定路由门限是 5% 还是 1%。
 
