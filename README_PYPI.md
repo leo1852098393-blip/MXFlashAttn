@@ -94,7 +94,7 @@ Deploying it takes three commands, from a checkout of the repository:
 
 ```bash
 export MACA_PATH=/opt/maca
-bash csrc_native/build_mma_v21.sh 21 swz      # -> csrc_native/mxmmadecv21_swz.so
+bash csrc_native/build_mma_v21.sh 21 _swz     # -> csrc_native/mxmmadecv21_swz.so
 
 export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
 export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json

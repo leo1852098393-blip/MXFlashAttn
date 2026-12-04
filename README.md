@@ -229,7 +229,9 @@ KV 区间选择 split 数与构建版本，表外的请求由 MetaX vendor 服�
 export MACA_PATH=/opt/maca
 
 # 1) 编译带页边界规则的冠军构建
-bash csrc_native/build_mma_v21.sh 21 swz      # -> csrc_native/mxmmadecv21_swz.so
+#    后缀自带下划线：构建脚本把后缀直接接在版本号后面，扩展名会被编进目标文件，
+#    部署与指纹登记指的就是 mxmmadecv21_swz.so 这一个文件
+bash csrc_native/build_mma_v21.sh 21 _swz     # -> csrc_native/mxmmadecv21_swz.so
 
 # 2) 指向该构建与出厂路由表
 export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so

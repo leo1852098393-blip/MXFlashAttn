@@ -250,7 +250,10 @@ range, and the requests outside the table are served by the MetaX vendor.
 export MACA_PATH=/opt/maca
 
 # 1) compile the champion build with the page-boundary rule
-bash csrc_native/build_mma_v21.sh 21 swz      # -> csrc_native/mxmmadecv21_swz.so
+#    the suffix carries the underscore: the build script appends it to the
+#    version and the extension name is compiled into the object, so the file
+#    the deployment and the fingerprint name is mxmmadecv21_swz.so
+bash csrc_native/build_mma_v21.sh 21 _swz     # -> csrc_native/mxmmadecv21_swz.so
 
 # 2) point the runtime at that build and at the shipped routing table
 export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
