@@ -43,7 +43,10 @@
       8,
       16,
       32,
-      64
+      48,
+      52,
+      64,
+      104
     ],
     "kv_heads": 8,
     "head_dim": 128,
@@ -60,7 +63,7 @@
   },
   "expected": {
     "logical_shape_count": 20,
-    "split_configuration_count": 80
+    "split_configuration_count": 140
   },
-  "manifest_sha256": "cd6298d3afefcfa763baae6c6e6378235a40d53672d54203b27377f7eb1c65e8"
+  "manifest_sha256": "52aca0dca2a4049f46a1811c79b6c229e2b2000362b45265d20c2a112a60a502"
 }
