@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mxflashattn"
-version = "1.6.0"
+version = "1.6.1"
 description = "Observable FlashAttention-compatible decode integration for MetaX C500 and MXMACA"
 readme = "README_PYPI.md"
 requires-python = ">=3.10"

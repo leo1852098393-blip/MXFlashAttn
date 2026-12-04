@@ -1,6 +1,6 @@
 # MXFlashAttn Evidence Index
 
-Version: v1.6.0
+Version: v1.6.1
 
 Updated: 2026-12-03
 
@@ -25,7 +25,7 @@ project v7 is never presented as a result relative to MetaX vendor.
 | Claim | Scope | Public evidence | Limit |
 | --- | --- | --- | --- |
 | The in-house MMA path is `+9.47%` end to end on a single request | vLLM 0.17.0, Qwen3-4B, FP16, an 8128-token prompt with 64 generated tokens, batch 1, same-session control | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md), [`results/e2e_ab_session41_b1.json`](results/e2e_ab_session41_b1.json) | Single-request regime; the routing table that served it covers KV ranges up to `12288` tokens, and at batch 8/16/32 the same path is within `1.3%` of vendor, not ahead |
-| The shipped routing table decides by shape class and KV range, and refuses what it cannot serve | Batch 1, GQA 4 and GQA 8, head dimension 128, split count 52, build `v21`, KV range up to `12288` tokens | [`results/graph_profile_v1_6_0.json`](results/graph_profile_v1_6_0.json), [`tests/test_kv_range_gate.py`](../tests/test_kv_range_gate.py) | The table carries the SHA-256 of the measured binary; a deployment declares the binary it deploys with [`scripts/pin_build_fingerprint.py`](../scripts/pin_build_fingerprint.py) |
+| The shipped routing table decides by shape class and KV range, and refuses what it cannot serve | Batch 1, GQA 4 and GQA 8, head dimension 128, split count 48, build `v21`, KV range `128` to `12288` tokens | [`results/graph_profile_v1_6_1.json`](results/graph_profile_v1_6_1.json), [`tests/test_kv_range_gate.py`](../tests/test_kv_range_gate.py) | The table carries the SHA-256 of the measured binary; a deployment declares the binary it deploys with [`scripts/pin_build_fingerprint.py`](../scripts/pin_build_fingerprint.py) |
 | The attention decode kernel is at the read roofline of the card | FP16, Qwen3-4B, `1433 GB/s` against the `1611 GB/s` read peak of the C500, operator level | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md), [`results/ab_round30_operator_real.json`](results/ab_round30_operator_real.json) (`1432.9 GB/s`), [`results/c500-peak-bandwidth-2026-11-27.json`](results/c500-peak-bandwidth-2026-11-27.json) (read peak `1611.4 GB/s`) | Operator level; the roofline number is the measured read peak of one card |
 | The weight GEMV of a decode step is at the read roofline of the card | FP16, Qwen3-4B, `1408 GB/s` for the `8.045 GB` a step reads, parsed from the trace of a running server | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md) (4.29), [`results/gemv_matrices_session45.txt`](results/gemv_matrices_session45.txt) (the step: `5715.1 us`, `8.045 GB`, `1407.6 GB/s`), [`results/gemv_step_session45.json`](results/gemv_step_session45.json) (the same 145 calls in isolation: `1304 GB/s`) | bf16 weights; eight-bit weights would move half the bytes |
 | A routing table refuses a request it cannot serve and sends it to the vendor | CUDA-graph capture, KV extent against the proven range of the table | [`C500_CEILING_STAGING_PATH_20261127.md`](C500_CEILING_STAGING_PATH_20261127.md) (4.23, 4.28), [`tests/test_kv_range_gate.py`](../tests/test_kv_range_gate.py) | The table of the campaign covers 12288 tokens; above it the vendor serves the request |
@@ -51,6 +51,20 @@ project v7 is never presented as a result relative to MetaX vendor.
   [`../scripts/merge_mma_profiles.py`](../scripts/merge_mma_profiles.py)
 - CPU/reference regression suite:
   [`../tests`](../tests)
+
+## v1.6.1 refresh evidence
+
+v1.6.1 is published: the tag `v1.6.1` on GitHub and on the GitLink mirror,
+and the `mxflashattn==1.6.1` distribution on PyPI.  The refresh replaced the
+routing table that was inherited with the one that was measured.
+
+| Claim | Scope | Public evidence | Limit |
+| --- | --- | --- | --- |
+| Both classes of the shipped table carry a measured worst case | Batch 1, GQA 4 and GQA 8, head dimension 128, split count 48, build `v21`, KV 128 to 12288 tokens | [`results/graph_profile_v1_6_1.json`](results/graph_profile_v1_6_1.json) | Operator level; the worst case is over the swept KV lengths |
+| The sweep was frozen before it ran and audited independently | 20 logical shapes, 140 split configurations, 109 accepted, 31 below the improvement gate, none non finite, none above the error gate | [`results/mma_sweep_v1_6_1.json`](results/mma_sweep_v1_6_1.json), [`results/mma_sweep_audit_v1_6_1.json`](results/mma_sweep_audit_v1_6_1.json), [`benchmarks/configs/v1_6_1_refresh.json`](../benchmarks/configs/v1_6_1_refresh.json) | One card, one stack |
+| The result replicates on a second instance | 8128 token prompt, 64 generated tokens, Qwen3-4B, vLLM 0.17.0, three rotated arms | [`results/e2e_b1_8128.json`](results/e2e_b1_8128.json) | A single request per arm |
+| The refreshed table and the table of v1.6.0 deliver the same end to end result | Second instance: the table of v1.6.0 +10.14 %, the refreshed table +9.88 %, the vendor arm spanning 1.6 points | [`results/e2e_b1_8128.json`](results/e2e_b1_8128.json) | The difference is inside the spread |
+| The short context is served on the in-house path | 128 token prompt, class match in the dispatch record | [`results/e2e_b1_128.json`](results/e2e_b1_128.json) | Batch one, GQA 4 |
 
 ## v1.6.0 release evidence
 

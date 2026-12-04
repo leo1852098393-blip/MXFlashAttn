@@ -8,9 +8,9 @@
 [![CI](https://github.com/leo1852098393-blip/MXFlashAttn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/leo1852098393-blip/MXFlashAttn/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
-[![PyPI](https://img.shields.io/badge/pypi-v1.6.0-blue.svg)](https://pypi.org/project/mxflashattn/)
+[![PyPI](https://img.shields.io/badge/pypi-v1.6.1-blue.svg)](https://pypi.org/project/mxflashattn/)
 
-**版本**：v1.6.0 · **设备**：MetaX C500 64 GiB ·
+**版本**：v1.6.1 · **设备**：MetaX C500 64 GiB ·
 **已验证引擎**：vLLM 0.17.0 / 0.28.0 · **许可证**：Apache-2.0
 
 MXFlashAttn 把自研 Attention 优化接入真实 C500 推理链路：读取 vLLM paged
@@ -22,17 +22,19 @@ MetaX vendor 路径。
 
 | 结论 | 实测范围 | 证据 |
 | --- | --- | --- |
-| 自研 MMA 路径在真实推理里端到端 **+9.47%**（batch=1，8128 token 提示词 + 64 个生成 token），batch 8/16/32 上与厂商的差距在 **1.3%** 以内 | vLLM 0.17.0，Qwen3-4B，同轮对照 | [天花板文档](docs/C500_CEILING_STAGING_PATH_20261127.md) |
+| 自研 MMA 路径在真实推理里端到端 **+9.47%**（batch=1，8128 token 提示词 + 64 个生成 token，第一个实例），同一设计在**第二个实例**上是 **+9.88%**（刷新后的出厂表）；batch 8/16/32 上与厂商的差距在 **1.3%** 以内 | vLLM 0.17.0，Qwen3-4B，同轮对照 | [天花板文档](docs/C500_CEILING_STAGING_PATH_20261127.md) · [刷新记录](docs/results/e2e_b1_8128.json) |
+| 刷新后的出厂表在**第二个 C500 实例**上重新测过：两个形状类各自带实测最差值（**+20.61%** / **+12.26%**），split 数 **48**，KV 覆盖 **128..12288**；同一台卡上旧表与新表的端到端结果一致（**+10.14%** 对 **+9.88%**，差在噪声内） | 冻结 manifest + 独立审计 + 三臂轮换 A/B | [扫描审计](docs/results/mma_sweep_audit_v1_6_1.json) · [出厂表](docs/results/graph_profile_v1_6_1.json) |
 | 注意力与权重两条内存线都贴着卡片的读屋顶：**1433 GB/s** 与 **1408 GB/s**（读峰值 1611 GB/s） | 同一台 C500，算子级测量 + 真实解码步的逐步 trace 解析 | [4.29 节](docs/C500_CEILING_STAGING_PATH_20261127.md) |
 | M1 达到项目 v7 路径的 **2.67-3.54x**，达到 MetaX vendor 吞吐的 **79.2%-86.5%** | vLLM 0.17.0，Qwen3-4B/8B，4 组长 decode workload | [复测报告](docs/V1_5_017_RECHECK.md) |
 | MMA 中位延迟 `43.520 us`，vendor 为 `46.592 us`，该精确 shape 低约 **6.6%** | FP16，batch=1，KV=128，32 Q heads / 8 KV heads，GQA=4，head_dim=128，split=4 | [发布复核](docs/V1_5_RELEASE_VALIDATION.md) |
 | 自研路径已进入真实 EngineCore worker，并可区分候选命中、回退与未标定输入 | vLLM 0.17.0 / 0.28.0 的 C500 实例 | [证据索引](docs/EVIDENCE.md) |
 
 这里的 v7 是项目自有历史内核，不是 MetaX vendor。MMA 的 6.6% 是一个精确
-算子 shape 的结果，不是端到端请求加速结论；v1.6.0 的 +9.47% 才是端到端
-请求级结论，且只在 batch=1 的单请求区间成立。
+算子 shape 的结果，不是端到端请求加速结论；端到端的请求级结论是 **+9.47%**
+（第一个实例，v1.6.0 的表）和 **+9.88%**（第二个实例，v1.6.1 刷新的表），
+且都只在 batch=1 的单请求区间成立。
 
-**12288 token 是路由表的覆盖上限，不是这次测量的上下文。** 这次测量的请求
+**12288 token 是路由表的覆盖上限（覆盖区间是 128..12288），不是这次测量的上下文。** 这次测量的请求
 是 8128 token 的提示词、生成 64 个 token；路由表按形状类和 KV 区间决策，
 覆盖到 12288 token，超出区间的请求由 MetaX vendor 服务。
 
@@ -104,7 +106,9 @@ vLLM 会在独立解释器中创建 EngineCore。只在启动脚本注册后端�
 项目先以 v7 建立历史基线，再完成 M1 Split-KV paged decode、真实 worker
 接线和 dispatch 记录，然后加入 MMA 张量核。v1.6.0 把"精确 shape 匹配"换成
 了**形状类 + KV 区间的路由表**：表由实测扫出，按 (batch, GQA, head_dim) 和
-KV 区间选择 split 数与构建版本，并把被测二进制的 SHA-256 绑进表里。
+KV 区间选择 split 数与构建版本，并把被测二进制的 SHA-256 绑进表里。v1.6.1
+在第二个 C500 实例上把那张表**重新测了一遍**——表从此带着自己的实测数字发布，
+而不是带着别人测出来的数字。
 
 不匹配仍然一律回落到 vendor：batch、KV 区间、GQA、head dimension、KV heads、
 page size、二进制变体或共享库身份任一不匹配，表都拒绝。**拒绝就是交给
@@ -172,7 +176,7 @@ Qwen3-4B / 8B 每组生成 1024 token，关闭 prefix caching。四组 workload
 ### Python API
 
 ```bash
-python -m pip install mxflashattn==1.6.0
+python -m pip install mxflashattn==1.6.1
 ```
 
 ```python
@@ -220,9 +224,9 @@ python integrations/vllm/smoke_generate.py \
 MXFlashAttn 自研路径。MMA 的构建、profile 和精确匹配方式见
 [API 文档](docs/API.md)。
 
-### C500 路由表部署（v1.6.0 的主路径）
+### C500 路由表部署（v1.6.1 的主路径）
 
-v1.6.0 的主路径是**形状级路由表**：它按 (batch, GQA, head_dim) 的形状类和
+v1.6.1 的主路径是**形状级路由表**：它按 (batch, GQA, head_dim) 的形状类和
 KV 区间选择 split 数与构建版本，表外的请求由 MetaX vendor 服务。
 
 ```bash
@@ -235,7 +239,7 @@ bash csrc_native/build_mma_v21.sh 21 _swz     # -> csrc_native/mxmmadecv21_swz.s
 
 # 2) 指向该构建与出厂路由表
 export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
-export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json
+export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_1.json
 
 # 3) 登记你实际部署的这一个二进制（--force：把表里 campaign 那份的哈希换成你这份）
 python scripts/pin_build_fingerprint.py \
@@ -243,16 +247,19 @@ python scripts/pin_build_fingerprint.py \
   --so csrc_native/mxmmadecv21_swz.so --force
 ```
 
-出厂表 [`docs/results/graph_profile_v1_6_0.json`](docs/results/graph_profile_v1_6_0.json)
-就是产出 +9.47% 的那张表（逐字节等同于 campaign 的
-`graph_profile_session41_single_v21.json`）：batch=1 的两个形状类，split 数
-52，构建版本 v21，KV 区间覆盖到 12288 token。
+出厂表 [`docs/results/graph_profile_v1_6_1.json`](docs/results/graph_profile_v1_6_1.json)
+是 v1.6.1 刷新的那张表：batch=1 的两个形状类（GQA 4 与 GQA 8），split 数
+48，构建版本 v21，KV 区间 **128 到 12288** token。两个类各自带实测最差值
+（**+20.61%** 与 **+12.26%**），这张表是在第二个 C500 实例上、用部署真正
+安装的那个二进制、按冻结 manifest 扫出来的（[扫描](docs/results/mma_sweep_v1_6_1.json)、
+[独立审计](docs/results/mma_sweep_audit_v1_6_1.json)、
+[冻结计划](benchmarks/configs/v1_6_1_refresh.json)）。
 
-表里记的是**被测量那个二进制**的 SHA-256，而重建的 `.so` 哈希一定不同。
-所以第 3 步之前，运行时会把这两个形状类判为“不是被测量的那一个构建”并交给
-vendor——这是设计好的安全行为：不崩溃，也不把一个没测过的构建当成被测过的
-那个用。第 3 步用 `--force` 把表里 campaign 那一份的哈希换成你部署的这一份，
-命令会把两个哈希都打出来，改的是绑定关系，不是表里的决策。
+表里记的是**被测量那个二进制**的 SHA-256。同一套工具链重建会逐字节一致，
+不同工具链则不同，所以指纹是必填项：指纹对不上时，运行时把这两个形状类判为
+“不是被测量的那一个构建”并交给 vendor——这是设计好的安全行为：不崩溃，也不把
+一个没测过的构建当成被测过的那个用。第 3 步用 `--force` 把表里那一份的哈希换成
+你部署的这一份，命令会把两个哈希都打出来，改的是绑定关系，不是表里的决策。
 
 ## 支持范围与性能边界
 
@@ -262,7 +269,7 @@ vendor——这是设计好的安全行为：不崩溃，也不把一个没测�
 | M1 decode dtype | FP16 / BF16 |
 | M1 shape | head dimension 64 / 128；GQA 2 / 4 / 8 |
 | vLLM | 0.17.0 与 0.28.0 均完成 C500 worker 接线和 dispatch 验证 |
-| MMA decode | FP16 单 token decode；按形状类 + KV 区间路由，出厂表覆盖到 12288 token，区间外的请求交回 vendor |
+| MMA decode | FP16 单 token decode；按形状类 + KV 区间路由，出厂表覆盖 128..12288 token，区间外的请求交回 vendor |
 | Prefill | 生产路径使用 MetaX vendor；chunked prefill 是正确性研究原型 |
 | Backward | 可显式调用 MetaX backward provider；不是项目自研反向 kernel |
 | 不支持 shape | 不进入自研 kernel，回到 MetaX vendor 或明确报错 |

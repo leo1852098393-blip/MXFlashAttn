@@ -1,0 +1,1126 @@
+{
+  "schema_version": 1,
+  "kind": "mxflashattn_mma_v16_sweep_audit",
+  "status": "pass",
+  "manifest_sha256": "52aca0dca2a4049f46a1811c79b6c229e2b2000362b45265d20c2a112a60a502",
+  "sweep": {
+    "status": "ok",
+    "logical_shape_count": 20,
+    "split_configuration_count": 140
+  },
+  "thresholds": {
+    "minimum_improvement_pct": 5.0,
+    "maximum_abs_error": 0.001
+  },
+  "checks": {
+    "kind": true,
+    "status": true,
+    "manifest_identity": true,
+    "settings_identity": true,
+    "candidate_identity": true,
+    "matrix_complete": true
+  },
+  "errors": [],
+  "accepted": {
+    "configuration_count": 109,
+    "logical_shape_count": 20,
+    "points": [
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 8,
+        "mma_ms": 0.03558399900794029,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 26.06383398680203,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 16,
+        "mma_ms": 0.03711999952793121,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 22.872343636966264,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.039423998445272446,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 18.08511198240271,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.040063999593257904,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 16.75532240154275,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.040192000567913055,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 16.489362937294715,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.04224000126123428,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 12.234042470847017,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.044544000178575516,
+        "vendor_ms": 0.048128001391887665,
+        "improvement_pct": 7.446810816283467,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 8,
+        "mma_ms": 0.043007999658584595,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 15.577890917089476,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 16,
+        "mma_ms": 0.041728001087903976,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 18.090450901692236,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.041728001087903976,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 18.090450901692236,
+        "max_abs_err_vs_vendor": 7.62939453125e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.04044799879193306,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 20.603018198815136,
+        "max_abs_err_vs_vendor": 7.62939453125e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.04070400074124336,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 20.100501814382497,
+        "max_abs_err_vs_vendor": 7.62939453125e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.04224000126123428,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 17.085425445347102,
+        "max_abs_err_vs_vendor": 7.62939453125e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.04403200000524521,
+        "vendor_ms": 0.050944000482559204,
+        "improvement_pct": 13.567840004399212,
+        "max_abs_err_vs_vendor": 7.62939453125e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 8,
+        "mma_ms": 0.053247999399900436,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 5.454547258501874,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 16,
+        "mma_ms": 0.04684799909591675,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 16.81818407312734,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.044415999203920364,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 21.136365665814605,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.04185600019991398,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 25.68181840731273,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.04185600019991398,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 25.68181840731273,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.04531199857592583,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 19.54545770237828,
+        "max_abs_err_vs_vendor": 3.814697265625e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.04479999840259552,
+        "vendor_ms": 0.05632000043988228,
+        "improvement_pct": 20.45454891212859,
+        "max_abs_err_vs_vendor": 3.814697265625e-06
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 4,
+        "splits": 16,
+        "mma_ms": 0.05196800082921982,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 18.800002561136964,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.046592000871896744,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 27.200002095475696,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.04543999955058098,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 29.00000407453607,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.043007999658584595,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 32.80000372529012,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.044544000178575516,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 30.400003026798228,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.04505600035190582,
+        "vendor_ms": 0.06400000303983688,
+        "improvement_pct": 29.600002793967594,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.0504320003092289,
+        "vendor_ms": 0.06092799827456474,
+        "improvement_pct": 17.22688790469841,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.04505600035190582,
+        "vendor_ms": 0.06092799827456474,
+        "improvement_pct": 26.050417496294,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.045823998749256134,
+        "vendor_ms": 0.06092799827456474,
+        "improvement_pct": 24.789915889316173,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.04915200173854828,
+        "vendor_ms": 0.06092799827456474,
+        "improvement_pct": 19.327725954411534,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.04915200173854828,
+        "vendor_ms": 0.06092799827456474,
+        "improvement_pct": 19.327725954411534,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.056063998490571976,
+        "vendor_ms": 0.06784000247716904,
+        "improvement_pct": 17.358495808664177,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.05196800082921982,
+        "vendor_ms": 0.06784000247716904,
+        "improvement_pct": 23.396227989954454,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.04992000013589859,
+        "vendor_ms": 0.06784000247716904,
+        "improvement_pct": 26.41509682624388,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.05273599922657013,
+        "vendor_ms": 0.06784000247716904,
+        "improvement_pct": 22.264154921990208,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.04838399961590767,
+        "vendor_ms": 0.06784000247716904,
+        "improvement_pct": 28.67924845346095,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.06079999916255474,
+        "vendor_ms": 0.07014399766921997,
+        "improvement_pct": 13.321166196898249,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.05196800082921982,
+        "vendor_ms": 0.07014399766921997,
+        "improvement_pct": 25.912405115136462,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.05299200117588043,
+        "vendor_ms": 0.07014399766921997,
+        "improvement_pct": 24.452550557816355,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.05427199974656105,
+        "vendor_ms": 0.07014399766921997,
+        "improvement_pct": 22.627735016625294,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.05478399991989136,
+        "vendor_ms": 0.07014399766921997,
+        "improvement_pct": 21.89780773796525,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.07142399996519089,
+        "vendor_ms": 0.08575999736785889,
+        "improvement_pct": 16.71641539490163,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.06220800057053566,
+        "vendor_ms": 0.08575999736785889,
+        "improvement_pct": 27.46268367558281,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.05990400165319443,
+        "vendor_ms": 0.08575999736785889,
+        "improvement_pct": 30.149249659789245,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.06067200005054474,
+        "vendor_ms": 0.08575999736785889,
+        "improvement_pct": 29.253729113005576,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.056832000613212585,
+        "vendor_ms": 0.08575999736785889,
+        "improvement_pct": 33.73134053463478,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 4,
+        "splits": 32,
+        "mma_ms": 0.08140800148248672,
+        "vendor_ms": 0.09267199784517288,
+        "improvement_pct": 12.154692490287001,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.06745599955320358,
+        "vendor_ms": 0.09267199784517288,
+        "improvement_pct": 27.20994354097952,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.06656000018119812,
+        "vendor_ms": 0.09267199784517288,
+        "improvement_pct": 28.17679371453724,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.06796799972653389,
+        "vendor_ms": 0.09267199784517288,
+        "improvement_pct": 26.657457153251375,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.061184000223875046,
+        "vendor_ms": 0.09267199784517288,
+        "improvement_pct": 33.97789877574976,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 4,
+        "splits": 48,
+        "mma_ms": 0.08268799632787704,
+        "vendor_ms": 0.10367999970912933,
+        "improvement_pct": 20.246916898287648,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 4,
+        "splits": 52,
+        "mma_ms": 0.0796160027384758,
+        "vendor_ms": 0.10367999970912933,
+        "improvement_pct": 23.209873686501016,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 4,
+        "splits": 64,
+        "mma_ms": 0.08217599987983704,
+        "vendor_ms": 0.10367999970912933,
+        "improvement_pct": 20.740740634279543,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 4,
+        "splits": 104,
+        "mma_ms": 0.07372800260782242,
+        "vendor_ms": 0.10367999970912933,
+        "improvement_pct": 28.88888617412829,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 8,
+        "splits": 8,
+        "mma_ms": 0.03852800093591213,
+        "vendor_ms": 0.04940799996256828,
+        "improvement_pct": 22.020723435271382,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 8,
+        "splits": 16,
+        "mma_ms": 0.040192000567913055,
+        "vendor_ms": 0.04940799996256828,
+        "improvement_pct": 18.65284852986826,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.043007999658584595,
+        "vendor_ms": 0.04940799996256828,
+        "improvement_pct": 12.953368500713157,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.043776001781225204,
+        "vendor_ms": 0.04940799996256828,
+        "improvement_pct": 11.398960058310204,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.0435199998319149,
+        "vendor_ms": 0.04940799996256828,
+        "improvement_pct": 11.917098719062002,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 128,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.04684799909591675,
+        "vendor_ms": 0.04940799996256828,
+        "improvement_pct": 5.181348908255757,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 8,
+        "splits": 8,
+        "mma_ms": 0.046592000871896744,
+        "vendor_ms": 0.050175998359918594,
+        "improvement_pct": 7.142852369998498,
+        "max_abs_err_vs_vendor": 0.0001220703125
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 8,
+        "splits": 16,
+        "mma_ms": 0.04531199857592583,
+        "vendor_ms": 0.050175998359918594,
+        "improvement_pct": 9.693877437380916,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.04556800052523613,
+        "vendor_ms": 0.050175998359918594,
+        "improvement_pct": 9.18366945412572,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.04403200000524521,
+        "vendor_ms": 0.050175998359918594,
+        "improvement_pct": 12.244895080316553,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.04428799822926521,
+        "vendor_ms": 0.050175998359918594,
+        "improvement_pct": 11.734694521508137,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 512,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.04684799909591675,
+        "vendor_ms": 0.050175998359918594,
+        "improvement_pct": 6.632651811190082,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 8,
+        "splits": 16,
+        "mma_ms": 0.0506879985332489,
+        "vendor_ms": 0.056832000613212585,
+        "improvement_pct": 10.810814354009024,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.04800000041723251,
+        "vendor_ms": 0.056832000613212585,
+        "improvement_pct": 15.540540717700447,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.045823998749256134,
+        "vendor_ms": 0.056832000613212585,
+        "improvement_pct": 19.369372440141152,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.04633599892258644,
+        "vendor_ms": 0.056832000613212585,
+        "improvement_pct": 18.468471243973738,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.0504320003092289,
+        "vendor_ms": 0.056832000613212585,
+        "improvement_pct": 11.261261674634381,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1024,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.050944000482559204,
+        "vendor_ms": 0.056832000613212585,
+        "improvement_pct": 10.360360478466967,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 8,
+        "splits": 16,
+        "mma_ms": 0.05632000043988228,
+        "vendor_ms": 0.06425599753856659,
+        "improvement_pct": 12.350593567427081,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.05183999985456467,
+        "vendor_ms": 0.06425599753856659,
+        "improvement_pct": 19.32270629920547,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.050175998359918594,
+        "vendor_ms": 0.06425599753856659,
+        "improvement_pct": 21.912350158749227,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.04761600121855736,
+        "vendor_ms": 0.06425599753856659,
+        "improvement_pct": 25.896409607557448,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.04966399818658829,
+        "vendor_ms": 0.06425599753856659,
+        "improvement_pct": 22.709163208026073,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 1536,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.05222399905323982,
+        "vendor_ms": 0.06425599753856659,
+        "improvement_pct": 18.725097961641847,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.05375999957323074,
+        "vendor_ms": 0.061184000223875046,
+        "improvement_pct": 12.133892232412958,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.04864000156521797,
+        "vendor_ms": 0.061184000223875046,
+        "improvement_pct": 20.50208978288116,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.048895999789237976,
+        "vendor_ms": 0.061184000223875046,
+        "improvement_pct": 20.083682645258104,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.05299200117588043,
+        "vendor_ms": 0.061184000223875046,
+        "improvement_pct": 13.389119733949585,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 2048,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.05427199974656105,
+        "vendor_ms": 0.061184000223875046,
+        "improvement_pct": 11.297071868499398,
+        "max_abs_err_vs_vendor": 6.103515625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.05913599953055382,
+        "vendor_ms": 0.06988800317049026,
+        "improvement_pct": 15.384619894929852,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.05516799911856651,
+        "vendor_ms": 0.06988800317049026,
+        "improvement_pct": 21.062275904513427,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.05286400020122528,
+        "vendor_ms": 0.06988800317049026,
+        "improvement_pct": 24.35897750252686,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.056063998490571976,
+        "vendor_ms": 0.06988800317049026,
+        "improvement_pct": 19.78022557919552,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 3072,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.054016001522541046,
+        "vendor_ms": 0.06988800317049026,
+        "improvement_pct": 22.710624038334327,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.06374400109052658,
+        "vendor_ms": 0.07347200065851212,
+        "improvement_pct": 13.24041741179739,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.055935999378561974,
+        "vendor_ms": 0.07347200065851212,
+        "improvement_pct": 23.867597346988134,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.0578560009598732,
+        "vendor_ms": 0.07347200065851212,
+        "improvement_pct": 21.254354800027787,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.058880001306533813,
+        "vendor_ms": 0.07347200065851212,
+        "improvement_pct": 19.86062611769609,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 4096,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.061184000223875046,
+        "vendor_ms": 0.07347200065851212,
+        "improvement_pct": 16.72473911762663,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.07500799745321274,
+        "vendor_ms": 0.08716800063848495,
+        "improvement_pct": 13.950076973434145,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.06591999903321266,
+        "vendor_ms": 0.08716800063848495,
+        "improvement_pct": 24.37591943102482,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.06335999816656113,
+        "vendor_ms": 0.08716800063848495,
+        "improvement_pct": 27.312777966152545,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.06579200178384781,
+        "vendor_ms": 0.08716800063848495,
+        "improvement_pct": 24.52275915251356,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 6144,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.06361600011587143,
+        "vendor_ms": 0.08716800063848495,
+        "improvement_pct": 27.019089975794675,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 8,
+        "splits": 32,
+        "mma_ms": 0.08550400286912918,
+        "vendor_ms": 0.09484799951314926,
+        "improvement_pct": 9.851548469111016,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.07142399996519089,
+        "vendor_ms": 0.09484799951314926,
+        "improvement_pct": 24.696355925473146,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.07091200351715088,
+        "vendor_ms": 0.09484799951314926,
+        "improvement_pct": 25.23616324947372,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.07295999675989151,
+        "vendor_ms": 0.09484799951314926,
+        "improvement_pct": 23.0769260981865,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 8192,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.06911999732255936,
+        "vendor_ms": 0.09484799951314926,
+        "improvement_pct": 27.125508521688012,
+        "max_abs_err_vs_vendor": 3.0517578125e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 8,
+        "splits": 48,
+        "mma_ms": 0.08934400230646133,
+        "vendor_ms": 0.10649599879980087,
+        "improvement_pct": 16.105766119516986,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 8,
+        "splits": 52,
+        "mma_ms": 0.0872960016131401,
+        "vendor_ms": 0.10649599879980087,
+        "improvement_pct": 18.028843715297093,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 8,
+        "splits": 64,
+        "mma_ms": 0.08972799777984619,
+        "vendor_ms": 0.10649599879980087,
+        "improvement_pct": 15.745193442878936,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      },
+      {
+        "batch": 1,
+        "seqlen": 12288,
+        "gq": 8,
+        "splits": 104,
+        "mma_ms": 0.0833280012011528,
+        "vendor_ms": 0.10649599879980087,
+        "improvement_pct": 21.754805682606914,
+        "max_abs_err_vs_vendor": 1.52587890625e-05
+      }
+    ]
+  },
+  "rejected": {
+    "non_finite": 0,
+    "error_above_threshold": 0,
+    "improvement_below_threshold": 31
+  },
+  "profile_policy": "Only accepted exact configurations may enter the profile; all other shapes/configurations must remain vendor fallback."
+}

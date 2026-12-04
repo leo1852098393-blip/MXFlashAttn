@@ -1,6 +1,6 @@
 # MXFlashAttn
 
-**MXFlashAttn 1.6.0** provides a FlashAttention-compatible Python API and an
+**MXFlashAttn 1.6.1** provides a FlashAttention-compatible Python API and an
 observable paged-decode integration for **MetaX C500 / MXMACA**, with a
 shape-level routing table that sends a decode step to the in-house
 tensor-core kernel only where that kernel was measured to win, and hands
@@ -23,7 +23,7 @@ routing table are in the source distribution and in the repository.
 ## Install
 
 ```bash
-python -m pip install mxflashattn==1.6.0
+python -m pip install mxflashattn==1.6.1
 ```
 
 Base requirements:
@@ -35,18 +35,28 @@ Base requirements:
 For the vLLM 0.17 dependency contract:
 
 ```bash
-python -m pip install "mxflashattn[vllm]==1.6.0"
+python -m pip install "mxflashattn[vllm]==1.6.1"
 ```
 
 MetaX deployments normally provide their own compatible PyTorch, vLLM, and
 MXMACA wheels. vLLM 0.17.0 and 0.28.0 were validated on separate C500 software
 stacks; they are not interchangeable environments.
 
-## What v1.6.0 measures
+## What v1.6.1 measures
 
-Qwen3-4B on one MetaX C500, vLLM 0.17.0, the vendor arm and the in-house arm
-measured in the same session on the same card, with the arms rotated so that
-no arm could benefit from its position:
+Qwen3-4B on two MetaX C500 instances, vLLM 0.17.0, the vendor arm and the
+in-house arm measured in the same session on the same card, with the arms
+rotated so that no arm could benefit from its position.
+
+On the instance the shipped routing table was measured on:
+
+| Arm | Throughput | Against the vendor |
+| --- | ---: | ---: |
+| MetaX vendor | 100.643 tok/s | - |
+| MXFlashAttn, the table of v1.6.0 | 110.848 tok/s | +10.14 % |
+| MXFlashAttn, the refreshed table | 110.586 tok/s | **+9.88 %** |
+
+On the first instance, where v1.6.0 was released:
 
 | Arm | Throughput | Against the vendor |
 | --- | ---: | ---: |
@@ -58,6 +68,13 @@ The request was an 8128-token prompt that generated 64 tokens, at a batch of
 one. At a batch of 8, 16 and 32 the same path stays within **1.3 %** of the
 vendor. The 12288 tokens are the coverage of the routing table, not the
 context of that measurement.
+
+So the result replicates on a second card, and the refresh of v1.6.1 does not
+change what the path delivers: the two tables sit 0.26 points apart on that
+card while the vendor arm itself spans 1.6 points. What the refresh changes is
+what the table knows about itself - the table of v1.6.0 carried no measured
+worst case for one of its two classes.
+
 
 Both memory-bound lines of a decode step were measured against the read peak
 of the card:
@@ -97,7 +114,7 @@ export MACA_PATH=/opt/maca
 bash csrc_native/build_mma_v21.sh 21 _swz     # -> csrc_native/mxmmadecv21_swz.so
 
 export MXFA_MMA_SO=csrc_native/mxmmadecv21_swz.so
-export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_0.json
+export MXFA_MMA_GRAPH_PROFILE=docs/results/graph_profile_v1_6_1.json
 
 python scripts/pin_build_fingerprint.py \
   --table "$MXFA_MMA_GRAPH_PROFILE" --build v21 \
@@ -147,7 +164,7 @@ from mxflashattn import (
 
 ## Verified Scope
 
-| Area | v1.6.0 status |
+| Area | v1.6.1 status |
 | --- | --- |
 | M1 decode | FP16 / BF16, head dimensions 64 / 128, GQA ratios 2 / 4 / 8 |
 | vLLM 0.17.0 | Real Qwen3-4B/8B generation, M1 and MMA dispatch, the routing table, the captured graph, the safe fallback to vendor, and long-decode measurements |
@@ -183,7 +200,7 @@ result in the single-request regime.
   and it is not a capability of this version.
 - Short or low-concurrency requests may not benefit from M1.
 - FP8 KV cache, multi-card execution, SGLang, GQ=7, and general TTFT gains are
-  not v1.6.0 support claims.
+  not v1.6.1 support claims.
 - Unsupported API options fail explicitly or follow a documented fallback.
 
 ## Development and Audit

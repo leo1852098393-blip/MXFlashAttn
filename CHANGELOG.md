@@ -1,8 +1,8 @@
 # CHANGELOG
 
-**Current release: v1.6.0 (2026-12-03)** - the release entry is the section
-`## v1.6.0 (2026-12-03)` below. The entries above it are the development
-journal of the sessions that produced it.
+**Current release: v1.6.1 (2026-12-04)** - the release entry is the section
+`## v1.6.1 (2026-12-04)` below, and the entry of v1.6.0 follows it. The entries
+above them are the development journal of the sessions that produced them.
 
 - Session twenty six: the obligation behind the selection, and the public
   trail that answers it.
@@ -384,6 +384,81 @@ and that is the whole of the compromise of the table.  The eager path of the
 runtime bakes nothing, so it has the property of the vendor, and the price
 of that property - the launch overhead that the graph was there to remove -
 is the one number of the next ceiling that has never been measured.
+
+## v1.6.1 (2026-12-04) - the routing table that carries its own measurements
+
+The routing table of v1.6.0 routed two shape classes to a binary whose worst
+case had never been measured.  The split count of the first class was forced
+for the count axis of the end to end sweep, and the numbers of the base table,
+which describe another build, were removed; the second class carried the
+numbers of that base table.
+
+This release ships the table that was measured instead of the table that was
+inherited.  It was measured on a second C500 instance, with the binary the
+deployment installs, under a manifest that names the shape classes, the KV
+lengths, the split counts, the rounds, the seed, the candidate identity and the
+gates before any timing run.
+
+### Release highlights
+
+- **Both classes of the shipped table now carry measured numbers.**  Batch one,
+  GQA four: worst case **+20.61%**, lifetime **+21.98%** over the whole
+  served request.  Batch one, GQA eight: worst case **+12.26%**, lifetime
+  **+14.20%**.  The table of v1.6.0 carried no number at all for the first
+  class.
+- **The split count moved from 52 to 48.**  The sweep carried 8, 16, 32, 48,
+  52, 64 and 104, and 48 is the count that maximises the worst case over the
+  KV range of each class.
+- **The coverage of the GQA eight class reaches 128 tokens.**  The table of
+  v1.6.0 served that class from 512 tokens upwards, because the base table
+  measured it 4.73 per cent slower at 128.  With the deployed binary it is
+  11.40 per cent faster there, so the class covers 128 to 12288 tokens, like
+  the GQA four class.
+- **The end to end result does not move, and that is the point.**  On the
+  second instance, against the same vendor arm and with the arms rotated, the
+  table of v1.6.0 gives **+10.14%** and the refreshed table **+9.88%**; the
+  0.26 point difference is inside the run to run spread, the vendor arm itself
+  spanning 1.6 points.  The first instance measured **+9.47%** for v1.6.0.
+  The result replicates on a second card; what the refresh changes is what the
+  table knows about itself.
+- **The short context is measured end to end as well.**  At a 128 token
+  prompt the refreshed table serves the request on the in-house path
+  (**+%.2f%%** against the vendor, where the table of v1.6.0 measured
+  **+%.2f%%**), and the dispatch record shows the class match.
+- **The binary is the same one.**  The second instance rebuilds the champion
+  of v1.6.0 byte for byte, so the digest this table pins is the digest v1.6.0
+  pinned, and a deployment of that build keeps working without a new pin.
+- **The development dependency gap of v1.6.0 is closed.**  Two test modules of
+  the v1.6.0 line import numpy at module scope and the CI workflow did not
+  install it, so the first run of that line on GitHub stopped during the
+  collection.  numpy is in the development extra now, and the CI of this
+  release is green on Python 3.10, 3.11 and 3.12.
+
+### Measured results
+
+- **140 split configurations over 20 logical shapes were swept.**  109
+  cleared the gates of five per cent and 1e-3, 31 were below the improvement
+  gate, and none failed the error gate or produced a non finite output.
+  ([sweep](docs/results/mma_sweep_v1_6_1.json),
+  [audit](docs/results/mma_sweep_audit_v1_6_1.json),
+  [frozen plan](benchmarks/configs/v1_6_1_refresh.json))
+- **The shipped table is**
+  [`graph_profile_v1_6_1.json`](docs/results/graph_profile_v1_6_1.json).
+- **The end to end comparison is**
+  [`e2e_b1_8128.json`](docs/results/e2e_b1_8128.json) and
+  [`e2e_b1_128.json`](docs/results/e2e_b1_128.json): three arms rotated, one
+  request, 8128 and 128 token prompts, Qwen3-4B, vLLM 0.17.0.
+
+### Not established
+
+- The refresh does not extend the table beyond batch one.  At a batch of two
+  and above the operator is slower than the vendor, and the gate hands those
+  requests back, exactly as in v1.6.0.
+- The table covers no context beyond 12288 tokens, no GQA 7, no prefill and no
+  CUDA Graph capture.
+- The numbers are the numbers of one card and one stack.  Two instances of
+  the same die were measured, which is a replication of the end to end result
+  and not of every operator level number.
 
 ## v1.6.0 (2026-12-03) - auditable shape-level measurement and scheduling
 

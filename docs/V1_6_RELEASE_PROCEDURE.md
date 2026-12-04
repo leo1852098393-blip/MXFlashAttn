@@ -162,6 +162,18 @@ README 由仓库文件渲染，不需要额外的动作。
 PyPI 的 JSON 索引会短暂滞后：上传成功后 `pypi/mxflashattn/json` 仍可能返回
 1.5.0，约一分钟后才刷新；要立刻确认用 `pypi/mxflashattn/1.6.0/json`。
 
+### 2026-12-04 的实际结果（v1.6.1）
+
+| 检查 | 结果 |
+| --- | --- |
+| 流程 | 同一份流程再走一遍：文本开关（版本串与表名）→ 干净导出构建 → 三项自检 → tag → GitHub → PyPI → GitLink |
+| 干净导出 | 从 tag 的提交导出，与包逐文件比对，两个方向 0 差异 |
+| 自检 | `twine check` 双 PASSED；发布审计 `pass: true`、`sensitive_findings: []` |
+| 表 | `docs/results/graph_profile_v1_6_1.json`：batch 1 的两个类，split 48，KV 128..12288 |
+| 端到端（8128 token） | 第二个实例：厂商 100.643 tok/s，v1.6.0 的表 +10.14%，刷新的表 +9.88% |
+| 端到端（128 token） | 第二个实例：厂商 118.203 tok/s，v1.6.0 的表 +7.30%，刷新的表 +7.68% |
+| 三端 | GitHub tag `v1.6.1`、PyPI `mxflashattn==1.6.1`、GitLink 镜像，两端 tag 是同一个 sha |
+
 ## 6. 不发布的东西
 
 - 编译产物 `.so`（`.gitignore` 忽略，用户在自己的 MetaX/MACA 环境里编译）；

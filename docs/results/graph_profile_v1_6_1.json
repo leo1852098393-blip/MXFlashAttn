@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "kind": "c500_graph_routing",
+  "device": [
+    "MetaX C500"
+  ],
+  "candidate_so_sha256": [
+    "1bfe91b4cd06045036c5219aa8899a5ea28aa2569c47e2c546bd8397257e9dd4"
+  ],
+  "builds": {
+    "v21": {
+      "file": "mxmmadecv21_swz.so",
+      "sha256": "1bfe91b4cd06045036c5219aa8899a5ea28aa2569c47e2c546bd8397257e9dd4"
+    }
+  },
+  "sources": [
+    {
+      "path": "/root/mxfa_v161/results/sweep_v1_6_1.json",
+      "cases": 20,
+      "manifest_sha256": "52aca0dca2a4049f46a1811c79b6c229e2b2000362b45265d20c2a112a60a502"
+    }
+  ],
+  "gating": {
+    "minimum_improvement_pct": 5.0,
+    "error_gate": 0.001,
+    "max_kv_len": 12288,
+    "min_kv_len": null,
+    "mode": "lifetime",
+    "request_profiles": [
+      {
+        "prompt_len": 512,
+        "generate_tokens": 256
+      },
+      {
+        "prompt_len": 1024,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 2048,
+        "generate_tokens": 512
+      },
+      {
+        "prompt_len": 4096,
+        "generate_tokens": 1024
+      },
+      {
+        "prompt_len": 8128,
+        "generate_tokens": 64
+      }
+    ],
+    "rule": "a class is routed to the MMA backend only when the chosen split count and build win by the gate over the whole served request, so the baked graph decision cannot fall out of the gate while the KV length grows"
+  },
+  "classes": [
+    {
+      "batch": 1,
+      "gqa": 4,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 48,
+      "build": "v21",
+      "worst_case_improvement_pct": 20.614,
+      "median_improvement_pct": 21.9758,
+      "lifetime_improvement_pct": 21.9758,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": 21.9758,
+          "worst_step_improvement_pct": 20.614
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 27.45,
+          "worst_step_improvement_pct": 25.6892
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 25.3306,
+          "worst_step_improvement_pct": 24.6521
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 26.3617,
+          "worst_step_improvement_pct": 25.9133
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 27.2135,
+          "worst_step_improvement_pct": 27.2099
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": [
+        128,
+        12288
+      ],
+      "min_kv_len": 128,
+      "max_kv_len": 12288,
+      "improvement_by_kv_len": {
+        "128": 16.7553,
+        "512": 20.603,
+        "1024": 25.6818,
+        "1536": 29.0,
+        "2048": 26.0504,
+        "3072": 23.3962,
+        "4096": 25.9124,
+        "6144": 27.4627,
+        "8192": 27.2099,
+        "12288": 20.2469
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    },
+    {
+      "batch": 1,
+      "gqa": 8,
+      "head_dim": 128,
+      "kv_heads": 8,
+      "page_size": 16,
+      "route": "mma",
+      "splits": 48,
+      "build": "v21",
+      "worst_case_improvement_pct": 12.2607,
+      "median_improvement_pct": 14.2049,
+      "lifetime_improvement_pct": 14.2049,
+      "request_profiles": [
+        {
+          "prompt_len": 512,
+          "generate_tokens": 256,
+          "lifetime_improvement_pct": 14.2049,
+          "worst_step_improvement_pct": 12.2607
+        },
+        {
+          "prompt_len": 1024,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 20.7213,
+          "worst_step_improvement_pct": 19.375
+        },
+        {
+          "prompt_len": 2048,
+          "generate_tokens": 512,
+          "lifetime_improvement_pct": 20.6569,
+          "worst_step_improvement_pct": 20.5027
+        },
+        {
+          "prompt_len": 4096,
+          "generate_tokens": 1024,
+          "lifetime_improvement_pct": 24.0118,
+          "worst_step_improvement_pct": 23.8679
+        },
+        {
+          "prompt_len": 8128,
+          "generate_tokens": 64,
+          "lifetime_improvement_pct": 24.6918,
+          "worst_step_improvement_pct": 24.6873
+        }
+      ],
+      "note": null,
+      "coverage_note": null,
+      "kv_range": [
+        128,
+        12288
+      ],
+      "min_kv_len": 128,
+      "max_kv_len": 12288,
+      "improvement_by_kv_len": {
+        "128": 11.399,
+        "512": 12.2449,
+        "1024": 19.3694,
+        "1536": 21.9124,
+        "2048": 20.5021,
+        "3072": 21.0623,
+        "4096": 23.8676,
+        "6144": 24.3759,
+        "8192": 24.6964,
+        "12288": 16.1058
+      },
+      "kv_lens": [
+        128,
+        512,
+        1024,
+        1536,
+        2048,
+        3072,
+        4096,
+        6144,
+        8192,
+        12288
+      ]
+    }
+  ],
+  "summary": {
+    "classes": 2,
+    "routed_to_mma": 2,
+    "routed_to_vendor": 0
+  }
+}

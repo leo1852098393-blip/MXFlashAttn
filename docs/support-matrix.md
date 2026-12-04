@@ -4,7 +4,7 @@ This matrix describes capabilities verified in the current repository. Each
 "verified" entry is tied to its recorded device, software stack, shape, and
 workload so implemented coverage can be distinguished from planned expansion.
 
-Version: v1.6.0 · Updated: 2026-12-03
+Version: v1.6.1 · Updated: 2026-12-04
 
 ## Runtime Capabilities
 
@@ -14,7 +14,7 @@ Version: v1.6.0 · Updated: 2026-12-03
 | M1 paged decode | FP16 / BF16 on C500; head dimensions 64 / 128; GQA ratios 2 / 4 / 8 | Other shapes do not enter M1 |
 | vLLM 0.17.0 | Real Qwen3-4B / 8B generation, M1 dispatch, fallback, and long-decode throughput evidence | Results are specific to MACA 3.5.3.20 and PyTorch `2.8.0+metax3.5.3.9` |
 | vLLM 0.28.0 | EngineCore registration, packed/strided KV integration, real M1 dispatch, and a Qwen3-8B shape matrix | Results are specific to MACA 3.8.2.6 and PyTorch 2.10.0 |
-| MMA Split-KV | FP16 single-token decode, routed by a shape class and a KV range, with real worker dispatch | The shipped table of v1.6.0 covers batch 1, GQA 4 and 8, head dimension 128, KV up to 12288 tokens; above that range the vendor serves the request |
+| MMA Split-KV | FP16 single-token decode, routed by a shape class and a KV range, with real worker dispatch | The shipped table of v1.6.1 covers batch 1, GQA 4 and 8, head dimension 128, KV 128 to 12288 tokens, split count 48; above that range the vendor serves the request |
 | Prefill | MetaX vendor path for production requests | `prefill_chunked_reference` is a correctness research prototype, not an optimized production kernel |
 | Backward | Explicit MetaX provider integration for validated dense / varlen cases | No in-house backward kernel or training-performance claim |
 | Reference fallback | Explicit opt-in through `MXFLASHATTN_ALLOW_FALLBACK=1` | Intended for correctness and debugging, not C500 performance |
@@ -72,7 +72,7 @@ calibration alone does not resolve large-batch scaling.
 
 See [V1_5_028_MATRIX.md](V1_5_028_MATRIX.md).
 
-### v1.6.0 end to end result and the ceiling of a step
+### v1.6.1 end to end result and the ceiling of a step
 
 On one C500, in one session, with the arms rotated so that no arm could
 benefit from its position:
